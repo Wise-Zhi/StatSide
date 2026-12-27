@@ -4,6 +4,8 @@
 
 ## 离线自检和测试
 
+SPSS 内安装入口见[安装说明](installation.md)。`docs/install.sps` 校验安装脚本后才执行。脚本校验指定标签下的源码文件及 uv。修改发行文件后，请用新版本号重新生成校验值并更新两份 README、网站和语法。请勿移动已发布的标签。
+
 在 Windows x64 安装 [uv](https://docs.astral.sh/uv/)，从仓库根目录进入 PowerShell。源码主程序使用 Python 3.12。由 SPSS 加载的独立脚本需要兼容它附带的 Python，不要在这些脚本里引入主环境的包。
 
 ```powershell

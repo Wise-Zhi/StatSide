@@ -15,6 +15,8 @@ On the [synthetic survey](../sample/焦虑问卷_模拟.sav), the question `只�
 
 We ran both analyses directly in SPSS 27. The second calculation provides a reference for this example. StatSide does **not** automatically apply a free-text subgroup filter. These are simulated responses. No participant data are needed to reproduce the comparison.
 
+In an offline SPSS 27 session, we asked for a Welch test, inspected `/check` and the syntax, and exported a Word report. We then asked for a correlation limited to female respondents. StatSide stopped. [The next `/check`](editor-blocked-en.png) withheld the earlier result. `/paper` and Word export also stopped, leaving the first report unchanged. This checks one sequence on one synthetic dataset. It does not estimate performance across user questions.
+
 ## What to do
 
 1. For a subgroup, open a separate copy containing only the intended cases. Check the value labels and original rows in SPSS. Keep your original data intact.
@@ -39,6 +41,8 @@ The expected counts use a snapshot of the opened data and the configured scoring
 - 看首答里的有效人数。输入 `/check` 核对原问题、原表、预计人数与输出人数。独立样本 t 检验还要核对选行和相减方向。输入 `看语法` 查看命令。
 - 预计人数从打开数据时的副本按计分、剔除和缺失值规则计算。另一份清理示例剔除 3 人后保留 323 人，其中只有 320 人有完整的焦虑分数。仅凭保留人数无法确认分析样本。
 - `/check` 读取分析时的记录，不会重新执行 SPSS。人数一致不能证明是同一批人，也不能证明方法合适。复杂表述可能未被识别。自定义语法或缺少可比较人数时，请查看 SPSS 原表。
+
+在 SPSS 27 离线实测时，先做 Welch 检验，核对结果和语法，导出 Word。接着要求只看女生的相关分析。程序停止后，[再次输入 `/check`](syntax-blocked.png) 不会显示上一题的数字。`/paper` 和 Word 导出也会停下，之前的文件保持不变。这只验证了一份模拟数据上的一组操作。
 
 ## Reproduction
 

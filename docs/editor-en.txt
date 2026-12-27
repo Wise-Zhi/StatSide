@@ -19,7 +19,32 @@
 ● AI  No clear difference in Anxiety, Welch (equal variances not
       assumed) between Female and Male
     └ t(319.663) = 1.438  ·  p = .151, mean difference (Female −
-    Male) = 1.191, 95% CI [−0.438, 2.820]  ·  Cohen’s d = 0.16
+    Male) = 1.191, 95% CI [−0.438, 2.820]  ·  Cohen’s d = 0.16  ·
+    Current data, no extra filter · 323/326 valid (Female 175, Male
+    148)
+
+▌ You /check
+
+● AI  Check the last output
+  Request  Compare anxiety by gender using Welch’s t test, Female
+  minus Male.
+
+  Anxiety total score by Gender
+    OMS  Group Statistics · Independent Samples Test
+    · Independent Samples Effect Sizes
+    Current data, no extra filter · 326 cases
+    Female n = 175 (expected 175) · Male n = 148 (expected 148)
+    Anxiety total score · Prespecified Welch (equal variances not
+    assumed), second row. Contrast Female − Male.
+    Female (M = 29.51, SD = 7.82) and Male (M = 28.32, SD = 7.05) did
+    not differ significantly in Anxiety total score, Welch (equal
+    variances not assumed), t(319.663) = 1.438, p = .151, mean
+    difference (Female − Male) = 1.191, 95% CI [−0.438, 2.820],
+    Cohen’s d = 0.16.
+
+  Based on saved output. Equal counts do not establish case identity.
+  Check the tables against your plan. Type “show syntax” for the
+  commands.
 
 ─────────────────────────────────────────────────
 >

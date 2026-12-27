@@ -2,7 +2,7 @@
 
 > **请复查旧版做过的子样本分析。** 早期版本可能漏掉“只看女生”等条件。新版识别到无法保证的筛选条件时会暂停。需要子样本时，请先打开只含目标个案的数据副本。[问题复现和核对方法](docs/sample-checks.md#哪些人进入了分析)
 
-[English](README.md) · [下载预览源码](https://github.com/Wise-Zhi/StatSide/archive/refs/heads/main.zip) · [安装](#从源码运行) · [使用指南](docs/usage.md) · [示例报告](sample/示例报告.docx) · [验证方法](validation/README.md)
+[English](README.md) · [下载预览源码](https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.1.2.zip) · [在 SPSS 中安装](#第一次使用) · [使用指南](docs/usage.md) · [示例报告](sample/示例报告.docx) · [验证方法](validation/README.md)
 
 在 **SPSS 语法编辑器**里用中文或英文提问。确认计分规则后，本机 SPSS 执行分析。你可以查看语法、对照原表，再导出 Word 报告和可复跑的语法。
 
@@ -10,15 +10,35 @@
 
 ![SPSS 27 语法编辑器中提问，指定 Welch 检验和女生减男生的顺序](docs/syntax-editor.png)
 
-*SPSS 27 实机截图。R2.sav 是随附模拟数据的副本。这里未连接模型，输入 `/check` 可[查看所用检验行和组别顺序](docs/syntax-check.png)。*
+*SPSS 27 实机截图。Demo.sav 是随附模拟数据的副本。这里未连接模型，输入 `/check` 可[查看所用检验行和组别顺序](docs/syntax-check.png)。*
 
 对照这道题的 [中文 Word](sample/welch-zh.docx) 与 [英文 Word](sample/welch-en.docx)。[双语回放测试](tests/test_walkthrough.py)从提问开始，使用保存的 SPSS 27 输出，检查组序、检验行、语法和导出正文。详见[功能与验证范围](docs/evidence.md)。
 
 ## 第一次使用
 
-1. [下载源码 ZIP](https://github.com/Wise-Zhi/StatSide/archive/refs/heads/main.zip)，解压后[从源码注册一次](#从源码运行)。注册不会启动 SPSS。本版不提供 Windows 安装包，请跳过 `install.ps1`。
-2. 自己打开 SPSS。安装时已开着的 SPSS 需先保存工作再重启。在空白语法窗口输入 `STATSIDE.`，选中这一行，按 **Ctrl+R**。末尾是英文句点。
-3. 在 `>` 后输入 `1` 留在语法编辑器，或输入 `2` 打开独立终端，按回车确认。首次设置 AI 服务时可以选**跳过**，无须 API Key。
+**在 SPSS 里安装一次。** 新建语法窗口，复制下面的[安装语法](docs/install.sps)，从 `BEGIN PROGRAM` 到 `END PROGRAM.` 全部选中，按 **Ctrl+R**。程序会下载并核验[安装脚本](docs/install-0.1.2.py)，下载对应版本的源码、独立 Python 环境及依赖，在本机注册命令。首次安装需要联网，请等几分钟，看到安装结果后再继续。
+
+```spss
+BEGIN PROGRAM Python3.
+import hashlib, urllib.request
+url = "https://raw.githubusercontent.com/Wise-Zhi/StatSide/v0.1.2/docs/install-0.1.2.py"
+pin = "74e5a65b6a64b4d738c2db3b2de70d4b6f9b4dc5d70224610673e54492f8dc45"
+with urllib.request.urlopen(url, timeout=60) as response:
+    code = response.read(65537)
+if hashlib.sha256(code).hexdigest() != pin:
+    raise RuntimeError("StatSide download could not be verified")
+setup = {"__name__": "statside_setup"}
+exec(compile(code, "StatSide setup", "exec"), setup)
+setup["main"]("install")
+END PROGRAM.
+```
+
+采用这种方式无需手动下载 ZIP 或操作 PowerShell。[安装、升级与撤销说明](docs/installation.md#中文说明) · [从源码注册](#从源码运行)
+
+1. 注册成功后，在 SPSS 打开练习数据或研究数据副本。若安装提示需要重启，请保存工作后再重启 SPSS。
+2. 在空白语法窗口输入 `STATSIDE.`，末尾是英文句点。只选中这一行，按 **Ctrl+R**。
+3. 在 `>` 后输入 `1` 留在语法编辑器，或输入 `2` 打开独立终端。首次设置模型时选**跳过**即可离线使用。
+4. 确认计分、缺失值、样本和组序。筛选条件未解决时，[`/check` 会停下并提示不要沿用旧结果](docs/syntax-blocked.png)。
 
 同一版本支持中英文。首次显示跟随 Windows，之后可以直接换一种语言提问，或输入 `用英文回答`、`请用中文回复`。离线模式也能用中英文问常见量表，遇到重名可按提示指定量表编号。变量名、值标签和 SPSS 原表名保持原样，便于查找。
 

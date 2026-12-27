@@ -34,7 +34,7 @@
     "en",
     "zh-CN"
   ],
-  "downloadUrl": "https://github.com/Wise-Zhi/StatSide/archive/refs/heads/main.zip",
+  "downloadUrl": "https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.1.2.zip",
   "releaseNotes": "https://github.com/Wise-Zhi/StatSide/blob/main/CHANGELOG.md",
   "screenshot": [
     "https://wise-zhi.github.io/StatSide/editor-en.png",
@@ -65,8 +65,8 @@
         <h1 id="title">From a question to a report, <span>inside SPSS.</span></h1>
         <p class="lede">StatSide is a bilingual AI assistant for the SPSS Syntax Editor. Ask about the active data, run the analysis in SPSS, and check the output behind your Word report.</p>
         <div class="actions">
-          <a class="download" href="https://github.com/Wise-Zhi/StatSide/archive/refs/heads/main.zip"><span aria-hidden="true">↓</span>Source ZIP</a>
-          <a href="#install">Install guide</a>
+          <a class="download" href="#install">Install in SPSS<span aria-hidden="true">↓</span></a>
+          <a href="https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.1.2.zip">Source ZIP</a>
         </div>
         <p class="note">Source preview. Requires licensed SPSS with Python 3. Tested on SPSS 27. Common analyses work without a model key.</p>
       </div>
@@ -76,15 +76,15 @@
         <input class="sr" type="radio" name="view" id="check"><label for="check">Check row</label>
         <input class="sr" type="radio" name="view" id="terminal"><label for="terminal">Terminal</label>
         <figure class="editor">
-          <a class="frame" href="editor-en.png"><img src="editor-en.png" alt="English question and Welch result in the SPSS 27 Syntax Editor" width="748" height="402"></a>
+          <a class="frame" href="editor-en.png"><img src="editor-en.png" alt="English question and Welch result in the SPSS 27 Syntax Editor" width="748" height="418"></a>
           <figcaption>Live SPSS 27 Syntax Editor with synthetic data and offline templates. <a href="editor-en-full.png">Full window</a> · <a href="editor-syntax-en.png">Submitted syntax</a></figcaption>
         </figure>
         <figure class="check">
-          <a class="frame" href="editor-check-en.png"><img src="editor-check-en.png" alt="The Syntax Editor shows the Welch row, group sizes and subtraction order" width="748" height="392" loading="lazy"></a>
+          <a class="frame" href="editor-check-en.png"><img src="editor-check-en.png" alt="The Syntax Editor shows the Welch row, group sizes and subtraction order" width="748" height="418" loading="lazy"></a>
           <figcaption>The /check reply identifies the second row and Female minus Male. Confirm both in the original Viewer.</figcaption>
         </figure>
         <figure class="terminal">
-          <a class="frame" href="terminal-en.png"><img src="terminal-en.png" alt="English request for Welch's t test and result in the StatSide terminal" width="1390" height="416" loading="lazy"></a>
+          <a class="frame" href="terminal-en.png"><img src="terminal-en.png" alt="English request for Welch's t test and result in the StatSide terminal" width="1390" height="462" loading="lazy"></a>
           <figcaption>The optional terminal showing the same question and result with no model connected. Select the image for full size.</figcaption>
         </figure>
       </fieldset>
@@ -119,20 +119,32 @@
       <section id="install" class="section two" aria-labelledby="set">
         <div>
           <p class="eyebrow">Setup</p>
-          <h2 id="set">Register once. Start in SPSS.</h2>
-          <p class="intro">Extract the <a href="https://github.com/Wise-Zhi/StatSide/archive/refs/heads/main.zip">source ZIP</a> to a folder you can keep. This preview ships as source and has no Windows installer. Skip <code>install.ps1</code>.</p>
+          <h2 id="set">Install inside SPSS.</h2>
+          <p class="intro">Open a blank Syntax Editor. Copy the entire block, select it and press <kbd>Ctrl+R</kbd>. No manual ZIP or PowerShell step.</p>
+          <p class="note">The first run downloads the checked installer, source and a private Python environment. Allow several minutes. A different registration is left alone.</p>
+          <p><a href="https://github.com/Wise-Zhi/StatSide/blob/main/docs/installation.md">What downloads and how to uninstall</a> · <a href="https://github.com/Wise-Zhi/StatSide/blob/main/README.md#from-source">Manual setup</a></p>
         </div>
         <div>
-          <p>Open SPSS once to create your profile, then close it. Install <a href="https://docs.astral.sh/uv/">uv</a>. In PowerShell, from the extracted project folder, run these commands.</p>
-          <div class="source"><pre><code>uv sync --locked --python 3.12
-uv run --locked statside --self-test
-uv run --locked statside --register</code></pre></div>
+          <div class="source">
+            <div class="copy-bar"><span>SPSS · Windows x64</span><button type="button" hidden id="copy" aria-live="polite">Copy code</button></div>
+            <pre><code id="snippet">BEGIN PROGRAM Python3.
+import hashlib, urllib.request
+url = "https://raw.githubusercontent.com/Wise-Zhi/StatSide/v0.1.2/docs/install-0.1.2.py"
+pin = "74e5a65b6a64b4d738c2db3b2de70d4b6f9b4dc5d70224610673e54492f8dc45"
+with urllib.request.urlopen(url, timeout=60) as response:
+    code = response.read(65537)
+if hashlib.sha256(code).hexdigest() != pin:
+    raise RuntimeError("StatSide download could not be verified")
+setup = {"__name__": "statside_setup"}
+exec(compile(code, "StatSide setup", "exec"), setup)
+setup["main"]("install")
+END PROGRAM.</code></pre>
+          </div>
           <ol>
-            <li>Open SPSS and a practice dataset. In a new syntax window type <code>STATSIDE.</code> with the period. Select just that line and press <kbd>Ctrl+R</kbd>.</li>
-            <li>Choose <strong>1</strong> to stay in the Syntax Editor or <strong>2</strong> for the terminal. Choose <strong>Skip</strong> for offline templates. Use <code>/view</code> to switch views.</li>
-            <li>Check your scoring key before you analyze a copy of your data. Never execute the chat transcript as syntax.</li>
+            <li>After registration, open your practice data. Run <code>STATSIDE.</code> on its own line, including the period.</li>
+            <li>Choose <strong>1</strong> for the Syntax Editor or <strong>2</strong> for the terminal. Choose <strong>Skip</strong> to work offline.</li>
+            <li>Confirm scoring and case selection. Never run the chat transcript as syntax.</li>
           </ol>
-          <p class="note">Before moving or removing the folder, run <code>uv run --locked statside --unregister</code> in the original folder.</p>
         </div>
       </section>
       <section id="faq" class="section two" aria-labelledby="qa">
@@ -145,6 +157,11 @@ uv run --locked statside --register</code></pre></div>
           <details open>
             <summary>Can I ask SPSS questions without an API key?</summary>
             <p>Yes. Skip model setup and use local rules for common questions. Templates cover descriptive statistics, reliability, correlations, independent and paired t tests, one-way ANOVA, chi-square tests and linear regression. SPSS still runs the procedures. Initial dependency installation may require internet access.</p>
+          </details>
+          <details>
+            <summary>How do I check a subgroup analysis?</summary>
+            <p>Work on a separate copy containing only the intended cases. Earlier previews could miss a restriction such as “women only”. Check old reports before reuse. When StatSide detects an unresolved restriction, it pauses. Compare counts with the original table using <code>/check</code>. Equal counts alone cannot establish case identity.</p>
+            <p><a href="https://github.com/Wise-Zhi/StatSide/blob/main/docs/sample-checks.md">See the SPSS tables and limitations</a> · <a href="editor-blocked-en.png">See a blocked request</a></p>
           </details>
           <details>
             <summary>Can I use a model such as DeepSeek, OpenAI, Claude or Gemini?</summary>
@@ -176,5 +193,6 @@ uv run --locked statside --register</code></pre></div>
       </div>
     </div>
   </footer>
+  <script src="install-copy.js" defer></script>
 </body>
 </html>

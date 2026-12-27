@@ -2,7 +2,7 @@
 
 > **Check earlier subgroup analyses before reuse.** Earlier previews could drop restrictions such as “women only”. This version stops on recognized restrictions it cannot apply. For a subgroup, open a copy containing only the intended cases. [What went wrong and how to check](docs/sample-checks.md).
 
-[中文说明](README.zh-CN.md) · [Download preview source](https://github.com/Wise-Zhi/StatSide/archive/refs/heads/main.zip) · [Setup](#from-source) · [Word example](sample/welch-en.docx) · [Evidence](docs/evidence.md)
+[中文说明](README.zh-CN.md) · [Download preview source](https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.1.2.zip) · [Install in SPSS](#quick-start) · [Word example](sample/welch-en.docx) · [Evidence](docs/evidence.md)
 
 Ask a question in the **SPSS Syntax Editor**, run the analysis in your local copy of SPSS, and trace the numbers in your Word report back to the original output. Use English or Chinese in the same session. A separate terminal is optional.
 
@@ -12,7 +12,7 @@ See the [English Word report](sample/welch-en.docx) from an offline replay of th
 
 ![English question and Welch result inside the SPSS 27 Syntax Editor](docs/editor-en.png)
 
-*Live SPSS 27 Syntax Editor with the English practice dataset. The built-in templates ran offline. [Check the row and groups](docs/editor-check-en.png) · [Inspect the syntax](docs/editor-syntax-en.png) · [See the whole window with local menus](docs/editor-en-full.png).*
+*Live SPSS 27 Syntax Editor with the English practice dataset. The built-in templates ran offline. [Check the row and groups](docs/editor-check-en.png) · [Inspect the syntax](docs/editor-syntax-en.png).*
 
 **Windows x64 · Source preview 0.1.2.** Full analyses require a licensed local copy of IBM SPSS Statistics and its Python 3 components. Live checks focused on SPSS 27. Other versions need verification. StatSide is an independent project with no IBM affiliation.
 
@@ -24,10 +24,29 @@ See the [English Word report](sample/welch-en.docx) from an offline replay of th
 
 ## Quick start
 
-1. Extract the ZIP and register once [from source](#from-source). Registration leaves SPSS closed. This preview ships without a Windows installer. Skip `install.ps1`.
-2. Open SPSS yourself. If it was already running, save your work and restart it. In a blank syntax window type `STATSIDE.` including the period, select the line and press **Ctrl+R**.
-3. At the `>` prompt enter `1` for the SPSS Syntax Editor or `2` for the separate terminal and press Enter. On first use, choose an AI provider. **Skip** uses the local rules and requires no API key.
-4. Use the practice data or a disposable copy of your file. Check the scoring key, missing values and group order before reporting results.
+**Install once in SPSS.** Open a blank Syntax Editor, paste this [installation block](docs/install.sps), select it from `BEGIN PROGRAM` through `END PROGRAM.` and press **Ctrl+R**. On Windows x64 it downloads and checks the [installer](docs/install-0.1.2.py), fetches the versioned source, installs a private Python environment and registers the command. Allow several minutes for the first download. Keep SPSS open until you see the result.
+
+```spss
+BEGIN PROGRAM Python3.
+import hashlib, urllib.request
+url = "https://raw.githubusercontent.com/Wise-Zhi/StatSide/v0.1.2/docs/install-0.1.2.py"
+pin = "74e5a65b6a64b4d738c2db3b2de70d4b6f9b4dc5d70224610673e54492f8dc45"
+with urllib.request.urlopen(url, timeout=60) as response:
+    code = response.read(65537)
+if hashlib.sha256(code).hexdigest() != pin:
+    raise RuntimeError("StatSide download could not be verified")
+setup = {"__name__": "statside_setup"}
+exec(compile(code, "StatSide setup", "exec"), setup)
+setup["main"]("install")
+END PROGRAM.
+```
+
+No manual ZIP extraction or separate PowerShell setup is needed for this route. You need internet access during installation. [Review downloads, removal and upgrades](docs/installation.md) or [register from source](#from-source).
+
+1. When registration succeeds, open the practice data or a disposable copy of your file in SPSS. Restart SPSS only if prompted.
+2. In a blank syntax window type `STATSIDE.` with the period, select **only that line** and press **Ctrl+R**.
+3. Enter `1` to stay in the Syntax Editor or `2` for the terminal. On first use the provider menu includes **Skip** for offline templates.
+4. Verify the scoring key, missing codes, sample and group order. If a restriction is unresolved, [the review command withholds previous results](docs/editor-blocked-en.png).
 
 `STATSIDE EDITOR.` and `STATSIDE TERMINAL.` go directly to a view. Run `STATSIDE.` again to return to an existing conversation. Use `/view` to switch without losing your draft. To open the assistant from another SPSS window, assign [spss_menu/StatSide.sps](spss_menu/StatSide.sps) from your source folder to a command syntax menu item in **View → Menu Editor**. Only run actual syntax commands. Never execute a chat transcript as syntax.
 

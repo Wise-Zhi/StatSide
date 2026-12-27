@@ -34,7 +34,7 @@
     "en",
     "zh-CN"
   ],
-  "downloadUrl": "https://github.com/Wise-Zhi/StatSide/archive/refs/heads/main.zip",
+  "downloadUrl": "https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.1.2.zip",
   "releaseNotes": "https://github.com/Wise-Zhi/StatSide/blob/main/CHANGELOG.md",
   "screenshot": [
     "https://wise-zhi.github.io/StatSide/syntax-editor.png",
@@ -66,8 +66,8 @@
         <h1 id="title">从提问到报告， <span>都在 SPSS 里。</span></h1>
         <p class="lede">StatSide 是一款中英双语 AI 统计助手。在 SPSS 语法编辑器里对当前数据提问，让本机 SPSS 运行分析。写进 Word 的数字，可以回到原表逐项核对。</p>
         <div class="actions">
-          <a class="download" href="https://github.com/Wise-Zhi/StatSide/archive/refs/heads/main.zip"><span aria-hidden="true">↓</span>下载源码 ZIP</a>
-          <a href="#install">安装指南</a>
+          <a class="download" href="#install">在 SPSS 中安装<span aria-hidden="true">↓</span></a>
+          <a href="https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.1.2.zip">源码 ZIP</a>
         </div>
         <p class="note">源码预览版。需要已授权的 SPSS 及自带的 Python 3 组件。已在 SPSS 27 实测，常用分析可跳过模型设置。</p>
       </div>
@@ -77,11 +77,11 @@
         <input class="sr" type="radio" name="view" id="check"><label for="check">核对原表</label>
         <input class="sr" type="radio" name="view" id="terminal"><label for="terminal">独立终端</label>
         <figure class="editor">
-          <a class="frame" href="syntax-editor.png"><img src="syntax-editor.png" alt="在 SPSS 27 语法编辑器里用中文指定 Welch 检验、女生减男生" width="959" height="570"></a>
+          <a class="frame" href="syntax-editor.png"><img src="syntax-editor.png" alt="在 SPSS 27 语法编辑器里用中文指定 Welch 检验、女生减男生" width="748" height="418"></a>
           <figcaption>SPSS 27 实机截图。这里使用模拟数据，未连接模型。点击图片可查看原图。</figcaption>
         </figure>
         <figure class="check">
-          <a class="frame" href="syntax-check.png"><img src="syntax-check.png" alt="输入 /check 后显示两组样本量、相减方向和所用检验行" width="959" height="570" loading="lazy"></a>
+          <a class="frame" href="syntax-check.png"><img src="syntax-check.png" alt="输入 /check 后显示两组样本量、相减方向和所用检验行" width="748" height="418" loading="lazy"></a>
           <figcaption>输入 /check 核对组别、人数和 Welch 行。请再到 SPSS 输出查看器对照原表。</figcaption>
         </figure>
         <figure class="terminal">
@@ -120,20 +120,32 @@
       <section id="install" class="section two" aria-labelledby="set">
         <div>
           <p class="eyebrow">安装与启动</p>
-          <h2 id="set">注册一次，以后从 SPSS 启动。</h2>
-          <p class="intro">将<a href="https://github.com/Wise-Zhi/StatSide/archive/refs/heads/main.zip">源码 ZIP</a> 解压到打算长期保留的文件夹。本次发布只提供源码，请跳过 <code>install.ps1</code>。</p>
+          <h2 id="set">在 SPSS 里安装。</h2>
+          <p class="intro">新建语法窗口，复制整段代码，全选后按 <kbd>Ctrl+R</kbd>。无需手动下载 ZIP 或操作 PowerShell。</p>
+          <p class="note">首次运行会联网下载并核验安装脚本、源码和独立 Python 环境。请等待几分钟。若检测到不同的旧注册，程序会停止。</p>
+          <p><a href="https://github.com/Wise-Zhi/StatSide/blob/main/docs/installation.md#中文说明">下载内容与撤销方法</a> · <a href="https://github.com/Wise-Zhi/StatSide/blob/main/README.zh-CN.md#从源码运行">手动安装</a></p>
         </div>
         <div>
-          <p>手动启动一次 SPSS，再退出。安装 <a href="https://docs.astral.sh/uv/">uv</a> 后，在解压出的项目根目录打开 PowerShell，依次运行下列命令。</p>
-          <div class="source"><pre><code>uv sync --locked --python 3.12
-uv run --locked statside --self-test
-uv run --locked statside --register</code></pre></div>
+          <div class="source">
+            <div class="copy-bar"><span>SPSS · Windows x64</span><button type="button" hidden id="copy" aria-live="polite">复制代码</button></div>
+            <pre><code id="snippet">BEGIN PROGRAM Python3.
+import hashlib, urllib.request
+url = "https://raw.githubusercontent.com/Wise-Zhi/StatSide/v0.1.2/docs/install-0.1.2.py"
+pin = "74e5a65b6a64b4d738c2db3b2de70d4b6f9b4dc5d70224610673e54492f8dc45"
+with urllib.request.urlopen(url, timeout=60) as response:
+    code = response.read(65537)
+if hashlib.sha256(code).hexdigest() != pin:
+    raise RuntimeError("StatSide download could not be verified")
+setup = {"__name__": "statside_setup"}
+exec(compile(code, "StatSide setup", "exec"), setup)
+setup["main"]("install")
+END PROGRAM.</code></pre>
+          </div>
           <ol>
-            <li>自己打开 SPSS 和练习数据。新建语法窗口，输入 <code>STATSIDE.</code>，末尾为英文句点。只选中这一行，按 <kbd>Ctrl+R</kbd>。</li>
-            <li>输入 <strong>1</strong> 留在语法编辑器，或输入 <strong>2</strong> 打开终端。首次设置模型可以选<strong>跳过</strong>，之后可用 <code>/view</code> 切换视图。</li>
-            <li>用数据副本试跑，按原问卷确认计分规则。不要把整段对话当作 SPSS 语法执行。</li>
+            <li>注册成功后打开练习数据。单独选中 <code>STATSIDE.</code> 这一行运行，末尾是英文句点。</li>
+            <li>输入 <strong>1</strong> 留在语法编辑器，输入 <strong>2</strong> 打开终端。选<strong>跳过</strong>可离线使用。</li>
+            <li>确认计分规则和分析样本。不要把聊天记录当作 SPSS 语法运行。</li>
           </ol>
-          <p class="note">移动或移除源码前，在原目录执行 <code>uv run --locked statside --unregister</code> 撤销注册。</p>
         </div>
       </section>
       <section id="faq" class="section two" aria-labelledby="qa">
@@ -146,6 +158,11 @@ uv run --locked statside --register</code></pre></div>
           <details open>
             <summary>不用 API Key 也能在 SPSS 里提问吗？</summary>
             <p>可以。跳过模型设置后，常用问法由本地规则识别，统计过程仍由 SPSS 执行。模板覆盖描述统计、信度、相关、独立样本和配对样本 t 检验、单因素方差分析、卡方及线性回归。首次安装依赖可能需要联网。</p>
+          </details>
+          <details>
+            <summary>怎么确认分析的是哪批人？</summary>
+            <p>需要子样本时请打开只含目标个案的副本。早期预览可能漏掉“只看女生”等条件，请复查旧报告。发现无法保证的筛选时，StatSide 会暂停。输入 <code>/check</code> 将预计人数与原表人数对照。人数相同也可能是不同的人。</p>
+            <p><a href="https://github.com/Wise-Zhi/StatSide/blob/main/docs/sample-checks.md#哪些人进入了分析">查看原表和局限</a> · <a href="syntax-blocked.png">查看拦截示例</a></p>
           </details>
           <details>
             <summary>能连接 DeepSeek、OpenAI、Claude 或 Gemini 吗？</summary>
@@ -177,5 +194,6 @@ uv run --locked statside --register</code></pre></div>
       </div>
     </div>
   </footer>
+  <script src="install-copy.js" defer></script>
 </body>
 </html>

@@ -81,6 +81,11 @@ li { padding-left: .4rem; }
 li + li { margin-top: 1rem; }
 li::marker { font-weight: bold; color: var(--teal); }
 .source { color: var(--white); background: var(--ink); padding: 1.25rem; border-radius: .45rem; margin: 1.25rem 0; }
+.copy-bar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; color: var(--accent); font-size: .85rem; border-bottom: 1px solid #ffffff30; margin-bottom: 1rem; padding-bottom: .85rem; }
+.copy-bar button { font: inherit; font-weight: 650; padding: .45rem .9rem; cursor: pointer; border: 1px solid var(--accent); border-radius: .28rem; background: var(--accent); color: var(--ink); }
+.copy-bar button:hover { background: var(--white); }
+.source pre { user-select: all; margin-bottom: 0; }
+.source pre code { font-size: .86rem; line-height: 1.6; }
 pre { font-size: clamp(.82rem, 1.26vw, 1rem); line-height: 1.85; white-space: pre-wrap; overflow-wrap: anywhere; }
 details { border-top: 1px solid var(--edge); }
 details:last-child { border-bottom: 1px solid var(--edge); }

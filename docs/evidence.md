@@ -16,10 +16,11 @@ The [recorded SPSS table](../tests/spss27/sav_ttest.xml) orders males before fem
 
 | What to inspect | Evidence |
 | --- | --- |
-| English SPSS 27 session | [Question](editor-en.png), [row check](editor-check-en.png), [syntax](editor-syntax-en.png) and [full editor window](editor-en-full.png). The Word body matched the replay after accounting for the changed dataset name. |
+| English SPSS 27 session | [Question](editor-en.png), [row check](editor-check-en.png), [syntax](editor-syntax-en.png) and [full editor window](editor-en-full.png). The Word body matched the replay after accounting for the dataset name `Demo.sav`. |
 | English offline replay | [Editor transcript](editor-en.txt), [terminal question](terminal-en.png) and [row check](check-en.png) |
 | What a user sees in SPSS 27 | [Question](syntax-editor.png) and [row check](syntax-check.png) from the Chinese offline example |
 | What the same question produces on replay | [English Word](../sample/welch-en.docx) and [中文 Word](../sample/welch-zh.docx) with scoring, results and the syntax appendix |
+| Unresolved subgroup request in SPSS 27 | [English](editor-blocked-en.png) and [中文](syntax-blocked.png). The editor summarizes the request locally and withholds the previous result. [Compare the two SPSS sample sizes](sample-checks.md). |
 | How the prompt reaches the report | [English and Chinese walkthrough test](../tests/test_walkthrough.py) using the saved SPSS output |
 | How to recompute the statistics | [Validation procedure and limits](../validation/README.md) and [validation script](../validation/run.py) |
 

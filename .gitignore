@@ -47,6 +47,7 @@ errors.txt
 *.xls
 *.docx
 *.sps
+!docs/install.sps
 !spss_menu/Terminal.sps
 !spss_menu/StatSide.sps
 !spss_menu/Editor.sps
