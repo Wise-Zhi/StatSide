@@ -1,6 +1,6 @@
 # StatSide 0.1.2 · Source preview
 
-[中文安装说明](README.md#从源码运行) · [English setup](README.md#from-source) · [使用指南](docs/usage.md)
+[中文安装说明](README.zh-CN.md#从源码运行) · [English setup](README.md#from-source) · [使用指南](docs/usage.md)
 
 ## 本次预览
 
