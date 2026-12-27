@@ -1,4 +1,4 @@
-"""AI 中转：Key 不外露、只能问统计、有每天上限。"""
+"""Test AI relay key confidentiality, statistics-only queries, and daily limits."""
 
 import json
 import sys
@@ -62,7 +62,7 @@ def test_prompt_model_and_size_are_ours(up):
 def test_limits_per_device_address_and_total(up):
     b, c, d = "b" * 32, "c" * 32, "d" * 32
     assert [post(up[0], Q) for _ in range(3)] == [200, 200, 429]
-    assert [post(up[0], Q, b), post(up[0], Q, c)] == [200, 429]  # 同一个网址第 4 次
+    assert [post(up[0], Q, b), post(up[0], Q, c)] == [200, 429]  # Fourth attempt from the same address
     assert [post(up[0], Q, c, came="9.9.9.9, 2.2.2.2"), post(up[0], Q, d, came="3.3.3.3")] == [200, 429]
 
 

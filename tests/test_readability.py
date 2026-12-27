@@ -1,4 +1,4 @@
-"""两种终端共用精简输出，正式数字、警告和语法可随时核对。"""
+"""Both terminals share concise output. Users can review the reported figures, warnings, and syntax at any time."""
 import pytest
 
 from statside import desk, display, flow, lang, look, term

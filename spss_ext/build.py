@@ -1,4 +1,4 @@
-"""生成菜单里的对话框和安装包。 用法： python spss_ext/build.py（给了文件夹就只摆出文件，用来测试）"""
+"""Build the menu dialog and installer with python spss_ext/build.py. Pass a directory to stage files only for testing."""
 
 from __future__ import annotations
 
@@ -62,13 +62,13 @@ def dialog() -> str:
 
 
 def properties() -> str:
-    """Java 的 .properties 只认 ASCII，中文写成 \\uXXXX。"""
+    """Java .properties files require ASCII here. Escape Chinese characters as \\uXXXX."""
     esc = lambda s: "".join(c if ord(c) < 128 else f"\\u{ord(c):04x}" for c in s)
     return "".join(f"{k}={esc(v)}\n" for k, v in TEXT.items())
 
 
 def write(folder: Path) -> None:
-    """按 SPSS 认的样子摆好：命令一个文件夹，对话框一个文件夹。"""
+    """Use the directory layout SPSS expects, with separate folders for the command and dialog."""
     ext, dlg = folder / "extensions", folder / "CustomDialogs" / ID
     ext.mkdir(parents=True, exist_ok=True)
     dlg.mkdir(parents=True, exist_ok=True)
@@ -88,7 +88,7 @@ MANIFEST = {
 
 
 def _manifest() -> bytes:
-    """每行最多 72 字节，续行以空格开头，不能把一个汉字切成两半。"""
+    """Limit lines to 72 bytes, start continuation lines with a space, and never split a multibyte character."""
     out = b""
     for k, v in MANIFEST.items():
         line = b""
@@ -101,7 +101,7 @@ def _manifest() -> bytes:
 
 
 def package(target: Path) -> Path:
-    """做成 SPSS 的扩展包：双击安装，能在“扩展”菜单里卸载，不动 SPSS 的程序文件。"""
+    """Build an SPSS extension bundle that installs on double-click and uninstalls from the Extensions menu without changing SPSS program files."""
     spd = io.BytesIO()
     with zipfile.ZipFile(spd, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr(f"{ID}.xml", dialog())

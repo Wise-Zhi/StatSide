@@ -1,4 +1,4 @@
-"""SPSS 里的 AI 对话窗：打开数据就分析，在窗口里打字就回答。用录下来的真实 SPSS 输出。"""
+"""Test the SPSS chat window with recorded SPSS output. Opening data triggers analysis and typing in the window prompts a reply."""
 
 import re
 import json
@@ -17,7 +17,7 @@ REAL = ROOT / "tests/spss27"
 
 
 class FakeSpss:
-    """记住窗口里的字；运行语法时交回录好的输出。"""
+    """Store the window text and return recorded output when syntax runs."""
 
     def __init__(self, path):
         self.text, self.data = None, {"path": str(path), "name": "数据集1", "cases": 326, "variables": 30}
@@ -27,12 +27,12 @@ class FakeSpss:
         if op == "state":
             return {"data": self.data, "text": self.text, "cols": 69}
         if op == "write":
-            if self.sneak and r.get("was") is not None:  # 写之前那一瞬间用户又打了字
+            if self.sneak and r.get("was") is not None:  # The user typed just before the write.
                 self.text, self.sneak = self.text.replace("\n> ", "\n> " + self.sneak), ""
                 return {"text": self.text, "moved": True}
             self.text = r["text"]
             self.seen.append(self.text)
-            if self.just and "\n> " in self.text:  # 刚写完、还没读回来，用户就打了字
+            if self.just and "\n> " in self.text:  # The user typed after the write but before the readback.
                 at = self.text.index("\n", self.text.rindex("\n> ") + 1)
                 self.text, self.just = self.text[:at] + self.just + self.text[at:], ""
             return {"text": self.text}
@@ -58,7 +58,7 @@ class NoWindow:
 
 @pytest.fixture(autouse=True)
 def my_files(tmp_path, monkeypatch):
-    """测试不去翻这台电脑上真的文件。"""
+    """Keep tests from searching real files on this computer."""
     at = {k: tmp_path / k for k in ("桌面", "下载", "文档")}
     [p.mkdir() for p in at.values()]
     monkeypatch.setattr(desk.find, "places", lambda: at)
@@ -105,7 +105,7 @@ def test_everything_only_when_asked(me):
     assert "· 焦虑越高，社会支持越低" in t
     assert "· 性别：焦虑、社会支持" in t and "· 年级：焦虑、社会支持" in t
     assert "已做 5 项检验" in t and "反向题还没确认：Q3 Q7" in t
-    assert "M =" not in t and "p " not in t  # 数字不放在第一屏
+    assert "M =" not in t and "p " not in t  # Keep numbers off the first screen.
 
 
 def test_every_test_is_counted_once(me):
@@ -184,7 +184,7 @@ def test_changing_reversed_items_recomputes_and_is_remembered(me):
 def test_only_a_person_can_mark_it_checked(me, tmp_path):
     d, f = me
     d.again()
-    assert not (tmp_path / "r.json").exists()  # 没人看过就不记
+    assert not (tmp_path / "r.json").exists()  # Save settings only after review.
     ask(d, f, "对")
     assert "记住了" in f.text
     f.data = f.data | {"name": "数据集2"}
@@ -300,7 +300,7 @@ def test_tables_become_sav_next_to_the_original(tmp_path):
     assert (one.name, two.name) == ("a.sav", "a.sav") and desk.as_sav(one) == one
 
 
-# ---------- 还没打开数据：自己找 ----------
+# ---------- Find data when no dataset is open ----------
 
 @pytest.fixture
 def empty(tmp_path, my_files):
@@ -319,7 +319,7 @@ def test_lists_files_then_a_number_opens_one(empty, my_files):
     ask(d, f, "1")
     d.tick(), d.tick()
     assert f.data["path"].endswith("焦虑问卷.sav") and "● AI  焦虑问卷.xlsx  326 份" in f.text and d.folder() == my_files["下载"]
-    assert [p.name for p in my_files["下载"].iterdir() if p.stem == "焦虑问卷"] == ["焦虑问卷.xlsx"]  # 不往用户的文件夹里塞东西
+    assert [p.name for p in my_files["下载"].iterdir() if p.stem == "焦虑问卷"] == ["焦虑问卷.xlsx"]  # Leave the user's folder untouched.
     assert (my_files["下载"] / "焦虑问卷.xlsx").exists()
 
 
@@ -348,12 +348,12 @@ def test_same_excel_is_not_converted_twice(my_files):
     shutil.copyfile(SAV.with_suffix(".xlsx"), x)
     one = desk.as_sav(x)
     when = one.stat().st_mtime_ns
-    __import__("time").sleep(1.1)  # 转换出来的文件里带着时间，隔一秒也要认得是同一份
+    __import__("time").sleep(1.1)  # Converted files contain timestamps. Recognize the same file even when conversions are a second apart.
     assert desk.as_sav(x) == one and one.stat().st_mtime_ns == when and desk.origin(one) == x.resolve()
     assert not list(x.parent.glob("*.sav"))
     y = my_files["下载"] / "sub" / "焦虑问卷.xlsx"
     y.parent.mkdir()
-    shutil.copyfile(x, y)  # 同名但在别的文件夹
+    shutil.copyfile(x, y)  # Same filename in a different folder
     assert desk.as_sav(y) != one and desk.origin(desk.as_sav(y)) == y.resolve()
 
 
@@ -367,7 +367,7 @@ def test_second_double_click_uses_the_open_spss(me, my_files):
 
 
 def test_old_window_left_open_is_not_taken_for_a_question(empty, tmp_path):
-    """助手意外断开后又被叫出来，窗口里还留着上次的字。真机上它把这些当成用户的话去找文件。"""
+    """After an unexpected disconnect, reopening the assistant leaves old text in the window. On a real system this text triggered a file search as if the user had typed it."""
     d, f = empty
     old = f.text
     assert old and "\n> " in old
@@ -378,7 +378,7 @@ def test_old_window_left_open_is_not_taken_for_a_question(empty, tmp_path):
 
 
 def test_enter_pressed_while_stray_text_is_moved_into_the_box(me):
-    """字打在了输入框外面，收进框里的那一瞬间正好按了回车：要当成发送，不能让他再按一次。"""
+    """Treat Enter pressed while moving stray text into the input box as a submission. No second keypress should be needed."""
     d, f = me
     f.text = "写报告吧" + f.text
     d.tick()
@@ -391,7 +391,7 @@ def test_enter_pressed_while_stray_text_is_moved_into_the_box(me):
 @pytest.mark.parametrize("cut", range(1, 9))
 @pytest.mark.parametrize("where", ["● ", "反向题对吗", "────", "/ 命令"])
 def test_a_sentence_typed_elsewhere_arrives_whole(me, cut, where):
-    """用户点了别的地方再打字，打到一半窗口重画了：前半句进了框，后半句还在外面。真机上只听到后半句。"""
+    """A redraw while typing elsewhere moved only the first half into the input box. On a real system the assistant received only the second half."""
     d, f = me
     said = "男女焦虑有没有差别"
     for part in (said[:cut], said[cut:] + "\n    "):
@@ -403,7 +403,7 @@ def test_a_sentence_typed_elsewhere_arrives_whole(me, cut, where):
 
 
 def test_uninstall_asks_to_close_the_window_first(monkeypatch):
-    """助手还开着时删不干净，什么都别动，先请用户关窗。"""
+    """Uninstallation cannot finish while the assistant is open. Leave everything untouched and ask the user to close the window first."""
     said, touched = [], []
     monkeypatch.setattr(desk.dock, "find_windows", lambda t: [1])
     monkeypatch.setattr(desk, "tell", said.append)
@@ -414,11 +414,11 @@ def test_uninstall_asks_to_close_the_window_first(monkeypatch):
 
 
 def test_program_folder_goes_even_if_it_is_busy_at_first(tmp_path):
-    """真机上卸载后程序文件夹还在：等 3 秒就删，那时程序还没退。"""
+    """On a real system the program folder survived uninstallation because deletion started after three seconds, before the process exited."""
     home = tmp_path / "有 空格" / "statside"
     home.mkdir(parents=True)
     (home / "_internal").mkdir()
-    with open(home / "statside.exe", "wb") as busy:  # 开着的文件删不掉
+    with open(home / "statside.exe", "wb") as busy:  # An open file prevents deletion.
         p = desk.remove_later(home)
         time.sleep(2.5)
         assert home.exists() and p.poll() is None

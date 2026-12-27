@@ -1,7 +1,7 @@
-"""说中文还是英文。两种话在代码里挨着写：L("中文", "English")。
+"""Choose Chinese or English. Keep translations together in calls such as L("Chinese", "English").
 
-首次跟随 Windows 显示语言，此后沿用上次对话语言。识别在本地完成。
-用户打的字两种语言都认，和现在说哪种语言无关。
+Start with the Windows display language, then reuse the last conversation language. Detect language locally.
+Accept input in either language regardless of the current reply language.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ def _windows_ui() -> int:
 
 
 def system_language() -> str:
-    """读取系统界面语言，不用键盘布局、数据内容或小数点格式猜测。"""
+    """Read the system UI language directly without inferring it from the keyboard layout, data, or decimal separator."""
     try:
         return "zh" if (_windows_ui() & 0x3ff) == 0x04 else "en"
     except (AttributeError, OSError):
@@ -47,7 +47,7 @@ def L(zh, en):
 
 
 def live(space: dict, **make) -> None:
-    """模块开头就定下来的字：换语言时要重新算一遍。写法是 live(globals(), 名字=lambda: L(...))。"""
+    """Recompute module-level strings when the language changes. Use live(globals(), name=lambda: L(...))."""
     for name, f in make.items():
         space[name] = f()
         _texts.append((space, name, f))
@@ -60,7 +60,7 @@ def use(new: str) -> bool:
     now = new
     for space, name, f in _texts:
         old, value = space[name], f()
-        if isinstance(old, dict):  # 别的模块可能已经拿着它了，原地换
+        if isinstance(old, dict):  # Update in place because other modules may already hold references.
             old.clear()
             old.update(value)
         elif isinstance(old, list):
@@ -84,7 +84,7 @@ _SYNTAX = re.compile(
 
 
 def preference(text: str) -> str:
-    """只有独立的语言要求才在本地处理。带统计问题的句子仍交给正常流程。"""
+    """Handle standalone language requests locally. Route requests that include statistical questions through the usual workflow."""
     x = text.strip().lower().strip(" 。.!！")
     zh = re.fullmatch(r"(?:请|请你)?(?:改用|切换到|换成|使用|用)?(中文|汉语|英语|英文)(?:回答|回复|交流|显示|作答|对话)?", x)
     if zh:
@@ -94,7 +94,7 @@ def preference(text: str) -> str:
 
 
 def guess(text: str) -> str:
-    """这句话是什么语言。看不出来就是空的，比如“Q3 Q7”“yes”。中英文以外的语言，固定的字先用英文。"""
+    """Detect the message language. Return an empty string for ambiguous input such as "Q3 Q7" or "yes". Default to English for fixed text in other languages."""
     x = text.strip()
     if not x or x.startswith(("/", "／", "、")):
         return ""
@@ -109,7 +109,7 @@ def guess(text: str) -> str:
         return "en"
     if re.search(r"(?:请|改|使)?用中文(?:写|回答|回复|解释|输出|生成|报告)|\b(?:answer|reply|respond|write|report)\s+in Chinese\b", x, re.I):
         return "zh"
-    if re.search("[\u3040-\u30ff\uac00-\ud7af]", x):  # 日文、韩文
+    if re.search("[\u3040-\u30ff\uac00-\ud7af]", x):  # Japanese and Korean
         return "en"
     if re.search("[\u4e00-\u9fff]", x):
         if re.search(r"[吗呢么？]|请|帮我|我想|能否|有没有|比较|之间|是否|怎么|如何|分析一下", x):
@@ -120,7 +120,7 @@ def guess(text: str) -> str:
     words = re.findall(r"[A-Za-z]{2,}", x)
     if len(words) < 2:
         return ""
-    # 一串裸变量或统计量没有可靠的对话语言。
+    # Variable names or statistics alone do not reliably indicate the conversation language.
     return "en" if _ASK_EN.match(x) or "?" in x or len({w.lower() for w in COMMON.findall(x)}) >= 2 else ""
 
 

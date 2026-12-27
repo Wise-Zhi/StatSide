@@ -1,4 +1,4 @@
-"""在自己的终端里聊，和在语法编辑器里聊：换着用，聊天是同一份。"""
+"""Switching between the standalone terminal and the syntax editor preserves the same conversation."""
 
 import re
 
@@ -83,7 +83,7 @@ def test_both_places_show_the_same_chat(me):
     d.tick()
     assert f.text is None and "男生和女生的焦虑有差别吗" in d.term.text and "焦虑和社会支持有关系吗" in d.term.text
     d.tick(), d.tick()
-    assert d.term.on  # 语法窗口没了不等于用户不用了
+    assert d.term.on  # Closing the syntax window does not necessarily mean the user is finished.
 
 
 def test_one_click_goes_to_the_editor(me):
@@ -97,7 +97,7 @@ def test_closing_while_it_works_stops_the_ai(me):
     d, _ = me
     d.term.on = False
     assert d._escaped()
-    d.draw(busy="正在想")  # 不能报错
+    d.draw(busy="正在想")  # Must not raise an error.
 
 
 def test_half_a_line_goes_along(me):
@@ -192,7 +192,7 @@ def test_only_closes_windows_with_nothing_else_in_them(text, ours):
 
 
 def test_the_editor_scrolls_down_even_when_it_is_behind(monkeypatch):
-    """窗口在后面时 SPSS 不理按键，只送滚轮：一个按键都不许有。"""
+    """SPSS ignores keystrokes when the window is in the background. Send only mouse wheel events and no keystrokes."""
     got = []
     monkeypatch.setattr(desk, "POST", lambda h, m, a, b: got.append((h, m, a >> 16)))
     monkeypatch.setattr(desk.dock, "find_windows", lambda t: [77])

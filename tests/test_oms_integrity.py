@@ -1,4 +1,4 @@
-"""只改留存 OMS 和模拟问卷的内存副本，检查每个数归属的变量与组别。"""
+"""Modify only in-memory copies of saved OMS output and simulated questionnaires. Check the variable and group associated with each number."""
 
 import xml.etree.ElementTree as ET
 from copy import deepcopy
@@ -257,7 +257,7 @@ def test_each_test_uses_the_named_statistics_instead_of_the_first_row_or_cell(sa
     assert before["table"]
     rows = outcome(root, kind).find("{*}dimension")
     if kind == HOMO:
-        significant(rows[1])  # 基于中位数，与基于平均值的结果不同
+        significant(rows[1])  # The median-based result differs from the mean-based result.
         rows[0], rows[1] = rows[1], rows[0]
     else:
         stats = rows[0].find("{*}dimension")

@@ -63,7 +63,7 @@ def test_every_method_builds(survey):
 
 
 def test_syntax_shape(survey):
-    """交互模式下，空行或缺句点都会让命令断开。"""
+    """In interactive mode, blank lines or missing periods break commands."""
     s, p, setup = survey
     g, y, age = names(p)
     out = build(s.ds, setup, [{"method": "ttest", "group": g, "targets": ["S1"]},
@@ -75,7 +75,7 @@ def test_syntax_shape(survey):
 
 
 def evaluate(ds, setup, syntax):
-    """在 pandas 里执行生成的 COMPUTE，核对计分是否正确。"""
+    """Run the generated COMPUTE statements in pandas to verify scoring."""
     df = ds.frame.copy()
     for m in setup["missing"]:
         df.loc[df[m["variable"]] == m["value"], m["variable"]] = float("nan")
@@ -103,7 +103,7 @@ def test_scoring_is_right(survey, score):
     want = raw.sum(axis=1, skipna=False) / (1 if score == "sum" else 10)
     assert (df["S1_score"] - want).abs().max() < 1e-9
     assert df["S1_score"].isna().sum() == 3
-    assert df["S1_score"].corr(df["S2_score"]) < -0.2  # 模拟数据就是按负相关造的
+    assert df["S1_score"].corr(df["S2_score"]) < -0.2  # The simulated data were generated with a negative correlation.
 
 
 @pytest.mark.parametrize("step,why", [

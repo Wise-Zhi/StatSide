@@ -1,4 +1,4 @@
-"""聊天记录：每个数据文件夹各存各的，只存在这台电脑上。"""
+"""Store chat history locally, separately for each data directory."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .lang import L
 
-KEEP = 200  # 一次聊天最多留这么多条
+KEEP = 200  # Maximum messages retained per chat
 
 
 def _shelf(home: Path, data: str) -> Path:
@@ -26,7 +26,7 @@ def new(data: str) -> dict:
 
 
 def save(home: Path, chat: dict) -> None:
-    """没说过话的不存。先写到旁边再换过去，断电也不会坏。"""
+    """Skip empty chats. Write to a sibling file before replacing the original to protect against power loss."""
     if not chat["title"]:
         return
     chat["log"], chat["time"] = chat["log"][-KEEP:], time.time()
@@ -38,12 +38,12 @@ def save(home: Path, chat: dict) -> None:
 
 
 def every(home: Path, data: str) -> list[dict]:
-    """同一个文件夹里的聊天，新的在前。坏掉的文件跳过。"""
+    """List chats in one directory newest first, skipping corrupt files."""
     return _read(_shelf(home, data).glob("*.json"))
 
 
 def everything(home: Path) -> list[dict]:
-    """所有的聊天，新的在前。"""
+    """List all chats newest first."""
     return _read((home / "chats").glob("*/*.json"))
 
 
@@ -71,6 +71,6 @@ def when(t: float) -> str:
 
 
 def recap(log: list, background: str = "") -> str:
-    """换了新会话时，把前面聊过的带上。"""
+    """Carry previous messages into a new session."""
     text = "\n".join((L("用户：", "User: ") if who == "我" else L("你：", "You: ")) + re.sub(r"\n+", "\n", "\n".join(t)) for who, t in log[-12:])
     return (L("研究背景：", "Research background: ") + background + "\n\n" if background else "") + text[-6000:]

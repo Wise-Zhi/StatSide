@@ -1,4 +1,4 @@
-"""在 SPSS 的语法窗口里打 STATSIDE. 把 AI 叫出来；关掉窗口就是不用了。"""
+"""Enter STATSIDE. in the SPSS syntax window to launch the assistant. Close the window to end the session."""
 
 import xml.dom.minidom
 from pathlib import Path
@@ -21,7 +21,7 @@ def test_command_files_go_into_every_users_own_folder(tmp_path):
     space = {}
     exec(compile(got[0].with_suffix(".py").read_text(encoding="utf-8"), "STATSIDE.py", "exec"), space)
     assert space["EXE"] == str(exe)
-    space["Run"]({})  # 程序不在了也不出错
+    space["Run"]({})  # Handle an already exited program without error.
     calling.remove(tmp_path)
     assert not list(tmp_path.rglob("STATSIDE*"))
 

@@ -1,4 +1,4 @@
-"""无需 SPSS 授权和 API Key 的安装包自检。只读程序自带的练习文件。"""
+"""Check the installation without an SPSS license or API key. Read only the bundled practice files."""
 
 import io
 import zipfile

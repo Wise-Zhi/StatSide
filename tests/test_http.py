@@ -1,4 +1,4 @@
-"""三个本地 HTTP 入口使用相同的正文长度规则，拒绝请求时不把正文交给上层。"""
+"""All three local HTTP endpoints enforce the same body length rules and withhold rejected request bodies from higher layers."""
 from email.message import Message
 from io import BytesIO
 from types import SimpleNamespace

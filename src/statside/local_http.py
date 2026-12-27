@@ -1,4 +1,4 @@
-"""本地端点只处理已知长度的正文。短请求被拒绝时，避免 Windows 复位连接。"""
+"""Local endpoints accept only bodies of known length. Avoid Windows connection resets when rejecting short requests."""
 from email.message import Message
 from http.server import BaseHTTPRequestHandler
 
@@ -16,7 +16,7 @@ def content_length(headers: Message) -> int | None:
 
 
 def discard(handler: BaseHTTPRequestHandler, size: int | None) -> None:
-    """只清掉有界的少量输入，避免为错误请求长时间等待或分配大块内存。"""
+    """Drain only a small, bounded amount of input to avoid long waits or large allocations for invalid requests."""
     handler.close_connection = True
     if size:
         try:

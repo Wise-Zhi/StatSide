@@ -1,4 +1,4 @@
-"""各版本 SPSS：找得到、认得出版本、29 到 31.0.1 从里面启动。"""
+"""Test SPSS discovery and version detection across releases and internal launch for versions 29 through 31.0.1."""
 
 import ast
 import json
@@ -15,7 +15,7 @@ WORKERS = sorted((Path(spss.__file__).parent / "worker").glob("*.py"))
 
 @pytest.mark.parametrize("f", WORKERS, ids=lambda f: f.name)
 def test_runs_on_the_oldest_python(f):
-    ast.parse(f.read_text(encoding="utf-8"), feature_version=(3, 4))  # SPSS 24 带的是 3.4
+    ast.parse(f.read_text(encoding="utf-8"), feature_version=(3, 4))  # SPSS 24 ships with Python 3.4.
 
 
 @pytest.mark.parametrize("v, out", [((24, 0), False), ((26, 0), False), ((27, 0), False), ((28, 0, 1), False), ((29, 0), True), ((30, 0, 0), True),

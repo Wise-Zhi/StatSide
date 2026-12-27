@@ -1,4 +1,4 @@
-"""直接读取 OMS number。只按预先指定的层级比较，不在整份 XML 中搜索近似值。"""
+"""Read OMS number attributes directly. Compare only at predefined hierarchy levels without searching the entire XML for approximate matches."""
 
 import math
 import xml.etree.ElementTree as ET
@@ -81,4 +81,4 @@ def run(out, inputs):
     })
     print(f"numeric  原表坐标 / OMS cells  {len(rows) - failed}/{len(rows)}")
     require(len(rows) == 818 and not failed, "原表核验失败，见 numeric.csv 的 passed 列")
-    return expected  # 原始精度的独立值。下游不读取上一次运行的文件。
+    return expected  # Independent values at full precision. Downstream steps do not read files from the previous run.

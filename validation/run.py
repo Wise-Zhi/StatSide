@@ -1,4 +1,4 @@
-"""从仓库根运行 python validation/run.py --help。"""
+"""Run python validation/run.py --help from the repository root."""
 
 import argparse
 import os
@@ -11,7 +11,7 @@ from fixtures import ROOT, SAMPLES, load_inputs, require
 
 
 def product_data(inputs, out):
-    # 只在回放或测量时加载工作树的纯 Python 模块。
+    # Load pure Python modules from the working tree only during replay or measurement.
     os.environ["STATSIDE_LANG"] = "zh"
     os.environ.setdefault("STATSIDE_HOME", str(out / ".statside"))
     if sys.path[0] != str(ROOT / "src"):

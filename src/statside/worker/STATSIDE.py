@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""在 SPSS 内选界面，EDITOR 和 TERMINAL 可直达。兼容 SPSS 自带的 Python 3.4。"""
+"""Choose an interface in SPSS or open one directly with EDITOR or TERMINAL. Compatible with Python 3.4 bundled with SPSS."""
 
 import os
 import subprocess
@@ -11,7 +11,7 @@ def Run(args):
     if not os.path.exists(EXE):
         print("statside is not installed any more. Run the install line again.")
         return
-    # SPSS 会给自己的 Python 设环境变量，带过去会让别的 Python 起不来
+    # Inheriting variables SPSS sets for its own Python can prevent other Python interpreters from starting.
     env = dict((k, v) for k, v in os.environ.items() if not k.upper().startswith("PYTHON"))
     supplied = repr(args).upper()
     modes = [word for word in ("EDITOR", "TERMINAL") if word in supplied]

@@ -1,4 +1,4 @@
-"""启动侧边栏。默认开桌面小窗；加 --browser 就在浏览器里用。"""
+"""Start the sidebar in a small desktop window by default or in a browser with --browser."""
 
 from __future__ import annotations
 

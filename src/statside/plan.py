@@ -1,6 +1,6 @@
-"""分析计划：检查 AI（或离线规则）选的方法和变量是否说得通，再生成 SPSS 语法。
+"""Validate the methods and variables selected by the AI or offline rules before generating SPSS syntax.
 
-METHODS 里的常用方法用固定模板；别的由 AI 自己写语法（method 是 syntax），由 free.py 检查后放到数据副本上跑。
+Common methods in METHODS use fixed templates. For other methods (method set to syntax), the AI writes syntax that free.py checks before execution on a copy of the data.
 """
 
 from __future__ import annotations
@@ -17,20 +17,20 @@ live(globals(), METHODS=lambda: {
     "paired": L("配对样本 t 检验", "Paired-samples t test"), "anova": L("单因素方差分析", "One-way ANOVA"), "chisq": L("卡方检验", "Chi-square test"), "regression": L("线性回归", "Linear regression"),
 })
 MAX_STEPS = 5
-FREE = "syntax"  # AI 自己写的
+FREE = "syntax"  # AI-generated syntax
 
 
 class PlanError(ValueError):
-    """计划不成立，信息可以直接给用户或 AI 看。"""
+    """Invalid plan. The message can be shown directly to the user or the AI."""
 
 
 class SpssSaid(PlanError):
-    """AI 写的语法 SPSS 跑不了。里面是 SPSS 的原话。"""
+    """SPSS cannot run the AI-generated syntax. Includes the original SPSS message."""
 
 
 @dataclass
 class Ref:
-    """计划里提到的一个量表或变量，已经解析成语法里要用的变量名。"""
+    """A scale or variable from the plan, resolved to the variable name used in syntax."""
     key: str
     title: str
     column: str
@@ -39,7 +39,7 @@ class Ref:
     level_names: list[str]
     is_string: bool = False
     scale: dict | None = None
-    column_used: str = ""  # 语法里实际出现的变量名（文字变量会换成编码后的）
+    column_used: str = ""  # Variable name used in syntax, with coded replacements for string variables
 
     @property
     def codes_used(self) -> list:
@@ -47,7 +47,7 @@ class Ref:
 
 
 def _flat(text: str) -> str:
-    """压成一行。换行会让 SPSS 把后面的文字当成新命令。"""
+    """Collapse to one line. A newline can make SPSS interpret the remaining text as a new command."""
     return re.sub(r"\s+", " ", str(text)).strip()
 
 
@@ -56,7 +56,7 @@ def _q(text: str) -> str:
 
 
 def _code_syntax(r: Ref, new: str) -> list[str]:
-    """自己写明每组对应的数字，不用 AUTORECODE：它按系统区域排序，组名可能对错，而且重复运行会报错。"""
+    """Assign each group an explicit numeric code. AUTORECODE sorts by system locale, which can mismatch group labels, and fails on repeated runs."""
     if any(re.search(r"[\r\n]", x) for x in r.levels):
         raise PlanError(L(f"“{r.title}”的选项里有换行，请先在数据里改掉。", f"An option of “{r.title}” contains a line break. Please fix it in the data first."))
     if not new or new.casefold() == r.column.casefold():
@@ -103,7 +103,7 @@ class Context:
             self._add_scale(s)
 
     def _new_name(self, base: str) -> str:
-        # SPSS 的列名最多 64 字节。保留后缀，以便重新打开文件时识别派生列。
+        # SPSS limits column names to 64 bytes. Keep the suffix to identify derived columns when reopening the file.
         stem, sep, kind = base.rpartition("_")
         if kind not in {"R", "code", "score"} or not sep:
             stem, sep, kind = base, "", ""
@@ -147,7 +147,7 @@ class Context:
 
     def ref(self, key: str) -> Ref:
         key = str(key)
-        if key not in self.scales and not self.ds.has(key):  # AI 常把得分那一列的名字当成量表的名字
+        if key not in self.scales and not self.ds.has(key):  # The AI often uses the score column name as the scale name.
             key = next((k for k, s in self.scales.items() if s["column"].lower() == key.lower()), key)
         if key in self.scales:
             s = self.scales[key]
@@ -187,7 +187,7 @@ def _refs(ctx: Context, step: dict, field: str, least: int = 1) -> list[Ref]:
 
 
 def _coded(r: Ref, codes: dict[str, str], ctx: Context) -> str:
-    """文字型分组变量先转成数字编码。"""
+    """Convert string grouping variables to numeric codes first."""
     r.column_used = r.column
     if not r.is_string:
         return r.column
@@ -379,7 +379,7 @@ def _free(ctx: Context, step: dict) -> dict:
         raise PlanError(str(e)) from None
     if free.only_prepares(code):
         raise PlanError(L("这一步只整理了数据，没有分析。", "This step only prepares data and analyses nothing. ") + free.ALONE())
-    if any(re.match(r"FACTOR\b", c, re.I) and not re.search(r"/\s*PRINT\b[^/]*\b(?:KMO|ALL)\b", c, re.I) for c in free.commands(code)):  # 论文里都要报告，AI 常忘
+    if any(re.match(r"FACTOR\b", c, re.I) and not re.search(r"/\s*PRINT\b[^/]*\b(?:KMO|ALL)\b", c, re.I) for c in free.commands(code)):  # The AI often omits these required reporting details.
         raise PlanError(L("因子分析要报告 KMO 和 Bartlett 检验，在 /PRINT 里加上 KMO 再来。", "A factor analysis has to report KMO and Bartlett's test. Add KMO to /PRINT and call again."))
     roles = _roles(ctx, code, step)
     title = _flat(step.get("title") or "")[:80] or L("AI 写的分析", "Analysis written by the AI")
@@ -389,7 +389,7 @@ def _free(ctx: Context, step: dict) -> dict:
 
 
 def _roles(ctx: Context, code: str, step: dict) -> list[str]:
-    """从语法里读出谁是因变量、谁是自变量，和 AI 说的对一遍。对不上就是搞反了，不让跑。"""
+    """Compare dependent and independent variables in the syntax with the AI's description. Block execution if their roles are reversed."""
     commands = free.commands(code)
     found, charts = sense.roles(commands), sense.drawn(code, commands)
     if not found and not charts:
@@ -400,7 +400,7 @@ def _roles(ctx: Context, code: str, step: dict) -> list[str]:
     if found and (not y or not xs):
         raise PlanError(L("这一步有因变量和自变量。先想清楚用户问的是谁影响谁，把因变量写进 outcome，自变量（包括分组、中介、调节）写进 predictors，再来。", "This step has an outcome and predictors. Work out from the question what explains what, put the dependent variable in outcome and the independent ones (including groups, mediators and moderators) in predictors, then call again."))
     ys, used = {v.lower() for a, _ in found for v in a}, {v.lower() for _, b in found for v in b}
-    made = {}  # 由别的变量算出来的（中心化、交互项）也算那个变量
+    made = {}  # Count derived terms (centered variables and interactions) as references to the original variables.
     for c in free.commands(code):
         m = re.match(r"(?:IF\s*\(.*?\)\s*|COMPUTE\s+)([\w.@#$]+)\s*=\s*(.*)", c, re.I | re.S)
         for new, old in ([(m[1], m[2])] if m else [(v, x[0]) for x in re.findall(r"RECODE\s+(.*?)\bINTO\s+([^/.]*)", c, re.I | re.S) for v in x[1].split()]):
@@ -421,7 +421,7 @@ def _roles(ctx: Context, code: str, step: dict) -> list[str]:
 
 
 def _as_range(points: list[float], values) -> tuple[list[float], list[tuple[float, float]]]:
-    """编码超过 3 个时，看能不能并成“一段范围加一个值”，范围里不能夹着正常数据。"""
+    """For more than three codes, try combining them into one range and one value. The range must exclude valid data."""
     normal = values[~values.isin(points)]
     for a, b, rest in ((0, -1, []), (1, -1, points[:1]), (0, -2, points[-1:])):
         lo, hi = points[a], points[b]
@@ -457,7 +457,7 @@ def _score_syntax(s: dict) -> list[str]:
 
 
 def build(ds: Dataset, setup: dict, steps: list[dict], question: str = "", limit: int = MAX_STEPS) -> dict:
-    """校验并生成语法。任何一步不成立都抛 PlanError，不会给出半截语法。"""
+    """Validate the plan and generate syntax. Raise PlanError on any invalid step without returning partial syntax."""
     if not isinstance(steps, list) or not steps:
         raise PlanError(L("没有分析步骤。", "There are no analysis steps."))
     if len(steps) > limit:
@@ -494,7 +494,7 @@ def build(ds: Dataset, setup: dict, steps: list[dict], question: str = "", limit
         prep += [L("* 把这些编码当作缺失值.", "* Treat these codes as missing values."), *missing]
     if removed:
         prep += clean.marker_syntax(ds, setup, keep, removed)
-    # 卡方和描述统计会再引用原文字列，不能用最后一个步骤的列名作为编码目标。
+    # Chi-square tests and descriptive statistics reuse the original string column. Do not use the last step's column name as the coding target.
     for old, target in codes.items():
         prep += _code_syntax(ctx.ref(old), target)
     for s in scales:
@@ -502,7 +502,7 @@ def build(ds: Dataset, setup: dict, steps: list[dict], question: str = "", limit
     if scales or codes or removed:
         prep.append("EXECUTE.")
 
-    lines, batches = [], [[]]  # AI 写的每一段单独跑，出了错才知道是哪一段，也不会连累别的
+    lines, batches = [], [[]]  # Run each AI-generated block separately to isolate errors and identify the failing block.
     if question.strip():
         lines += [L("* 研究问题：", "* Research question: ") + _flat(question).rstrip(".") + " .", ""]
     if prep:

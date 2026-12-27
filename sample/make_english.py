@@ -1,4 +1,4 @@
-"""把模拟数据的说明换成英文，数字不变。给英文版试用和测试。"""
+"""Translate simulated data descriptions into English for trials and tests of the English version. Keep all numbers unchanged."""
 
 from pathlib import Path
 

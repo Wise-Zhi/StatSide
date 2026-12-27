@@ -1,11 +1,11 @@
-"""升级与卸载共用的安装目录检查。此模块只依赖标准库。"""
+"""Installation directory checks shared by upgrades and uninstalls. This module uses only the standard library."""
 from pathlib import Path
 
 MENU = {"StatSide.sps": b"STATSIDE.", "Editor.sps": b"STATSIDE EDITOR.", "Terminal.sps": b"STATSIDE TERMINAL."}
 
 
 def replaceable(home: Path) -> bool:
-    """遇到额外文件、已编辑的菜单脚本或重定向目录，留给用户先备份。"""
+    """Leave extra files, edited menu scripts, and redirected directories untouched so the user can back them up first."""
     try:
         if home.is_symlink() or home.is_junction():
             return False

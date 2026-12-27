@@ -1,7 +1,7 @@
-"""AI 的回答边写边看。
+"""Show AI responses as they arrive.
 
-Harness 只在整段写完后才交回来，所以让它连到本机的这个小中转：请求原样转给那一家，回来的字流过时顺便看一眼。
-什么都不存、不改；中转只在本机听，路径里带暗号。
+Harness returns only complete responses, so route it through a local relay that forwards requests unchanged to the provider and reads the response stream in transit.
+The relay stores and modifies nothing, listens only locally, and includes a secret in the path.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ SKIP = {"host", "content-length", "connection", "accept-encoding", "transfer-enc
 
 
 def words(line: bytes) -> str:
-    """一行 SSE 里的正文。三种格式都认，思考过程不算。"""
+    """Extract response text from one SSE line in any of three formats, excluding reasoning."""
     if not line.startswith(b"data:"):
         return ""
     try:
@@ -39,7 +39,7 @@ def words(line: bytes) -> str:
 
 class Tap:
     def __init__(self, to: str, tell: Callable[[str], None]):
-        """tell 收到的是这一段到现在为止的全部正文；每次新的请求从空的开始。"""
+        """Pass all response text received so far to tell. Start each request with an empty buffer."""
         secret, base = "/" + secrets.token_urlsafe(16), to.rstrip("/")
 
         class Handler(BaseHTTPRequestHandler):
@@ -82,7 +82,7 @@ class Tap:
                         said += new
                         try:
                             tell(said)
-                        except Exception:  # 看不看得见都不能耽误回答
+                        except Exception:  # Preview availability must never delay the response.
                             pass
 
             do_POST = do_GET = pass_on

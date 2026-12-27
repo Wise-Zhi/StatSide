@@ -1,4 +1,4 @@
-"""把一句话变成分析计划。有 API Key 时问模型，没有时用离线关键词规则。"""
+"""Convert a request into an analysis plan. Query the model when an API key is available and use offline keyword rules otherwise."""
 
 from __future__ import annotations
 
@@ -66,20 +66,20 @@ Rules:
 
 
 class AIError(RuntimeError):
-    """能直接给用户看的模型调用问题。"""
+    """A model request error suitable for display to the user."""
 
 
 def _model_socket(address, timeout, source_address):
-    """仅优化官方接口的 TCP 连接。部分网络下 DNS 返回的首个地址会一直超时。"""
+    """Optimize TCP connections only for the official endpoint. On some networks the first DNS address consistently times out."""
     if address != ("api.deepseek.com", 443) or not isinstance(timeout, (float, int)) or timeout <= 1:
         return socket.create_connection(address, timeout, source_address)
     try:
-        # 标准库依次尝试系统返回的所有地址。首轮每个地址最多等一秒。
+        # The standard library tries all system-provided addresses in order. Allow one second per address on the first pass.
         sock = socket.create_connection(address, 1, source_address, all_errors=True)
     except TimeoutError:
         return socket.create_connection(address, timeout, source_address)
     except ExceptionGroup as errors:
-        # 末个地址可能立即拒绝，之前的地址仍有可能只是慢。此阶段尚未发送 HTTP。
+        # The last address may refuse immediately while earlier ones are merely slow. No HTTP request has been sent yet.
         if errors.subgroup(TimeoutError):
             return socket.create_connection(address, timeout, source_address)
         raise errors.exceptions[-1] from None
@@ -129,7 +129,7 @@ class _ModelHandler(urllib.request.HTTPSHandler, urllib.request.HTTPRedirectHand
 
 
 def model_urlopen(req: urllib.request.Request, timeout: float):
-    """只允许同源跳转，保留 urllib 的代理、TLS 及证书校验。"""
+    """Allow only same-origin redirects and retain urllib's proxy handling, TLS, and certificate checks."""
     return urllib.request.build_opener(_ModelHandler(req.full_url)).open(req, timeout=timeout)
 
 
@@ -155,7 +155,7 @@ class Config:
 
 
 def describe(profile: dict, setup: dict) -> dict:
-    """发给模型的全部数据信息：只有变量说明和计数，没有任何一行原始答卷。"""
+    """Send only variable descriptions and counts to the model. Never send individual responses."""
     scales = setup.get("scales", [])
     items = {n for s in scales for n in s["items"]}
     labels = {v["name"]: v["label"] for v in profile["variables"]}
@@ -164,7 +164,7 @@ def describe(profile: dict, setup: dict) -> dict:
         if v["name"] in items or v["role"] == "id" or v["kind"] == "date":
             continue
         row = {"name": v["name"], "label": v["label"], "type": v["kind"], "unique": v["unique"]}
-        # 文字取值可能是姓名等个人信息：只有明显是分类选项时才发
+        # Text values may contain names or other personal data. Send only clear categorical options.
         if "levels" in v and (v["kind"] == "numeric" or profile["rows"] >= 5 * v["unique"]):
             row["levels"] = [v["value_labels"].get(str(x), x) for x in v["levels"]]
         variables.append(row)
@@ -212,7 +212,7 @@ def _parse(text: str) -> dict:
 
 
 def ask_model(cfg: Config, question: str, info: dict, history: list[dict], validate, timeout: int = 60) -> dict:
-    """validate(steps) 不通过时，把原因告诉模型再试一次。"""
+    """If validate(steps) fails, give the model the reason and retry once."""
     messages = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": L("数据说明（json）：\n", "About the data (json):\n") + json.dumps(info, ensure_ascii=False)}]
     messages += [{"role": "assistant" if h.get("role") == "assistant" else "user", "content": str(h.get("content", ""))[:1000]}
@@ -233,7 +233,7 @@ def ask_model(cfg: Config, question: str, info: dict, history: list[dict], valid
     return {"reply": L(f"我想到的方案不成立：{error} 可以换个说法，或说明想用哪些变量。", f"The plan I had in mind does not work: {error} Try other words, or say which variables to use."), "steps": []}
 
 
-# 只匹配完整的已知构念名称。别名用于识别提问，不写入问卷、计分设置或语法。
+# Match only complete known construct names. Use aliases only to interpret requests. Keep them out of questionnaires, scoring settings, and syntax.
 _PAIRS = (
     ("年龄", "age"), ("性别", "gender"), ("年级", "year of study"),
     ("焦虑", "anxiety"), ("社交焦虑", "social anxiety"), ("考试焦虑", "test anxiety"),
@@ -245,7 +245,7 @@ _SEX_LABELS = (("male", "男", "男生", "男性"), ("female", "女", "女生", 
 
 
 def _terms(label: str) -> tuple[str, ...]:
-    """也接受用户提供的双语全名，比如「工作投入（Work engagement）」。"""
+    """Accept full bilingual names supplied by the user, such as a local name followed by (Work engagement)."""
     text = label.strip().lower()
     if text in _EQUIVALENT:
         return _EQUIVALENT[text]
@@ -263,7 +263,7 @@ class _NameIssue(ValueError):
 
 
 def _mentions(question: str, profile: dict, setup: dict) -> list[dict]:
-    """按提问顺序匹配。长名称优先，多个字段共用一个名称时要求用户指明。"""
+    """Match in request order, preferring longer names. Ask the user to disambiguate names shared by multiple fields."""
     q = question.lower()
     for a, b in (("women|girls|females", "female"), ("men|boys|males", "male")):
         q = re.sub(rf"(?<![a-z0-9_])(?:{a})(?![a-z0-9_])", b, q)
@@ -299,7 +299,7 @@ def _mentions(question: str, profile: dict, setup: dict) -> list[dict]:
         words = [w for w in (*_terms(label or v["name"]), v["name"]) if len(w) >= 2]
         spots = list(matches(words))
         names = [str(v["value_labels"].get(str(x), x)).lower() for x in v.get("levels", []) if v["value_labels"] or v["kind"] == "string"]
-        # 只有原表确实为这两个组，才允许跨语言用组名提问。组别编号和顺序始终由原表决定。
+        # Accept translated group names only when the source table contains exactly those two groups. Always use its group codes and order.
         if len(names) == 2 and all(set(names).intersection(group) for group in _SEX_LABELS):
             groups = _SEX_LABELS
         else:
@@ -311,7 +311,7 @@ def _mentions(question: str, profile: dict, setup: dict) -> list[dict]:
             categorical = v["kind"] == "string" or (v["value_labels"] and v["unique"] <= 12) or v["unique"] <= 2
             record(spots, v["name"], label or v["name"], v["unique"] if categorical else 0)
 
-    # 没有「社交焦虑」时，不用「焦虑」替代，也不把信度请求扩大为全部量表。
+    # If social anxiety is absent, do not substitute anxiety or expand a reliability request to all scales.
     for span in matches(_EQUIVALENT):
         hits.setdefault(span, {})
     found, end = {}, -1
@@ -332,7 +332,7 @@ def _mentions(question: str, profile: dict, setup: dict) -> list[dict]:
 
 
 def ask_offline(question: str, profile: dict, setup: dict) -> dict:
-    """没有 Key 时的保底：只认几种常见问法。"""
+    """Fall back to a few common request patterns when no API key is available."""
     def no(reply: str) -> dict:
         return {"reply": reply, "steps": []}
 

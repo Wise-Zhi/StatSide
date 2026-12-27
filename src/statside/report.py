@@ -1,4 +1,4 @@
-"""把确认过的设置和 SPSS 结果排成 Word 报告。只搬运已有的文字和数字，不解释，也不重新计算。"""
+"""Format confirmed settings and SPSS results as a Word report. Use existing text and numbers without interpretation or recalculation."""
 
 from __future__ import annotations
 
@@ -12,14 +12,14 @@ from .lang import L, live
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-TEXT_WIDTH, WIDE = 9026, 13958  # A4 竖放、横放时去掉页边距的宽度，单位是 1/20 磅
+TEXT_WIDTH, WIDE = 9026, 13958  # Printable A4 widths in portrait and landscape, in twentieths of a point
 CELL_MARGIN = 60
 live(globals(), LATE=lambda: L("剔除标准或计分设置在看过结果后改动过。", "The exclusion rules or scoring settings were changed after results had been seen."))
 
-# 后面跟着等号或大小于号的才是统计符号，免得误伤选项里的字母
+# Require a following comparison sign (=, < or >) to avoid styling letters in choices as statistical symbols.
 SYMBOL = re.compile(r"(?<![A-Za-z0-9])(rs|SD|SE|M|r|t|p|F|N|n|V|d|β|α|χ|R)(?=²?(?:\([^()]*\))?\s*[=<>])|(?<![A-Za-z0-9])[αβ](?![A-Za-z0-9])")
 HEAD_SYMBOL = re.compile(r"^(rs|SD|SE|M|r|t|p|F|N|n|B|V|df|β|α|χ)(?=²?$)|(?<=Cohen's )(d)$|(?<=Cronbach's )(α)$")
-# 不注明的话，Word 会用西文字体画中文引号、破折号，又用宋体画 ² 和 é
+# Otherwise Word uses a Western font for Chinese quotes and dashes and SimSun for superscript 2 and e with an acute accent.
 MARKS = re.compile(r"([“”‘’…—①-⑳㉑-㉟]+)|([\xa0²³éαβχ−]+)")
 live(globals(), HINTS=lambda: {1: L('<w:rFonts w:hint="eastAsia"/>', '<w:rFonts w:eastAsia="Times New Roman"/>'), 2: '<w:rFonts w:eastAsia="Times New Roman"/>'})
 PLAIN = re.compile(r"^[<>−–—\d.,\s%*()（）①-⑳、]*$")
@@ -27,7 +27,7 @@ NUMBER = re.compile(r"^<?−?(\d*)(\.\d+)?\**$")
 
 
 def clean(x) -> str:
-    """去掉 XML 不允许的字符，否则整份文件都打不开。"""
+    """Strip characters forbidden in XML so the document can open."""
     return re.sub(r"[^\t\n\r\x20-\uD7FF\uE000-\uFFFD\U00010000-\U0010FFFF]", "", str(x))
 
 
@@ -46,14 +46,14 @@ def run(text: str, style: str = "") -> str:
 
 
 def _glue(text: str) -> str:
-    """“M = 3.20”中间用不断行空格，免得行首冒出一个等号。"""
+    """Use nonbreaking spaces in expressions like "M = 3.20" to keep the equals sign off the start of a line."""
     text = re.sub(r"(?<=[A-Za-zαβ²)]) ([=<>]) (?=[−.\d])", "\xa0\\1\xa0", text)
     text = re.sub(r"(\*) (?=p\b)", "\\1\xa0", text)
     return re.sub(r"(?<=\()([\d.]+), (?=[\dN])", "\\1,\xa0", text)
 
 
 def runs(text, pattern: re.Pattern = SYMBOL) -> str:
-    """统计符号排成斜体，rs 的 s 排成下标。"""
+    """Italicize statistical symbols and subscript the s in rs."""
     text, out, at = _glue(flat(text)), [], 0
     for m in pattern.finditer(text):
         sym = m.group(0)
@@ -74,7 +74,7 @@ def raw_para(content: str, style: str = "", props: str = "") -> str:
 
 
 def width(text: str) -> float:
-    """估算文字宽度，单位是一个汉字。"""
+    """Estimate text width in units of one Chinese character."""
     return sum(1 if unicodedata.east_asian_width(c) in "WF" else 0.62 if c.isupper() or c in "—%" else 0.5 for c in text)
 
 
@@ -93,7 +93,7 @@ class Report:
         seq = f'<w:fldSimple w:instr=" SEQ {L("表", "Table")} \\* ARABIC "><w:r><w:t>{self.tables}</w:t></w:r></w:fldSimple>'
         fit = _fit(head, rows, TEXT_WIDTH)
         wide = None if fit else _fit(head, rows, WIDE) or _squeeze(head, rows)
-        if wide:  # 实在放不下，这张表单独用一页横放的纸
+        if wide:  # Give the table its own landscape page if it still does not fit.
             self.body.append(raw_para("", "TableNote", _section(False)))
         self.body.append(raw_para(run(L("表 ", "Table ")) + seq + run("  ") + runs(t["title"]), "Caption"))
         self.body.append(_table(head, rows, bool(t.get("note")), *(fit or wide)))
@@ -107,19 +107,19 @@ class Report:
 
 
 def _section(landscape: bool) -> str:
-    """结束当前一节。横放的表格前后各用一次。"""
+    """End the current section. Call before and after a landscape table."""
     size = 'w:w="16838" w:h="11906" w:orient="landscape"' if landscape else 'w:w="11906" w:h="16838"'
     return (f'<w:sectPr><w:footerReference w:type="default" r:id="rId4"/><w:pgSz {size}/>'
             '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="851" w:footer="992" w:gutter="0"/></w:sectPr>')
 
 
 def _is_text(rows: list[list[str]], i: int) -> bool:
-    """分组名、规则这类文字靠左、可以换行；数字居中、不能断开。"""
+    """Left-align and wrap text such as group names and rules. Center numbers and keep them intact."""
     return i == 0 or any(not PLAIN.match(r[i]) for r in rows)
 
 
 def _fit(head: list[str], rows: list[list[str]], room: int) -> tuple[int, list[int]] | None:
-    """选字号（半磅）和列宽：先让长文字换行，再缩小字号，都不行就返回 None。"""
+    """Choose font size in half-points and column widths. Wrap long text first, then shrink the font. Return None if neither works."""
     cell = [max((width(r[i]) for r in rows), default=0) for i in range(len(head))]
     need = [max(c, width(h)) + 0.3 for c, h in zip(cell, head)]
     for size, least in ((21, 9), (18, 9), (15, 7)):
@@ -128,7 +128,7 @@ def _fit(head: list[str], rows: list[list[str]], room: int) -> tuple[int, list[i
         cols, floor = twips(need), twips(floor)
         if sum(floor) > room:
             continue
-        while (over := sum(cols) - room) > 0:  # 每次压最宽的那一列
+        while (over := sum(cols) - room) > 0:  # Narrow the widest column at each step.
             k = max((i for i in range(len(cols)) if cols[i] > floor[i]), key=cols.__getitem__)
             cols[k] = max(floor[k], cols[k] - min(over, 100))
         return size, [c + (room - sum(cols)) // len(cols) for c in cols]
@@ -136,7 +136,7 @@ def _fit(head: list[str], rows: list[list[str]], room: int) -> tuple[int, list[i
 
 
 def _squeeze(head: list[str], rows: list[list[str]]) -> tuple[int, list[int]]:
-    """横放也放不下时按比例分宽度，宁可难看也不要超出纸面。"""
+    """If landscape still falls short, allocate widths proportionally to keep the table on the page even at the expense of appearance."""
     need = [max(width(r[i]) for r in [head, *rows]) + 1 for i in range(len(head))]
     return 15, [max(int(WIDE * n / sum(need)), 200) for n in need]
 
@@ -157,7 +157,7 @@ def _table(head: list[str], rows: list[list[str]], has_note: bool, size: int, co
         return f'<w:tabs><w:tab w:val="decimal" w:pos="{int(max(pos, 0))}"/></w:tabs><w:jc w:val="left"/>'
 
     font = f'<w:sz w:val="{size}"/><w:szCs w:val="{size}"/>'
-    together = len(rows) <= 15  # 短表整张放在一页，长表只要求表题跟着表头
+    together = len(rows) <= 15  # Keep short tables on one page. For long tables, keep the caption with the header.
 
     def line(cells: list[str], top: bool, keep: bool) -> str:
         out = []
@@ -211,7 +211,7 @@ def _data(r: Report, d: dict) -> None:
 
 
 def _analyses(r: Report, sections: list[dict]) -> list[tuple[str, str]]:
-    """写出各项分析，返回要单独列出的提醒。"""
+    """Write each analysis and return notices to list separately."""
     checks, asked = [], ""
     for s in sections:
         t = s.get("table")
@@ -262,7 +262,7 @@ def _style(kind: str, sid: str, name: str, ppr: str = "", rpr: str = "", based: 
 
 def _styles() -> str:
     fonts = lambda east, west="Times New Roman": f'<w:rFonts w:ascii="{west}" w:hAnsi="{west}" w:eastAsia="{east}" w:cs="{west}"/>'
-    bold = L("", "<w:b/>")  # 黑体只管中文字，英文标题要另外加粗
+    bold = L("", "<w:b/>")  # SimHei applies only to Chinese text. Bold English headings separately.
     size = lambda half: f'<w:sz w:val="{half}"/><w:szCs w:val="{half}"/>'
     space = lambda before, after, line=360: f'<w:spacing w:before="{before}" w:after="{after}" w:line="{line}" w:lineRule="auto"/>'
     flush = '<w:ind w:firstLineChars="0" w:firstLine="0"/>'

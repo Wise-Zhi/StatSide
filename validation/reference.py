@@ -1,4 +1,4 @@
-"""按题号和计分说明重算。每个 put 指定预期的中文 OMS 坐标，计算不读 XML。"""
+"""Recompute results from item numbers and scoring instructions. Each put specifies the expected Chinese OMS coordinates. Calculations do not read XML."""
 
 from itertools import combinations
 
@@ -11,7 +11,7 @@ from fixtures import FIELDS, ITEMS, require
 
 def scores(d):
     first = d.loc[:, "Q1":"Q10"].to_numpy(float, copy=True)
-    first[:, [2, 6]] = 6 - first[:, [2, 6]]  # Q3、Q7 反向
+    first[:, [2, 6]] = 6 - first[:, [2, 6]]  # Reverse-score Q3 and Q7.
     return first, d.loc[:, "Q11":"Q22"].to_numpy(float)
 
 
@@ -23,7 +23,7 @@ def alpha(x):
 
 def reliability(put, ext, arrays):
     for s, raw in enumerate(arrays, 1):
-        x = raw[np.isfinite(raw).all(axis=1)]  # 删题分析仍用同一批完整个案
+        x = raw[np.isfinite(raw).all(axis=1)]  # Use the same complete cases for item deletion analysis.
         n, k = x.shape
         y = x.sum(axis=1)
         put("Case Processing Summary", "个案", {"有效|个案数": n, "排除|个案数": len(raw) - n}, s)
@@ -80,7 +80,7 @@ def anova(put, ext, totals, grade):
         })
         for label, equal in [("图基 HSD", True), ("盖姆斯-豪厄尔", False)]:
             post = stats.tukey_hsd(*groups, equal_var=equal)
-            for i, j in combinations(range(k), 2):  # 每对仅核 I < J 的方向
+            for i, j in combinations(range(k), 2):  # Check only the I < J direction for each pair.
                 path = f"{key}|{label}|{factor}={i + 1}|{factor}={j + 1}"
                 put("Multiple Comparisons", path, {
                     "平均值差值 (I-J)": post.statistic[i, j], "显著性": post.pvalue[i, j],
@@ -110,7 +110,7 @@ def chisq(put, ext, d):
 def regression(put, ext, d, a, b):
     gender, _, age = FIELDS[ext]
     z = np.column_stack([a, b, d.gender, d.age.mask(d.age == 999)])
-    z = z[np.isfinite(z).all(axis=1)]  # 保留原始行序，供 Durbin–Watson 使用
+    z = z[np.isfinite(z).all(axis=1)]  # Preserve the original row order for Durbin-Watson.
     y, X = z[:, 0], np.column_stack([np.ones(len(z)), z[:, 1:]])
     n, k = X.shape
     df = n - k
@@ -168,9 +168,9 @@ def paired(put, a, b):
 
 
 def calculate(ext, d):
-    """按方法分别收集独立值。整数保留类型，用于精确比较。"""
+    """Collect independently computed values by method. Keep integers as integers for exact comparison."""
     arrays = scores(d)
-    totals = [x.sum(axis=1) for x in arrays]  # 任一题缺失，总分也缺失
+    totals = [x.sum(axis=1) for x in arrays]  # If any item is missing, the total score is missing too.
     values = {}
 
     def put(table, prefix, fields, occurrence=1):

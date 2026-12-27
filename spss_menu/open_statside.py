@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""SPSS 菜单里的“统计侧边栏”：没开就启动，已经开着就把它叫到前面。
+"""SPSS menu command to launch the sidebar or bring it to the foreground if already running.
 
-由 SPSS 自带的 Python 3.8 运行，只用标准库。不连接 SPSS，不读数据。
+Use only the standard library under Python 3.8 bundled with SPSS. Do not connect to SPSS or read data.
 """
 import ctypes
 import os
@@ -11,12 +11,12 @@ import tempfile
 import time
 
 TITLE = "统计侧边栏"
-STARTING = 30  # 秒。启动要几秒，这期间再点一次不会开出第二个
+STARTING = 30  # Seconds to suppress duplicate launches while the sidebar starts.
 SW_RESTORE, SW_SHOWMINNOACTIVE = 9, 7
 
 
 def find_window():
-    """按标题找桌面小窗。浏览器标签页的标题后面还带浏览器名，不会被当成它。"""
+    """Find the desktop window by title. Browser tabs also include the browser name, so they do not match."""
     find = ctypes.windll.user32.FindWindowW
     find.argtypes, find.restype = [ctypes.c_wchar_p, ctypes.c_wchar_p], ctypes.c_void_p
     return find(None, TITLE)
@@ -30,14 +30,14 @@ def bring_front(hwnd):
 
 
 def clean_env(env):
-    """SPSS 会给自己的 Python 设 PYTHONHOME 之类的变量，带过去会让侧边栏的 Python 起不来。"""
+    """SPSS sets variables such as PYTHONHOME for its own interpreter. Inheriting them can prevent the sidebar's Python from starting."""
     return {k: v for k, v in env.items() if not k.upper().startswith("PYTHON") and k.upper() != "VIRTUAL_ENV"}
 
 
 def start(bat):
     info = subprocess.STARTUPINFO()
     info.dwFlags, info.wShowWindow = subprocess.STARTF_USESHOWWINDOW, SW_SHOWMINNOACTIVE
-    # 最外层再套一对引号，路径里有空格、括号、& 时 cmd 才不会拆开
+    # Add outer quotes so cmd keeps paths containing spaces, parentheses, or & intact.
     env = clean_env(os.environ)
     env["STATSIDE_SIDEBAR"] = "1"
     return subprocess.Popen('cmd.exe /d /s /c ""%s""' % bat, startupinfo=info, env=env,

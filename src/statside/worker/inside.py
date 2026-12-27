@@ -1,6 +1,6 @@
-"""SPSS 29 到 31.0.1 从外面连不上（IBM 确认过的毛病，31.0.2 修好了），就从 SPSS 里面启动。
+"""Start inside SPSS because versions 29 through 31.0.1 reject external connections. IBM confirmed the issue and fixed it in 31.0.2.
 
-SPSS 运行这个脚本时会把连接端口放进环境变量，这里再放一个脱开的进程带着它去连，自己马上结束，不占着 SPSS。
+SPSS sets the connection port in an environment variable when running this script. Launch a detached process that inherits the port and connects, then exit immediately to free SPSS.
 """
 
 import json

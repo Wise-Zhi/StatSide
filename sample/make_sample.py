@@ -1,7 +1,7 @@
-"""生成模拟的焦虑问卷。数据完全由随机种子产生，不是真实调查。
+"""Generate a simulated anxiety questionnaire entirely from a random seed. No real survey data is used.
 
-运行： python sample/make_sample.py
-输出： 焦虑问卷_模拟.sav（带变量标签）和 焦虑问卷_模拟.xlsx（问卷星式表头，选项为文字）
+Run python sample/make_sample.py
+Outputs: \\u7126\\u8651\\u95ee\\u5377_\\u6a21\\u62df.sav with variable labels and \\u7126\\u8651\\u95ee\\u5377_\\u6a21\\u62df.xlsx with Wenjuanxing-style headers and text choices.
 """
 
 from pathlib import Path
@@ -21,7 +21,7 @@ SUPPORT = [
     "有人是我真正的安慰来源", "朋友能真正地帮助我", "困难时我可以依靠朋友", "我能与家人讨论难题",
     "朋友能与我分享快乐和忧伤", "生活中有人关心我的感受", "家人愿意协助我做决定", "我能与朋友讨论难题",
 ]
-REVERSED = {3, 7}  # 焦虑量表里的反向题
+REVERSED = {3, 7}  # Reverse-scored items on the anxiety scale
 GENDER = {1: "男", 2: "女"}
 GRADE = {1: "大一", 2: "大二", 3: "大三", 4: "大四"}
 AGREE5 = {1: "完全不符合", 2: "比较不符合", 3: "一般", 4: "比较符合", 5: "完全符合"}

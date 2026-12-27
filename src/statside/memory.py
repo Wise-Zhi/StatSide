@@ -1,6 +1,7 @@
-"""记住核对过的设置：量表、反向题、计分、缺失值和剔除标准。
+"""Remember reviewed scales, reverse-keyed items, scoring, missing values, and exclusion criteria.
 
-存在本机一个小文件里，没有任何答案，也不记文件名。认的是整份问卷的题目，题目有增减就当作新问卷。
+Store settings in a small local file without responses or filenames. Identify questionnaires
+by their full set of items. Adding or removing an item creates a new questionnaire.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from .data import Dataset
 
 DEFAULT = Path(os.environ.get("STATSIDE_HOME") or Path.home() / ".statside") / "remembered.json"
 KEEP = 200
-TOLERATE = 0.05  # 超出计分范围的值多于这个比例，说明计分方式变了，不沿用
+TOLERATE = 0.05  # If the fraction of out-of-range values exceeds this threshold, assume scoring changed and skip reuse.
 
 
 def fingerprint(ds: Dataset) -> str:
@@ -48,7 +49,7 @@ class Memory:
             d = json.loads(self.path.read_text(encoding="utf-8"))
             return d if isinstance(d, dict) else {}
         except (OSError, ValueError, AttributeError):
-            return {}  # 文件没有、坏了或没启用，都当作什么也没记住
+            return {}  # Treat missing or corrupt files and disabled storage as empty memory.
 
     def _write(self, d: dict) -> bool:
         try:
@@ -58,13 +59,13 @@ class Memory:
             os.replace(tmp, self.path)
             return True
         except OSError:
-            return False  # 记不住不影响分析
+            return False  # A failure to save settings must not interrupt analysis.
 
     def count(self) -> int:
         return len(self._read()) if self.path else 0
 
     def save(self, ds: Dataset, setup: dict, shown: list[dict]) -> bool:
-        """shown 是这次给用户看过的缺失编码，下次出现新的编码才知道要另外提示。"""
+        """shown lists missing-value codes displayed this time so newly encountered codes can be flagged separately next time."""
         if not self.path:
             return False
         pick = lambda rows, *keys: [{k: r.get(k) for k in keys} for r in rows or []]
@@ -78,14 +79,14 @@ class Memory:
             return self._write(dict(newest))
 
     def recall(self, ds: Dataset, codes: list[dict]) -> dict | None:
-        """codes 是这次数据里认出的缺失编码。返回可以直接填进页面的设置。"""
+        """codes lists missing-value codes detected in the current data. Return settings ready to populate the page."""
         e = self._read().get(fingerprint(ds)) if self.path else None
         try:
             if not _fits(ds, e):
                 return None
             same = lambda m: (m["variable"], float(m["value"]))
             shown, now = {same(m) for m in e["shown"]}, [{"variable": m["variable"], "value": m["value"]} for m in codes]
-            # 以前勾过、这次数据里还有的；加上这次新冒出来的，按默认勾上
+            # Keep previously selected codes still present and select newly detected codes by default.
             old = [m for m in e["missing"] if ds.has(m["variable"]) and (ds.valid(m["variable"]) == m["value"]).any()]
             fresh = [m for m in now if same(m) not in shown and same(m) not in {same(x) for x in old}]
             return {"scales": e["scales"], "missing": old + fresh, "clean": e["clean"], "at": e["at"]}
@@ -93,7 +94,7 @@ class Memory:
             return None
 
     def drop(self, ds: Dataset) -> None:
-        """这份问卷当作没核对过。"""
+        """Mark this questionnaire as unreviewed."""
         with self.lock:
             d = self._read() if self.path else {}
             if d.pop(fingerprint(ds), None):

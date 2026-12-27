@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""SPSS 命令 STATSIDE ASK。由 SPSS 自带的 Python 执行，不能导入本项目的其他模块。
+"""SPSS command STATSIDE ASK. Runs under the Python interpreter bundled with SPSS and cannot import other project modules.
 
-只做三件事：把当前数据交给本机的分析程序，运行它给的语法，把回答写进查看器。
+Pass the active dataset to the local analysis program, run the returned syntax and write the reply to the Viewer.
 """
 
 import io
@@ -18,9 +18,9 @@ ENGINE = os.path.join(os.path.expanduser("~"), ".statside", "venv", "Scripts", "
 
 
 def say(title, lines):
-    """在查看器里写一段字。标题是粗体，也会出现在左边的大纲里。
+    """Write text to the Viewer. The bold title also appears in the outline on the left.
 
-    不用脚本接口换成带格式的文字：试过，查看器会进入编辑状态，SPSS 卡住。
+    Replacing the text with formatted text through the scripting API puts the Viewer in edit mode and hangs SPSS.
     """
     spss.StartProcedure(title, "STATSIDE")
     try:
@@ -30,7 +30,7 @@ def say(title, lines):
 
 
 def quiet(syntax):
-    """准备工作用的语法，不在输出里留记录。"""
+    """Run setup syntax without logging it in the output."""
     spss.Submit("PRESERVE.\nSET PRINTBACK=NONE.")
     try:
         spss.Submit(syntax)
@@ -40,7 +40,7 @@ def quiet(syntax):
 
 class Engine(object):
     def __init__(self):
-        env = dict((k, v) for k, v in os.environ.items() if not k.upper().startswith("PYTHON"))  # SPSS 的 Python 设置不能带过去
+        env = dict((k, v) for k, v in os.environ.items() if not k.upper().startswith("PYTHON"))  # Do not propagate SPSS Python settings.
         self.p = subprocess.Popen([ENGINE, "-X", "utf8", "-m", "statside.inside"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL, env=env, creationflags=0x08000000)
 

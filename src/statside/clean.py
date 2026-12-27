@@ -1,7 +1,7 @@
-"""清理问卷：找出可疑的答卷，由用户决定剔除哪些。
+"""Flag suspicious survey responses and let the user decide which to exclude.
 
-从不删除数据。SPSS 里只多一个标记列，每条统计命令前临时筛选，用户自己的筛选状态不受影响。
-每条规则都有两份：一份在这里算人数，一份写成 SPSS 表达式让 SPSS 自己判断，两边口径必须一致。
+Never delete data. Add one flag column in SPSS and filter temporarily before each statistical command, preserving the user's filter.
+Each rule has two implementations that must agree. One counts cases here and the other generates an expression for SPSS to evaluate.
 """
 
 from __future__ import annotations
@@ -18,12 +18,12 @@ from .data import ANSWER_TIME, KEEP_LABELS, Dataset, Variable, seconds
 from .lang import L, live
 from .recognize import IDENTIFIER
 
-ORDER = ("same", "fast", "blank", "dup")  # 重复放最后：先去掉无效的，再在剩下的里保留第一份
+ORDER = ("same", "fast", "blank", "dup")  # Check duplicates last so the first remaining response is kept after invalid responses are excluded.
 live(globals(), TITLES=lambda: {"same": L("所有题选同一个答案", "Same answer to every item"), "fast": L("答得太快", "Finished too fast"), "blank": L("漏答太多", "Too many unanswered items"), "dup": L("重复提交", "Submitted twice")})
 SECONDS_PER_ITEM = 2
-MIN_FLAT = 5         # 少于 5 题全选一样很常见，不当作问题
-MIN_SAME_ANSWERS = 10  # 至少 10 题相同才谈得上重复提交
-MAX_SHARE = 0.10     # 超过一成的人都中招，多半是问卷本身的原因，不主动建议剔除
+MIN_FLAT = 5         # Identical answers across fewer than five items are common and do not warrant a flag.
+MIN_SAME_ANSWERS = 10  # Require at least 10 matching items before checking for duplicate submissions.
+MAX_SHARE = 0.10     # If a rule flags over 10% of respondents, the questionnaire itself is likely responsible. Do not suggest exclusion automatically.
 MAX_GROUPS = 200
 MAX_CASES = 200
 ADMIN = re.compile(r"(提交|开始|结束|创建|更新).{0,4}(时间|日期)|^来源|ip\b|ip地址|浏览器|设备|时间戳|timestamp|(?:start|end|recorded)[\s_]*(?:date|time)|browser|^(?:status|progress|finished|userlanguage|distributionchannel|locationlatitude|locationlongitude)$", re.I)
@@ -32,7 +32,7 @@ AGE = re.compile(r"年龄|\bage\b", re.I)
 
 @dataclass
 class Found:
-    """一条规则查出的结果。write(标记列) 给出等价的 SPSS 语法。"""
+    """Results for one rule. Pass the flag column to write() to generate equivalent SPSS syntax."""
     mask: pd.Series
     rule: str
     why: str
@@ -40,10 +40,10 @@ class Found:
     write: object
     value: float | int | None = None
     unit: str = ""
-    groups: list = field(default_factory=list)  # 只有重复提交用：每组的行标签
+    groups: list = field(default_factory=list)  # Row labels for each group, used only for duplicate submissions
 
 
-# ---------- 读设置 ----------
+# ---------- Read settings ----------
 
 def _rules(setup: dict) -> dict[str, float | int | None]:
     out = {}
@@ -81,7 +81,7 @@ def _scales(ds: Dataset, setup: dict) -> list[dict]:
 
 
 def _clean_column(ds: Dataset, name: str, codes: dict) -> pd.Series:
-    """缺失编码换成 NaN，行数不变。"""
+    """Replace missing-value codes with NaN without changing the row count."""
     s = ds.valid(name)
     return s[~s.isin(codes.get(name, []))].reindex(ds.frame.index).astype(float)
 
@@ -94,7 +94,7 @@ def _call(func: str, names: list[str]) -> str:
     return f"{func}({plan._wrap(names, sep=', ')})"
 
 
-# ---------- 四条规则 ----------
+# ---------- Four rules ----------
 
 def _same(ds, setup, scales, codes, _value) -> Found | None:
     items = _items(scales)
@@ -109,7 +109,7 @@ def _same(ds, setup, scales, codes, _value) -> Found | None:
         part, mid = x[names], (float(s["min"]) + float(s["max"])) / 2
         hit = part.notna().all(axis=1) & (part.min(axis=1) == part.max(axis=1)) & (part.min(axis=1) != mid)
         mask |= hit
-        strong |= hit  # 正反两种说法都选同一个极端，自相矛盾
+        strong |= hit  # Choosing the same extreme for oppositely worded items is contradictory.
         conditions.append(f"NVALID({plan._wrap(names, sep=', ')}) = {len(names)}\n    AND {_call('MIN', names)}\n    = {_call('MAX', names)}"
                           f"\n    AND {_call('MIN', names)} <> {plan._n(mid)}")
     if len(items) >= MIN_FLAT:
@@ -128,7 +128,7 @@ def _same(ds, setup, scales, codes, _value) -> Found | None:
 
 
 def _duration(ds: Dataset, codes: dict) -> tuple[Variable, pd.Series, float] | None:
-    """找作答用时列，统一换成秒。返回变量、秒数、数值列每单位等于几秒。"""
+    """Find the completion time column. Return the variable, times in seconds, and seconds per unit for numeric values."""
     for v in ds.variables:
         if v.kind == "date" or v.value_labels or not (ANSWER_TIME.search(v.name.strip()) or ANSWER_TIME.search(v.label.strip())):
             continue
@@ -144,7 +144,7 @@ def _duration(ds: Dataset, codes: dict) -> tuple[Variable, pd.Series, float] | N
 
 
 def _questions(ds: Dataset) -> list[Variable]:
-    """真正的作答内容：去掉编号、时间、来源这类系统字段，和我们自己算出的列。"""
+    """Keep actual answers only. Exclude system fields such as IDs, timestamps, and sources, along with our computed columns."""
     out = []
     for v in ds.variables:
         texts = (v.name.strip(), v.label.strip())
@@ -152,7 +152,7 @@ def _questions(ds: Dataset) -> list[Variable]:
             continue
         s = ds.frame[v.name].dropna()
         if v.kind == "numeric" and len(s) >= 20 and s.is_unique and (s.is_monotonic_increasing or s.is_monotonic_decreasing):
-            continue  # 没写明的流水号
+            continue  # Unlabeled sequence numbers
         out.append(v)
     return out
 
@@ -170,7 +170,7 @@ def _fast(ds, setup, scales, codes, value) -> Found | None:
     if v.kind == "numeric":
         write = lambda keep: [f"IF ({n} > 0 AND {n} < {plan._n(limit / unit)}) {keep} = 0."]
     else:
-        # 文字用时直接列出太短的那几种写法，不让 SPSS 去拆文字
+        # For text durations, list the exact strings for short times so SPSS need not parse them.
         texts = sorted(set(ds.frame.loc[mask, n].astype(str)))
         write = lambda keep: [f"IF (ANY({n},\n    {plan._wrap([_text(t) for t in texts], sep=', ')})) {keep} = 0."] if texts else []
     what = L(f"{len(items)} 道量表题", f"{len(items)} scale items") if items else L(f"{count} 道题", f"{count} items")
@@ -207,7 +207,7 @@ def _dup(ds, setup, scales, codes, _value) -> Found | None:
     answered = pd.DataFrame({v.name: raw[v.name].notna() & (raw[v.name] != "") & ~raw[v.name].isin(codes.get(v.name, [])) for v in cols}).sum(axis=1)
     items = _items(scales)
     enough = answered >= MIN_SAME_ANSWERS
-    if len(items) >= MIN_FLAT:  # 全选一样的人之间本来就容易撞，归“所有题选同一个答案”管
+    if len(items) >= MIN_FLAT:  # Identical response patterns are common among straightliners. Let the straightlining rule handle them.
         x = pd.DataFrame({n: _clean_column(ds, n, codes) for n in items})
         enough &= ~(x.min(axis=1) == x.max(axis=1))
     _, inverse, counts = np.unique(ids, axis=0, return_inverse=True, return_counts=True)
@@ -217,7 +217,7 @@ def _dup(ds, setup, scales, codes, _value) -> Found | None:
         rows = np.flatnonzero(inverse == g)
         if not enough.iloc[rows[0]]:
             continue
-        # 天然容易撞的问卷，必然有更多“只差一题”的人；一个都没有，才像同一份交了两次
+        # When chance matches are common, one-item differences should be even more common. Their absence suggests a duplicate submission.
         if (np.count_nonzero(ids != ids[rows[0]], axis=1) == 1).any():
             continue
         groups.append((list(ds.frame.index[rows]), rows[0]))
@@ -233,7 +233,7 @@ def _dup(ds, setup, scales, codes, _value) -> Found | None:
             raise plan.PlanError(L(f"有 {len(groups)} 组重复答卷，像是同一份数据拼了两次。请先在原始表格里去掉重复的行。", f"There are {len(groups)} sets of duplicate responses, as if the same data had been pasted together twice. Please remove the repeated rows in the original table first."))
         out = []
         for i, (_, test) in enumerate(groups, 1):
-            # 按作答内容认，不按行号认：在 SPSS 里排过序也不会剔错人
+            # Match answers by content so sorting rows in SPSS cannot change which respondents are excluded.
             out += [f"DO IF ({keep} = 1 AND {test}).", f"COMPUTE #dup{i} = #dup{i} + 1.", f"IF (#dup{i} > 1) {keep} = 0.", "END IF."]
         return out
 
@@ -246,7 +246,7 @@ def _usable(v: Variable, value) -> bool:
 
 
 def _match(cols: list[Variable], row: pd.Series) -> str:
-    """只认这一种作答的条件。VALUE() 不受缺失值设置影响。"""
+    """Build a condition matching only this response pattern. VALUE() ignores missing-value settings."""
     parts = []
     for v in cols:
         x = row[v.name]
@@ -257,7 +257,7 @@ def _match(cols: list[Variable], row: pd.Series) -> str:
 
 
 def _match_count(cols: list[Variable], raw: pd.DataFrame, at: int) -> int:
-    """写不进语法的长文字会被略过，确认略过后条件仍然只对应这一组。"""
+    """Long strings that cannot be included in syntax are skipped. Verify that the remaining condition still matches only this group."""
     row, ok = raw.iloc[at], np.ones(len(raw), dtype=bool)
     for v in cols:
         if _usable(v, row[v.name]):
@@ -279,7 +279,7 @@ def _run(ds: Dataset, setup: dict, only: set | None = None) -> dict[str, Found]:
     return out
 
 
-# ---------- 对外 ----------
+# ---------- Public interface ----------
 
 def _who(ds: Dataset):
     for v in ds.variables:
@@ -333,13 +333,13 @@ def audit(ds: Dataset, setup: dict) -> dict:
 
 
 def apply(ds: Dataset, setup: dict) -> dict:
-    """按固定顺序逐条剔除，和用户勾选的先后无关。"""
+    """Apply exclusions in a fixed order regardless of the order in which the user selected rules."""
     chosen, rows = _rules(setup), len(ds.frame)
     keep, steps = pd.Series(True, index=ds.frame.index), []
     found = _run(ds, setup, set(chosen)) if chosen else {}
     for rid, f in found.items():
         hit = f.mask & keep
-        if rid == "dup":  # 每组在剩下的里保留第一份
+        if rid == "dup":  # Keep the first remaining response in each group.
             hit = pd.Series(False, index=keep.index)
             for g in f.groups:
                 hit.loc[[i for i in g if keep[i]][1:]] = True
@@ -362,7 +362,7 @@ def apply(ds: Dataset, setup: dict) -> dict:
 
 
 def used_columns(ds: Dataset, setup: dict) -> list[str]:
-    """标记语法会用到的变量，要先声明它们的缺失值。"""
+    """Identify variables used by the flagging syntax so their missing values can be declared first."""
     codes, chosen = _codes(setup), _rules(setup)
     out = _items(_scales(ds, setup)) if chosen.keys() & {"same", "blank"} else []
     got = _duration(ds, codes) if "fast" in chosen else None
@@ -377,5 +377,5 @@ def marker_syntax(ds: Dataset, setup: dict, name: str, removed: int) -> list[str
 
 
 def select_syntax(code: str, name: str) -> str:
-    """每条统计命令前加临时筛选。续行都有缩进，顶格的就是新命令。"""
+    """Insert a temporary filter before each statistical command. Continuation lines are indented, so an unindented line starts a command."""
     return re.sub(r"^(?=\S)", f"TEMPORARY.\nSELECT IF ({name} = 1).\n", code, flags=re.M)

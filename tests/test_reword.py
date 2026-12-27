@@ -1,4 +1,4 @@
-"""切换语言只重读本次会话的 OMS。录制的 SPSS 27 输出和 Word 报告都在内存中处理。"""
+"""Language changes reread only OMS output from the current session. Handle recorded SPSS 27 output and Word reports in memory."""
 
 import json
 import weakref
@@ -42,7 +42,7 @@ def oms(name):
 def run(s, setup, steps, *outputs, question="原问题"):
     s.link = {"name": "Demo", "cases": 326, "variables": 26}
     left = iter(outputs)
-    # 自定义语法的试跑故意给另一份输出，只有正式运行的批次能用来重写。
+    # Deliberately return different output for the custom syntax trial. Only the actual run's batch may be used for rewriting.
     s.runner = lambda syntax, link: oms("sav_paired") if link.get("hidden") else next(left)
     ready = s.prepare(question, setup, deepcopy(steps), limit=99)
     got = s.run({"id": ready["id"], "setup": setup})
@@ -191,7 +191,7 @@ def test_desk_can_switch_and_report_with_no_live_connection(sav, monkeypatch):
 
 def test_clearing_done_releases_the_only_cached_copy(sav, monkeypatch):
     s, _, setup = sav
-    # bytes 不支持弱引用，用只读视图观察这块缓存的寿命。
+    # bytes does not support weak references. Track the cache lifetime through a read-only view.
     compress = zlib.compress
     monkeypatch.setattr(zlib, "compress", lambda xml: memoryview(compress(xml)))
     pid, got = run(s, setup, [PAIR], oms("sav_paired"))
@@ -225,7 +225,7 @@ def test_only_matching_runs_change_in_completion_order(sav):
     middle, _ = run(s, other, [PAIR], oms("sav_paired"), question="excluded")
     last, _ = run(s, setup, [CORR], oms("sav_correlation"), question="last")
     old = s.done[middle]
-    old.pop("_oms")  # 另一套设置即使缺输出也不应妨碍这次切换
+    old.pop("_oms")  # Missing output for another configuration should not block this language change.
     before = deepcopy(s.done)
     lang.use("en")
     assert s.reword({}) is True and s.done == before
@@ -252,11 +252,11 @@ def test_cannot_rebuild_keeps_every_completed_run(sav, monkeypatch, failure):
     elif failure == "truncated":
         item["_oms"] = ()
     elif failure == "wrong":
-        # 同样的统计表和数值，附注中的数据集和运行日志却不同。
+        # The statistical tables and values match, but the dataset in the notes and the execution log differ.
         assert results.digest(oms("xlsx_paired")) == item["digest"]
         item["_oms"] = (zlib.compress(oms("xlsx_paired")),)
     elif failure == "swapped":
-        item["steps"][0]["targets"].reverse()  # 同方法、同命令数，两个变量对调后不能再套用原表
+        item["steps"][0]["targets"].reverse()  # Swapping two variables invalidates the original table even if the method and command count match.
     elif failure == "invalid":
         item["steps"][0]["targets"][0] = "NoSuchVariable"
     elif failure == "unreadable":

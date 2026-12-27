@@ -1,4 +1,4 @@
-"""关掉重开、并发和无响应的助手。用自己的子进程测试，不接受过期进程号。"""
+"""Test reopening, concurrent launches and unresponsive assistants with our own child processes. Reject stale process IDs."""
 
 import os
 import subprocess
@@ -83,7 +83,7 @@ def test_knows_whether_the_old_one_is_well(old, tmp_path):
 
 
 def test_second_call_gives_up_once_the_window_is_there(old):
-    """真机上连叫两次再关窗，等着的那个又把窗口打开了。"""
+    """On a real machine, launching twice in quick succession and closing the window caused the waiting instance to reopen it."""
     p, new = old(30, "well")
     t = time.monotonic()
     assert not new.turn(lambda: time.monotonic() - t > 0.8, wait=6) and time.monotonic() - t < 2

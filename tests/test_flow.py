@@ -1,4 +1,4 @@
-"""逐字出字、转圈、滚到底、Esc。窗口是假的，用户的手也是假的，不碰真的键盘和 SPSS。"""
+"""Test character-by-character output, the spinner, scrolling to the bottom, and Esc. Simulate the window and user input without accessing the keyboard or SPSS."""
 
 import threading
 import time
@@ -11,7 +11,7 @@ from test_desk import SAV, FakeSpss
 
 
 class Paper(FakeSpss):
-    """会记住光标的窗口：写完光标回开头，和 SPSS 一样。"""
+    """Simulate a window that tracks the cursor and resets it to the start after writes, as SPSS does."""
     caret = 0
     cols = 69
 
@@ -27,7 +27,7 @@ class Paper(FakeSpss):
         t, at = self.text, self.caret
         if c == "\n":
             line = t[:at].rsplit("\n", 1)[-1]
-            c += line[:len(line) - len(line.lstrip(" "))]  # SPSS 自己缩进
+            c += line[:len(line) - len(line.lstrip(" "))]  # SPSS indents automatically.
         self.text, self.caret = t[:at] + c + t[at:], at + len(c)
 
     def key(self, vk):
@@ -43,7 +43,7 @@ class Paper(FakeSpss):
 
 
 class Hands(desk.Window):
-    """真的 desk.Window，只是按键送进上面那张纸；where 是最前面的窗口，script 是用户什么时候动手。"""
+    """Use a real desk.Window with keystrokes routed to the fake editor above. where identifies the foreground window and script schedules user actions."""
     SETTLE = 0.0
 
     def __init__(self, paper):
@@ -142,7 +142,7 @@ def test_new_reply_is_typed_and_ends_in_the_box(pair):
     n = len(p.seen)
     reply(d)
     assert p.text.startswith(whole(d)) and caret_in_box(p) and d.shown == p.text
-    assert len(p.seen) == n + 1 and "没有明显差别" not in p.seen[-1] and "▌ 你  有没有差别" in p.seen[-1]  # 只写一次，AI 的话是打出来的
+    assert len(p.seen) == n + 1 and "没有明显差别" not in p.seen[-1] and "▌ 你  有没有差别" in p.seen[-1]  # Write once and simulate typing the AI reply.
     assert "没有明显差别" in "".join(w.log) and "以前的话" not in "".join(w.log)
 
 
@@ -168,12 +168,12 @@ def test_borrowed_focus_is_given_back(pair, monkeypatch):
     w.where, w.focus = "spss", "B"
     w.sent = 0.0
     d.draw()
-    assert d.missed and not w.sent and not w.other  # 没打开这一项时一个键都不送
+    assert d.missed and not w.sent and not w.other  # Send no keystrokes when this option is disabled.
     monkeypatch.setattr(desk.Window, "BORROW", True)
     monkeypatch.setattr(desk.dock.user32, "GetForegroundWindow", lambda: 77)
     reply(d)
     assert caret_in_box(p) and w.focus == "B" and not w.other and not d.missed
-    w.old, p.caret = 200, 0  # 用户正在数据窗口里打字
+    w.old, p.caret = 200, 0  # The user is typing in the data window.
     d.draw()
     assert p.caret == 0 and w.focus == "B" and not w.other and d.missed
     w.old = 5000
@@ -192,7 +192,7 @@ def test_emoji_is_written_at_once(pair):
 @pytest.mark.parametrize("shaky", [0, 1])
 def test_typing_while_it_talks(pair, at, text, shaky):
     d, p, w = pair
-    w.shaky = shaky  # 鼠标也在动
+    w.shaky = shaky  # The mouse is moving too.
     w.script = [(at, lambda w: w.type(text))]
     reply(d)
     assert p.text.startswith(whole(d)) and d.box(p.text) == text and caret_in_box(p)
@@ -240,8 +240,8 @@ def test_no_keys_at_all_when_another_window_is_in_front(pair, where):
     d, p, w = pair
     w.where, w.sent = where, 0.0
     busy(d, lambda: (time.sleep(0.6), d.say("好了")))
-    assert not w.sent and p.text.startswith(whole(d))  # 转圈会按 Delete，落到数据窗口里会删掉数据
-    w.where = "ours"  # 用户回来了
+    assert not w.sent and p.text.startswith(whole(d))  # The spinner sends Delete, which would erase data in the data window.
+    w.where = "ours"  # The user resumed interaction.
     d.tick()
     assert caret_in_box(p)
 
@@ -259,7 +259,7 @@ def test_pace():
     total, last = flow.RATE * flow.SOFT * 5, 0.0
     steps = [flow.due(i / 10, total) for i in range(int(flow.SOFT * 10) + 1)]
     assert steps[-1] == pytest.approx(total) and all(b > a for a, b in zip(steps, steps[1:]))
-    assert steps[1] < flow.RATE * 0.12  # 长的也是慢慢快起来，不是一下子倒出来
+    assert steps[1] < flow.RATE * 0.12  # Long replies should also speed up gradually instead of appearing all at once.
 
 
 def busy(d, f):
@@ -273,7 +273,7 @@ def test_signs_stay_on_the_busy_line(pair):
     def f():
         for at in (0, 5, 30, len(p.text)):
             time.sleep(0.25)
-            p.caret = at  # 用户点到别处
+            p.caret = at  # The user clicked elsewhere.
             time.sleep(0.25)
             seen.append(p.text)
         d.say("好了")
@@ -319,7 +319,7 @@ def test_the_spinner_never_eats_what_is_typed(pair, sent, pause, shaky):
 
     def f():
         time.sleep(0.3)
-        w.old = pause  # 5000：慢吞吞地打，两个字之间隔得比 1.5 秒还久
+        w.old = pause  # 5000 simulates slow typing with more than 1.5 seconds between characters.
         for c in "什么是方差分析":
             with d.turning:
                 w.type(c)
@@ -446,7 +446,7 @@ def test_resize_follows_the_window(pair):
 
 
 class Sheet:
-    """SPSS 的语法窗口：正忙的时候，写进去先是空的。"""
+    """Simulate an SPSS syntax window that initially appears blank after a write while busy."""
 
     def __init__(self, empty=0):
         self.text, self.empty, self.writes = "", empty, []
@@ -477,10 +477,10 @@ def test_a_write_that_came_out_blank_is_done_again():
 def test_spss_starts_only_after_the_window_has_settled():
     s = Sheet()
     c = chat(s)
-    c.settle()  # 还没写过字，不用等
+    c.settle()  # No text has been written yet, so there is no need to wait.
     c.write("你好")
     c.settle()
     assert time.time() - s.writes[-1] >= 0.24 and len(s.writes) == 1
-    s.text = ""  # 算的时候变白了
+    s.text = ""  # The window went blank during calculation.
     c.mend()
     assert s.text == "你好"

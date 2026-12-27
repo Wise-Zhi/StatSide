@@ -1,6 +1,6 @@
-"""让 SPSS 认识 STATSIDE 这个命令：语法窗口里打它、运行，AI 就出来；不打就什么都没有。
+"""Register STATSIDE with SPSS. The AI appears only when the user runs the command in the syntax editor.
 
-用的是 SPSS 官方的扩展命令，文件放在每个用户自己的扩展文件夹里，不碰程序文件。
+Use the official SPSS extension command mechanism and each user's extensions folder. Leave program files untouched.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ NAMES = ("STATSIDE.xml", "STATSIDE.py")
 
 
 def shelves(root: Path | None = None) -> list[Path]:
-    """每个版本的 SPSS 各有一个。SPSS 第一次打开时会建好外面那层。"""
+    """Each SPSS version has its own folder. SPSS creates the parent folder on first launch."""
     root = root or Path(os.environ["LOCALAPPDATA"]) / "IBM/SPSS/Statistics"
     try:
         return [d / "extensions" for d in root.iterdir() if d.is_dir()]
@@ -25,11 +25,11 @@ def shelves(root: Path | None = None) -> list[Path]:
 
 
 def put(exe: Path | None = None, root: Path | None = None, *, discover: bool = False) -> list[Path]:
-    """每次启动都放一遍，后来装的 SPSS 也能用上。内容一样就不动。"""
+    """Install on each startup to cover newly installed SPSS versions. Leave identical files untouched."""
     exe, out = exe or Path(sys.executable), []
     folders = shelves(root)
     if discover:
-        # 新安装的 SPSS 可能从未启动过，只有对应版本的用户目录还未建立。
+        # A newly installed SPSS version may lack only its per-user directory if it has never started.
         base = root or Path(os.environ["LOCALAPPDATA"]) / "IBM/SPSS/Statistics"
         for home in spss.installed():
             version = spss.version(home)
@@ -49,7 +49,7 @@ def put(exe: Path | None = None, root: Path | None = None, *, discover: bool = F
 
 
 def source_command(*, remove: bool, root: Path | None = None) -> list[Path]:
-    """为当前虚拟环境显式注册或撤销命令。先检查所有版本，只操作属于本环境的文件对。"""
+    """Explicitly register or unregister the command for this virtual environment. Check all versions first and modify only file pairs owned by this environment."""
     exe = Path(sys.executable).with_name("statside.exe")
     if getattr(sys, "frozen", False) or not exe.is_file():
         raise FileNotFoundError(L("请在源码目录使用 uv run --locked statside。", "Run uv run --locked statside from the source folder."))
@@ -91,5 +91,5 @@ def remove(root: Path | None = None) -> None:
 
 
 def tell_spss() -> bool:
-    """安装阶段只注册命令，不连接引擎。已打开的 SPSS 重启后加载它。"""
+    """Installation only registers the command without connecting to the engine. Restart any open SPSS session to load it."""
     return bool(put(discover=True)) and not spss.home()

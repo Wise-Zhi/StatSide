@@ -1,4 +1,4 @@
-"""测试用的窗口都开在另一个 Windows 桌面上：用户看不到，也不可能抢走用户的焦点。"""
+"""Open all test windows on a separate Windows desktop so they remain invisible to the user and cannot steal focus."""
 import ctypes
 from ctypes import wintypes
 
@@ -10,7 +10,7 @@ _desk = None
 
 
 def go() -> None:
-    """把现在这个线程搬过去。去不了就报错，绝不退回用户的桌面。"""
+    """Move the current thread to the test desktop. Raise an error on failure and never fall back to the user's desktop."""
     global _desk
     _desk = _desk or u32.CreateDesktopW("statside-test", None, None, 0, 0x10000000, None)
     if not _desk or not u32.SetThreadDesktop(_desk):
@@ -18,7 +18,7 @@ def go() -> None:
 
 
 def move_terminals(term) -> None:
-    """以后开的终端都在那边。"""
+    """Open subsequent terminals on the test desktop."""
     if not hasattr(term.Terminal, "_here"):
         term.Terminal._here = term.Terminal._life
 

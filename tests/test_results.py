@@ -1,4 +1,4 @@
-"""spss27/ 里是真 SPSS 27 对模拟问卷的输出（去掉了文件路径）。期望值由原始数据另外算出。"""
+"""spss27/ contains actual SPSS 27 output for simulated survey data with file paths removed. Compute expected values independently from the raw data."""
 
 import re
 import xml.etree.ElementTree as ET
@@ -204,10 +204,10 @@ def test_unreadable_output_never_invents_numbers(case):
     assert out["steps"][0]["lines"] == [] and "没能自动读懂" in out["steps"][0]["verdict"]
 
 
-# ---------- 三线表：期望值直接从 XML 里另外取 ----------
+# ---------- Three-line tables with expected values extracted independently from XML ----------
 
 def raw(file, ext, table, *path, nth=0):
-    """按原文找单元格：path 里每一项都要出现在它上级的 text、varName 或 varName=number 里。"""
+    """Locate a cell by exact text. Each path element must match an ancestor's text, varName, or varName=number."""
     root = ET.fromstring((REAL / f"{ext[1:]}_{file}.xml").read_text(encoding="utf-8"))
     found = []
 
@@ -349,12 +349,12 @@ def test_anova_table(table):
 
 
 def test_anova_table_marks_welch_and_posthoc(table):
-    """把第一个因变量改成方差不齐且显著，第二个保持原样。"""
+    """Give the first dependent variable unequal variances and a significant result. Leave the second unchanged."""
     def worse(x):
         for old, new in (("0.60957679405369", "0.01"), ("0.52925596315974", "0.004")):
             assert x.count(f'number="{old}"') == 1
             x = x.replace(f'number="{old}"', f'number="{new}"')
-        # 盖姆斯-豪厄尔里 1 组与 3 组的比较
+        # Games-Howell comparison of groups 1 and 3
         head, post = x.split('subType="Multiple Comparisons"', 1)
         root = ET.fromstring(x)
         ns = "{http://www.ibm.com/software/analytics/spss/xml/oms}"
@@ -400,7 +400,7 @@ def test_regression_table(table):
 
 
 def test_text_groups_are_matched_by_their_text():
-    """文字分组没有数字编码时，SPSS 用原文字标记每一组。"""
+    """SPSS labels string groups with their original text when there are no numeric codes."""
     xml = (REAL / "sav_chisq.xml").read_text(encoding="utf-8")
     for code, name in ((1, "男"), (2, "女")):
         xml = re.sub(rf'number="{code}" text="{name}" varName="gender"|text="{name}" varName="gender" number="{code}"', f'string="{name}  " text="{name}" varName="gender"', xml)
@@ -422,7 +422,7 @@ def test_titles_keep_numbers_that_are_part_of_the_name():
 
 
 def test_group_removed_by_the_users_filter_is_zero():
-    """真 SPSS 27 在筛选掉一整组后的输出：表里没有那一组的行。"""
+    """Actual SPSS 27 output omits the row for a group filtered out entirely."""
     from statside.plan import Ref
     major = Ref("major", "专业", "major", False, ["中文", "历史"], ["中文", "历史"], True, column_used="major")
     xml = (REAL / "filtered_descriptives.xml").read_bytes()
@@ -431,7 +431,7 @@ def test_group_removed_by_the_users_filter_is_zero():
 
 
 def test_english_output_reads_the_same():
-    """同一台真 SPSS 27 改成英文输出后的结果，要和中文的逐字一致。"""
+    """Results parsed from English output on the same SPSS 27 installation must match the Chinese results character for character."""
     s, p, setup = opened(".sav")
     steps = [{"method": "descriptives", "targets": ["gender", "age", "S1"]}, {"method": "reliability", "targets": ["S1", "S2"]},
              {"method": "correlation", "targets": ["S1", "S2", "age"]}, {"method": "correlation", "targets": ["S1", "S2"], "kind": "spearman"},

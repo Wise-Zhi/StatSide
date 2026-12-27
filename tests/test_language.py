@@ -1,4 +1,4 @@
-"""用户打什么语言，就跟着说什么语言。"""
+"""Respond in the language the user types in."""
 
 import io
 import re
@@ -32,7 +32,7 @@ def test_system_ui_language_unless_told_otherwise(tmp_path):
     run = lambda: subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env={**__import__("os").environ, "STATSIDE_LANG": "", "STATSIDE_HOME": str(tmp_path)}).stdout.strip()
     assert run() == lang.system_language()
     lang.remember(tmp_path)
-    assert run() == "zh"  # 上次说的是中文
+    assert run() == "zh"  # The previous exchange was in Chinese.
 
 
 @pytest.mark.parametrize("code,expected", [(0x0804, "zh"), (0x0404, "zh"), (0x0c04, "zh"), (0x0409, "en"), (0x040c, "en")])
@@ -101,7 +101,7 @@ def test_switches_both_ways(me):  # noqa: F811
     assert plan.METHODS["ttest"].startswith("Independent") and ai.METHODS is plan.METHODS and clean.TITLES["dup"] == "Submitted twice"
     assert (d.home / "language").read_text() == "en"
     ask(d, f, "ok")
-    assert lang.now == "en"  # 看不出是什么语言就不变
+    assert lang.now == "en"  # Keep the current language if detection is inconclusive.
     out = ask(d, f, "男生和女生的焦虑有没有差别")
     assert lang.now == "zh" and "没有明显差别" in out and "  / 命令" in out
 
@@ -111,7 +111,7 @@ def test_report_is_in_one_language(me):  # noqa: F811
     f.outputs = ["sav_ttest", "sav_ttest"]
     ask(d, f, "男生和女生的焦虑有差别吗")
     ask(d, f, "write the report")
-    assert len(f.ran) == 1  # 切换报告语言不要重新运行 SPSS
+    assert len(f.ran) == 1  # Switching the report language must not rerun SPSS.
     file = next(iter(__import__("pathlib").Path(f.data["path"]).parent.glob("*analysis report.docx")))
     text = re.sub(r"<[^>]+>", "", zipfile.ZipFile(io.BytesIO(file.read_bytes())).read("word/document.xml").decode())
     assert "did not differ significantly" in text and "差异不显著" not in text

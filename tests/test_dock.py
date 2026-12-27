@@ -37,14 +37,14 @@ def test_moves_to_the_other_spss_window_when_one_is_minimized(monkeypatch):
     d = dock.Dock(1)
     d.target = 10
     assert d._pick() == 20
-    # 刚最小化的窗口有时还算“前台”，不能又跳回去
+    # Windows may still report a newly minimized window as foreground. Avoid switching back to it.
     monkeypatch.setattr(dock.user32, "GetForegroundWindow", lambda: 10)
     monkeypatch.setattr(dock, "title", lambda h: "a.sav [数据集1] - IBM SPSS Statistics 数据编辑器")
     d.target = 20
     assert d._pick() == 20
     minimized.add(20)
     d.target, d._last_scan = 20, 0
-    assert d._pick() == 20  # 都最小化了才留在原来的窗口上，跟着收起
+    assert d._pick() == 20  # Stay attached to the original window and minimize with it only when all windows are minimized.
 
 
 @pytest.mark.parametrize("title, yes", [
@@ -57,15 +57,15 @@ def test_message_boxes_are_not_targets(title, yes):
 
 
 @pytest.mark.parametrize("target, fill, want", [
-    (Rect(0, 0, 1920, 1040), True, Rect(0, 0, 1520, 1040)),        # 最大化：占满剩下的
-    (Rect(200, 50, 1700, 900), False, Rect(20, 50, 1520, 900)),    # 挪一下就够，不变窄
-    (Rect(50, 50, 1900, 900), False, Rect(0, 50, 1520, 900)),      # 太宽，挪完再变窄
-    (Rect(100, 50, 1400, 900), False, None),                       # 右边本来就放得下
-    (Rect(500, 50, 1900, 900), False, None)])                      # 左边放得下
+    (Rect(0, 0, 1920, 1040), True, Rect(0, 0, 1520, 1040)),        # Maximized window fills the remaining space.
+    (Rect(200, 50, 1700, 900), False, Rect(20, 50, 1520, 900)),    # Move without narrowing.
+    (Rect(50, 50, 1900, 900), False, Rect(0, 50, 1520, 900)),      # Too wide. Move first, then narrow.
+    (Rect(100, 50, 1400, 900), False, None),                       # There is already room on the right.
+    (Rect(500, 50, 1900, 900), False, None)])                      # There is room on the left.
 def test_spss_makes_room(target, fill, want):
     got = make_room(target, WORK, 400, 700, fill)
     assert got == want
-    if got:  # 让完之后侧边栏正好贴在右边，不盖住
+    if got:  # After adjustment, the sidebar fits flush against the right edge without overlapping.
         assert place(got, WORK, 400).left >= got.right
 
 

@@ -1,7 +1,7 @@
-"""由 SPSS 自带的 Python 运行（要兼容到 3.4，也就是 SPSS 24；不能导入本项目其他模块）。
+"""Run under the Python bundled with SPSS. Support Python 3.4 (SPSS 24) and do not import other project modules.
 
-用法： python spss_worker.py 请求.json 回复.json
-只在已有打开的 SPSS 时使用，否则 StartClient 会另开一个看不见的 SPSS。
+Usage: python spss_worker.py request.json reply.json
+Use only when SPSS is already open. Otherwise, StartClient launches a second, hidden instance.
 """
 
 import io
@@ -24,24 +24,24 @@ def opened(client):
 
 
 def activate(name):
-    """“当前数据”会随用户点窗口而变，所以每段语法都先指定数据集，不靠运气。"""
+    """Clicking another window can change the active dataset, so select the dataset explicitly before each syntax block."""
     return "DATASET ACTIVATE %s.\n" % name if re.match(r"^[^\W\d][\w.]*$", name) else ""
 
 
 def find(docs, req):
-    """没给路径时只按数据集名找，名字在一个 SPSS 里不会重复。"""
+    """Without a path, match by dataset name alone. Names are unique within an SPSS instance."""
     return [d for d in docs if d["name"] == req.get("name") and req.get("path") in (None, d["path"])]
 
 
 def snapshot(client, doc, target):
-    """没改动过的文件直接从磁盘复制，不在用户的输出窗口里留下任何东西。"""
+    """Copy unmodified files directly from disk to leave the user's Viewer untouched."""
     if not doc["modified"] and doc["path"].lower().endswith((".sav", ".zsav")):
         try:
             shutil.copyfile(doc["path"], target)
             return
         except OSError:
             pass
-    # XSAVE 写出当前数据（含未保存的修改），不会改变用户文件的位置和名字
+    # XSAVE includes unsaved changes without changing the original file's name or location.
     client.RunSyntax("%sXSAVE OUTFILE='%s'.\nEXECUTE." % (activate(doc["name"]), quoted(target)))
 
 
@@ -56,14 +56,14 @@ def handle(client, req):
         plain = lambda x: os.path.normcase(os.path.normpath(x or "?"))
         docs = client.GetDataDocuments()
         same = [d for d in (docs.GetItemAt(i) for i in range(docs.Size())) if plain(d.GetDocumentPath()) == plain(req["file"])]
-        doc = same[0] if same else client.OpenDataDoc(req["file"])  # 开着就用开着的，不然 SPSS 会再开一份没名字的
+        doc = same[0] if same else client.OpenDataDoc(req["file"])  # Reuse the open dataset or SPSS will open another, unnamed copy.
         try:
             doc.SetAsActiveDataDoc()
-        except Exception:  # 新打开的本来就是当前数据
+        except Exception:  # A newly opened dataset is already active.
             pass
         return info(doc)
     if req["op"] == "learn":
-        note = req["file"][:-4] + ".oms"  # 写错了 SPSS 只会在查看器里警告一句，所以要把输出拿回来看
+        note = req["file"][:-4] + ".oms"  # SPSS may only warn in the Viewer about syntax errors, so retrieve and check the output.
         client.RunSyntax("OMS /SELECT ALL /DESTINATION FORMAT=OXML OUTFILE='%s' VIEWER=NO /TAG='statside'.\nEXTENSION ACTION=ADD /SPECIFICATION COMMAND='%s'.\nOMSEND TAG=['statside']."
                          % (quoted(note), quoted(req["file"])))
         try:
@@ -82,7 +82,7 @@ def handle(client, req):
     elif req["op"] == "run":
         docs = opened(client)
         same = find(docs, req)
-        # 没有名字的数据集无法指定，只有它是唯一一份时才安全
+        # An unnamed dataset cannot be targeted explicitly, so it is safe only when it is the sole dataset.
         if not same or not (activate(req["name"]) or len(docs) == 1):
             out["gone"] = True
         elif [same[0]["cases"], same[0]["variables"]] != [req["cases"], req["variables"]]:
@@ -94,13 +94,13 @@ def handle(client, req):
                 % (hide, activate(req["name"]), quoted(req["file"]), "NO" if req.get("hidden") else "YES", req["syntax"].rstrip(), back))
             if hide:
                 tidy_log(client)
-            out.update(find(opened(client), req)[0])  # 我们自己加的得分列也算进去，下次才不会误报
+            out.update(find(opened(client), req)[0])  # Include the score columns we added to avoid false alarms on the next check.
     out["done"] = os.path.exists(req["file"])
     return out
 
 
 def tidy_log(client):
-    """删掉查看器里我们自己留下的“PRESERVE. SET PRINTBACK=NONE.”，别的日志不动。"""
+    """Remove only our "PRESERVE. SET PRINTBACK=NONE." entry from the Viewer log."""
     try:
         doc = client.GetDesignatedOutputDoc()
         items = doc.GetOutputItems()
@@ -114,7 +114,7 @@ def tidy_log(client):
                     x.SetSelected(True)
                     doc.Delete()
                     break
-    except Exception:  # 只是好看，删不掉就算了
+    except Exception:  # Cleanup is cosmetic. Ignore failures.
         pass
 
 
@@ -134,14 +134,14 @@ def main(request, reply):
         f.write(json.dumps(out, ensure_ascii=False))
 
 
-# ---------- 常驻：把一个语法窗口当作对话窗 ----------
+# ---------- Persistent session: use a syntax window for chat ----------
 
 class Chat(object):
-    """SPSS 里的“AI助手”窗口。它是普通的语法窗口，只是内容由我们写。"""
+    """The AI assistant window is a standard SPSS syntax window whose contents we supply."""
 
     def __init__(self, client, path):
         self.client, self.path, self.doc = client, path, None
-        self.text, self.at = "", 0.0  # 最后写进去的字，什么时候写的
+        self.text, self.at = "", 0.0  # Last text written and time of the write
 
     def find(self):
         docs = self.client.GetSyntaxDocuments()
@@ -160,7 +160,7 @@ class Chat(object):
     def write(self, text):
         self.doc = self.find()
         new = self.doc is None
-        if new:  # 新建再另存；直接打开文件会带出一块空的错误窗格
+        if new:  # Create a window and use Save As. Opening the file directly adds an empty error pane.
             self.doc = self.called() or self.client.NewSyntaxDoc()
             utf8()
             self.doc.SaveAs(self.path.replace("\\", "/"))
@@ -169,25 +169,25 @@ class Chat(object):
             self.doc.SetSyntax(text)
             if self.doc.GetSyntax() or not text.strip():
                 break
-            time.sleep(wait)  # SPSS 是先清空再填字，正忙的时候会停在清空那一步
+            time.sleep(wait)  # SPSS clears the window before inserting text and may pause after clearing it when busy.
         self.text, self.at = text, time.time()
-        self.doc.SetPromptToSave(False)  # 关窗口时不问要不要保存
+        self.doc.SetPromptToSave(False)  # Suppress the save prompt when closing the window.
         self.doc.SetModified(False)
 
     def settle(self):
-        """马上要叫 SPSS 算东西了：等刚写的字真的画到窗口上，不然它会一直白着，到算完才出来。"""
+        """Wait for SPSS to render the text before starting a calculation or the window may stay blank until it finishes."""
         left = 0.25 - (time.time() - self.at)
         if self.at and left > 0:
             time.sleep(left)
         self.mend()
 
     def mend(self):
-        """我们写过字，窗口却是全空的，就再写一遍。"""
+        """Rewrite the last text if the window is unexpectedly empty."""
         if self.text.strip() and self.read() == "":
             self.write(self.text)
 
     def clear(self):
-        """改在终端里聊：关掉我们自己的窗口，和只打了 STATSIDE. 的语法窗口。有别的内容的一律不碰。"""
+        """Switch to terminal chat. Close our window and syntax windows containing only STATSIDE. Leave all others open."""
         n = 0
         for n in range(20):
             d = self.find() or self.called()
@@ -200,10 +200,10 @@ class Chat(object):
         return n
 
     def called(self):
-        """用户在哪个语法窗口里打的 STATSIDE，就在哪个窗口里出来，和终端一样。窗口里还有别的内容就不占它的。"""
+        """Show the chat where the user typed STATSIDE, as in a terminal. Reuse the syntax window only if it contains nothing else."""
         docs = self.client.GetSyntaxDocuments()
         some = [docs.GetItemAt(i) for i in range(docs.Size())]
-        try:  # 好几个窗口都打过的话，先看正在用的那个
+        try:  # If several windows contain the command, check the active one first.
             some.insert(0, self.client.GetDesignatedSyntaxDoc())
         except Exception:
             pass
@@ -214,9 +214,9 @@ class Chat(object):
 
 
 def utf8():
-    """接口按系统编码理解写进去的文字，不改成 UTF-8 中文会变乱码。SPSS 会改回去，所以每次写之前都设。"""
+    """The API uses the system encoding, which can corrupt Chinese text. Set UTF-8 before each write because SPSS resets the locale."""
     import locale
-    for name in (".UTF8", ""):  # 24 到 26 带的 Python 3.4 不认识前一个
+    for name in (".UTF8", ""):  # Python 3.4 in SPSS 24-26 does not recognize ".UTF8".
         try:
             locale.setlocale(locale.LC_ALL, name)
             return
@@ -225,7 +225,7 @@ def utf8():
 
 
 def dial(port, token, path, tidy):
-    """从 SPSS 里面启动时，反过来去连助手：先报暗号，后面和 serve 一样。"""
+    """When launched inside SPSS, connect back to the assistant, send the handshake token, then proceed as in serve."""
     import socket
     s = socket.create_connection(("127.0.0.1", port), 20)
     s.settimeout(None)
@@ -234,7 +234,7 @@ def dial(port, token, path, tidy):
 
 
 def serve(path, tidy, asks=None, out=None):
-    """一行请求，一行回复。SPSS 关掉后这里会出错退出，由外面决定要不要重连。"""
+    """Read one request and write one reply per line. Closing SPSS raises an error here. The caller decides whether to reconnect."""
     import SpssClient as client
     client.StartClient()
     utf8()
@@ -247,15 +247,15 @@ def serve(path, tidy, asks=None, out=None):
                 if req["op"] == "state":
                     doc = client.GetActiveDataDoc() if req.get("data", True) else None
                     ans = {"data": info(doc) if doc else None}
-                    if req.get("chat") is False:  # 在终端里聊，不看语法窗口
+                    if req.get("chat") is False:  # Terminal chat ignores the syntax window.
                         chat.doc = None
                     else:
                         ans["text"] = chat.read()
-                    if chat.doc is not None:  # 减去左边的导航栏、行号和右边的滚动条，换成能放几个半角字
+                    if chat.doc is not None:  # Subtract the navigation pane, line numbers, and right scrollbar, then convert the remaining width to half-width characters.
                         ans["cols"] = max(30, int((chat.doc.GetSyntaxUI().GetWidth() - (80 if tidy else 310)) / 6.7))
                 elif req["op"] == "write":
                     now = chat.read() if req.get("was") is not None else None
-                    if now is not None and now != req["was"]:  # 刚刚又打了字，先别盖掉
+                    if now is not None and now != req["was"]:  # The user just typed again. Do not overwrite the input yet.
                         ans = {"text": now, "moved": True}
                     else:
                         chat.write(req["text"])
@@ -267,18 +267,18 @@ def serve(path, tidy, asks=None, out=None):
                     ans = handle(client, req)
                     try:
                         chat.mend()
-                    except Exception:  # 算完了的结果不能因为这个丢掉
+                    except Exception:  # Keep the completed result even if the user has typed again.
                         pass
             except Exception as e:
                 ans["error"] = "%s: %s" % (type(e).__name__, e)
-            out.write("@@" + json.dumps(ans) + "\n")  # 前缀用来和 SPSS 自己打印的东西区分
+            out.write("@@" + json.dumps(ans) + "\n")  # Distinguish replies from SPSS output.
             out.flush()
     finally:
         client.StopClient()
 
 
 def manage_external_worker():
-    """只在外部 .bat 拉起的独立 Python 助手内使用。临时目录清理后让助手自行退出。"""
+    """Use only in the standalone Python helper launched by an external .bat file. Exit when the temporary directory is removed."""
     import threading
     ticket = os.path.join(os.path.dirname(os.path.abspath(__file__)), "worker.pid")
     with io.open(ticket, "x", encoding="ascii") as f:
@@ -287,7 +287,7 @@ def manage_external_worker():
     def watch():
         while os.path.isfile(ticket):
             time.sleep(0.5)
-        os._exit(1)  # 只退出本 Python 进程，绝不按 PID 结束其他程序
+        os._exit(1)  # Exit only this Python process. Never terminate other programs by PID.
 
     threading.Thread(target=watch, daemon=True).start()
 

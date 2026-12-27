@@ -1,10 +1,12 @@
-"""AI 中转：学生的电脑连它，它拿着我们的 Key 去连 DeepSeek。Key 不出这台服务器。
+"""Relay requests from student computers to DeepSeek. The API key stays on this server.
 
-只用标准库，一台最小的云服务器就够：
-    DEEPSEEK_API_KEY=... python relay.py          监听 127.0.0.1:8787，前面用 Caddy 或 nginx 加 https
+The relay uses only the standard library and runs on a minimal cloud instance.
+DEEPSEEK_API_KEY=... python relay.py
 
-防滥用：系统提示词由这里写死，所以别人拿去也只能问统计；每台电脑、每个网址、全部加起来都有每天的上限。
-不保存、不打印任何问题内容，只记次数。
+Listen on 127.0.0.1:8787 behind Caddy or nginx for HTTPS.
+To limit abuse, a fixed server-side system prompt restricts questions to statistics.
+Apply daily limits per device, per IP address, and overall. Record only counts.
+Never store or print question text.
 """
 
 from __future__ import annotations
@@ -22,12 +24,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 URL = "https://api.deepseek.com/chat/completions"
-BIGGEST = 60_000  # 一次提问最多这么多字节
+BIGGEST = 60_000  # Maximum request size in bytes
 SYSTEM = (Path(__file__).parent / "system.txt")
 
 
 class Limits:
-    """每天的次数。重启会清零，够用了。"""
+    """Track daily request counts. Resetting on restart is acceptable here."""
 
     def __init__(self, device: int = 40, address: int = 400, total: int = 5000, today=lambda: time.strftime("%Y-%m-%d")):
         self.most, self.today = {"device": device, "address": address, "total": total}, today
@@ -46,7 +48,7 @@ class Limits:
 
 
 def clean(body: bytes, system: str) -> dict:
-    """只认我们自己程序会发的样子，其余的一律不转。"""
+    """Forward only requests that match the format sent by our client."""
     d = json.loads(body)
     said = [m for m in d["messages"] if m["role"] in {"user", "assistant"}][-12:]
     if not said or not all(isinstance(m["content"], str) for m in said):
@@ -83,12 +85,12 @@ def make(port: int, limits: Limits, system: str, send=forward) -> ThreadingHTTPS
         def do_POST(self) -> None:
             size = int(self.headers.get("Content-Length") or 0) if (self.headers.get("Content-Length") or "0").isdigit() else 0
             device = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
-            raw = self.rfile.read(min(size, BIGGEST * 2))  # 要拒绝也先收完，不然对方看到的是断线
+            raw = self.rfile.read(min(size, BIGGEST * 2))  # Read the full body even on rejection so the client receives a response instead of a disconnect.
             if self.path != "/chat/completions" or not re.fullmatch(r"[0-9a-f]{32}", device):
                 return self.reply(404)
             if not 0 < size <= BIGGEST:
                 return self.reply(413)
-            # 只有本机的反向代理能连进来，所以它写的来源地址可信；取最后一个，前面的可以伪造
+            # Only the local reverse proxy can connect. Trust the last address it appends because earlier entries can be forged.
             came = (self.headers.get("X-Forwarded-For") or self.client_address[0]).split(",")[-1].strip()
             try:
                 body = clean(raw, system)

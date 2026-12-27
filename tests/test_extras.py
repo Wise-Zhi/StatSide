@@ -1,4 +1,4 @@
-"""代码块、要文件先问、改 Word、点了同意才下载 PROCESS。"""
+"""Test code blocks, prompts before creating files, Word edits, and downloading PROCESS only after approval."""
 
 import threading
 import io
@@ -20,12 +20,12 @@ def no_process(tmp_path, monkeypatch):
     monkeypatch.setattr(process, "HOME", tmp_path / "mine")
 
 
-# ---------- 代码块 ----------
+# ---------- Code blocks ----------
 
 def test_code_is_boxed_and_can_be_copied_as_it_is():
     text = ["看这个", *(desk.CODE + x for x in "REGRESSION\n  /DEPENDENT S1_score\n  /METHOD=ENTER 'it''s'.".split("\n")), "完了"]
     out = desk.paint(text, 60)
-    assert out[:4] == ["  看这个", "", "  SPSS 语法", ""] and out[-2:] == ["", "  完了"]  # 空行隔开，SPSS 才会给命令上色
+    assert out[:4] == ["  看这个", "", "  SPSS 语法", ""] and out[-2:] == ["", "  完了"]  # Separate commands with blank lines so SPSS applies syntax highlighting.
     assert free.check("\n".join(out[4:-2])).split() == "REGRESSION /DEPENDENT S1_score /METHOD=ENTER 'it''s'.".split()
     long = desk.paint([desk.CODE + "FACTOR /VARIABLES " + " ".join(f"Q{i}" for i in range(40)) + "."], 50)
     assert max(sum(map(desk._width, x)) for x in long) <= 50 and free.check("\n".join(long[2:])).count("Q") == 40
@@ -33,7 +33,7 @@ def test_code_is_boxed_and_can_be_copied_as_it_is():
 
 @pytest.mark.parametrize("cols", range(12, 130, 3))
 def test_code_never_hangs_in_a_narrow_window(cols):
-    """真机上卡死过：窗口窄、一行里又没有合适的空格时，折行会一直转圈，打什么都没反应。"""
+    """A narrow window and a line with no suitable space once caused wrapping to loop indefinitely and block all input."""
     chart = 'GGRAPH\n  /GRAPHDATASET NAME="graphdataset" VARIABLES=S1_score S2_score MISSING=LISTWISE REPORTMISSING=NO\n        ' + "x" * 150 + "\n  /T='一 个 很 长 的 标 题 一 个 很 长 的 标 题'."
     done = []
     t = threading.Thread(target=lambda: done.append(desk.paint([desk.CODE + x for x in chart.split("\n")], cols)), daemon=True)
@@ -72,7 +72,7 @@ def test_ai_written_syntax_is_shown_and_full_syntax_on_request(me):  # noqa: F81
     assert "COMPUTE Q3_R" in out and "DATASET ACTIVATE 数据集1." in out
 
 
-# ---------- 要多出文件，先问 ----------
+# ---------- Ask before creating extra files ----------
 
 def did(d, f):
     d.brain.script = [lambda box: "好了。" if box.call("analyse", {"question": "因子", "steps": [step()]}) else ""]
@@ -92,7 +92,7 @@ def test_ai_cannot_make_files_on_its_own(me):  # noqa: F811
     assert "好，不做" in ask(d, f, "不用") and not list(folder.glob("*.docx"))
     d.brain.script = [lambda box: str(box.call("make_package", {}))[:0], lambda box: "嗯。"]
     ask(d, f, "我要投稿了")
-    ask(d, f, "先说说结论")  # 说了别的，就当没问过
+    ask(d, f, "先说说结论")  # An unrelated reply cancels the pending question.
     assert not d.offer and not list(folder.glob("*.zip"))
 
 
@@ -107,7 +107,7 @@ def test_second_report_asks_update_or_new(me):  # noqa: F811
     one = d.mine()
     word.edit(one, [{"n": 1, "text": "我的标题"}], set(), d.home / "word")
     assert "又改过" in ask(d, f, "写报告")
-    ask(d, f, "1")  # 改过的，默认另存
+    ask(d, f, "1")  # Save edits to a separate file by default.
     assert len(list(folder.glob("*.docx"))) == 2 and words(one)[0] == "我的标题"
 
 
@@ -122,7 +122,7 @@ def test_package_holds_a_report_only_if_wanted(me, pick, has):  # noqa: F811
         assert ("report.docx" in z.namelist()) is has and ("report.docx" in z.read("README.txt").decode("utf-8-sig")) is has
 
 
-# ---------- 改 Word ----------
+# ---------- Word edits ----------
 
 @pytest.fixture
 def doc(tmp_path):
@@ -222,7 +222,7 @@ def packed(names):
 
 
 class Site:
-    """假的官网，记下访问过哪些地址。"""
+    """Simulate the official site and record requested URLs."""
 
     def __init__(self, body, page='<a href="/public/processv43.zip">x</a> <a href="/public/processv51.zip">'):
         self.body, self.page, self.seen = body, page, []
@@ -256,7 +256,7 @@ def test_nothing_is_downloaded_until_the_user_agrees(me, site):  # noqa: F811
     assert "好，不做" in ask(d, f, "不用") and not site.seen and not process.ready()
     d.brain.script = [lambda box: "好。"]
     ask(d, f, "下载 PROCESS")
-    ask(d, f, "先说说年龄")  # 没有明说同意，不算
+    ask(d, f, "先说说年龄")  # Require explicit consent.
     d.brain.script = [lambda box: "好。"]
     ask(d, f, "1")
     assert not site.seen and not process.ready()
@@ -327,7 +327,7 @@ def test_plain_yes_also_counts_as_agreeing(me, site, yes):  # noqa: F811
 
 
 def test_only_one_place_in_the_program_downloads_files():
-    """要加别的下载，也得先问用户。"""
+    """Any additional downloads must also prompt the user first."""
     from pathlib import Path
     src = Path(desk.__file__).parent
     assert {p.name for p in src.rglob("*.py") if re.search(r"urlopen|urlretrieve|http\.client", p.read_text(encoding="utf-8"))} == {"ai.py", "connect.py", "stream.py", "naming.py", "process.py"}

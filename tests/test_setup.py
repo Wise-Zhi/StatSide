@@ -1,4 +1,4 @@
-"""安装程序：装完就结束，不打开、不问、不往桌面放东西。"""
+"""Check that installation exits without launching the app, prompting the user, or adding desktop items."""
 
 import importlib.util
 import zipfile
@@ -112,7 +112,7 @@ def test_next_upgrade_accepts_only_the_supplied_menu_entries(upgrade):
     with pytest.raises(OSError):
         m.unpack(home.parent / "app.zip", home, False)
     (menu / "Editor.sps").write_text("STATSIDE EDITOR.\n", encoding="ascii")
-    # 只验证预检和解包。绝不调用会创建用户菜单的常规安装路径。
+    # Test only preflight checks and extraction. Never run the normal installation path that creates user menu entries.
     m.unpack(home.parent / "app.zip", home, False)
     assert (home / m.EXE).read_text() == "new"
 

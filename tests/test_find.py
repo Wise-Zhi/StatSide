@@ -1,4 +1,4 @@
-"""找文件：路径怎么写都要认得，文件夹名和文件名都能找到。只在临时文件夹里试。"""
+"""Test path variants and lookup by folder name or filename using only temporary folders."""
 
 import os
 import time
@@ -62,7 +62,7 @@ def test_folder_path(deep, tail):
 
 def test_wrong_path_says_where_it_broke(deep):
     r = find.by_path(str(deep / "焦虑 问卷3.xlsx"))
-    assert not r.files and r.folder == deep and r.missing == "焦虑 问卷3.xlsx"  # 不拿名字像的顶替
+    assert not r.files and r.folder == deep and r.missing == "焦虑 问卷3.xlsx"  # Do not substitute a similar name.
     r = find.by_path(str(deep.parent / "没有" / "a.xlsx"))
     assert r.folder == deep.parent and r.missing == "没有"
     assert find.by_path(str(deep / "说明.docx")).other.name == "说明.docx"
@@ -82,7 +82,7 @@ def test_folder_name(pc, q):
 
 def test_file_name_and_place(pc):
     put(pc, "桌面/焦虑问卷_326份.xlsx", "下载/焦虑问卷.xlsx", "文档/xwechat_files/id/msg/file/2026-12/焦虑问卷.sav", "下载/~$焦虑问卷.xlsx")
-    assert len(find.by_name("焦虑问卷").files) == 2  # 名字一模一样的优先
+    assert len(find.by_name("焦虑问卷").files) == 2  # Prefer exact name matches.
     assert [find.where(f) for f in find.by_name("微信里的焦虑问卷").files] == ["微信"]
     assert [find.where(f) for f in find.by_name("下载").files] == ["下载"]
     assert len(find.recent()) == 3

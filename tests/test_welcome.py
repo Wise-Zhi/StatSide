@@ -1,4 +1,4 @@
-"""第一次打开的引导，和 /model：选哪家、粘贴 Key、换模型。对着本机的假服务测。"""
+"""Test first-run setup and /model against a local mock service, including provider selection, key entry by paste and model switching."""
 
 import json
 import threading
@@ -14,7 +14,7 @@ GOOD = "sk-0123456789abcdef0123456789abcdef"
 
 @pytest.fixture(autouse=True)
 def service(monkeypatch):
-    """假的 AI 公司：Key 对才列模型。"""
+    """Mock AI provider that lists models only for a valid key."""
     seen = []
 
     class H(BaseHTTPRequestHandler):
@@ -41,7 +41,7 @@ def service(monkeypatch):
 
 @pytest.fixture
 def new(tmp_path, my_files):  # noqa: F811
-    """第一次打开，还没有数据。"""
+    """First launch with no data yet."""
     f = FakeSpss(tmp_path / "x.sav")
     f.data = None
     d = desk.Desk(f, tmp_path / "home" / "r.json", ai.Config(), NoWindow(), desk.Brain(tmp_path / "home"))
@@ -127,7 +127,7 @@ def test_model_command(new, service):
     assert "没有模型“zzz”" in ask(d, f, "zzz")
     ask(d, f, "取消")
     assert d.guide is None and connect.house(d.home, {}).model == "old-1"
-    ask(d, f, "/model"), ask(d, f, "5")  # 换 Key
+    ask(d, f, "/model"), ask(d, f, "5")  # Change the key.
     assert "粘贴 DeepSeek API Key" in f.text.rsplit("▌ ", 1)[1]
     ask(d, f, "/help")
     assert d.guide is None and "▌ 你  /help" in f.text

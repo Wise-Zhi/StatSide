@@ -1,4 +1,4 @@
-"""边写边看：中转原样转发，写完一句核对过才放出来；随时能叫停。"""
+"""Test streaming. The relay forwards data unchanged, each sentence appears only after verification, and the user can stop at any time."""
 
 import json
 import threading
@@ -15,7 +15,7 @@ from test_desk import ask, my_files  # noqa: F401
 
 
 def test_first_address_times_out_but_the_next_works(monkeypatch):
-    """模拟同一服务的两个地址。只连接成功的那一个能收到后续请求。"""
+    """Simulate two addresses for one service. Only the address that connected successfully may receive subsequent requests."""
     import socket
     from unittest.mock import Mock
     first, second = Mock(), Mock()
@@ -83,7 +83,7 @@ def sse(*bits):
 
 @pytest.fixture
 def far():
-    """假的 AI 公司，一段一段慢慢发。"""
+    """Simulate an AI provider that sends chunks slowly."""
     got = []
 
     class H(BaseHTTPRequestHandler):
@@ -99,7 +99,7 @@ def far():
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
             for x in sse("你好，", "世界。", "再见"):
-                self.wfile.write(x[:20]), self.wfile.flush(), time.sleep(.05)  # 一行拆成两半来
+                self.wfile.write(x[:20]), self.wfile.flush(), time.sleep(.05)  # Deliver one line in two parts.
                 self.wfile.write(x[20:]), self.wfile.flush(), time.sleep(.05)
 
     srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
@@ -123,7 +123,7 @@ def test_passes_everything_on_and_listens(far):
     with pytest.raises(urllib.error.HTTPError) as e:
         post(t.url + "/bad")
     assert e.value.code == 401 and b"invalid key" in e.value.read()
-    with pytest.raises(urllib.error.HTTPError) as e:  # 没有暗号
+    with pytest.raises(urllib.error.HTTPError) as e:  # Missing token in the URL
         post(t.url.rsplit("/", 1)[0] + "/messages")
     assert e.value.code == 404 and len(far[1]) == 2
     t.close()
@@ -161,7 +161,7 @@ def test_sentences_show_up_one_by_one_and_checked(me):  # noqa: F811
     assert "两组差不多。" in seen[2] and "还没写" not in seen[2]
     assert out.count("先看一下。") == 1 and "还没写完的。" in out and "9.87" not in out
     n = len(f.seen)
-    d.hearing("迟到的。又一句。")  # 答完以后才到的不再画
+    d.hearing("迟到的。又一句。")  # Ignore updates arriving after the reply is complete.
     assert len(f.seen) == n
 
 
@@ -205,7 +205,7 @@ def test_status_line(me, monkeypatch):  # noqa: F811
     assert d.status()[0].startswith("  DeepSeek · deepseek-flash  |  326 份  |  检验 2 项  |  焦虑")
     d.cols = 30
     assert d.status()[0].endswith("…") and sum(map(desk._width, d.status()[0])) <= 30
-    # 终端用自己窗口的像素宽度。刚从很窄的编辑器切来，也应拿到完整状态。
+    # The terminal uses its own pixel width. It should receive the full status even after switching from a very narrow editor.
     d.term = object()
     assert d.status()[0].endswith("焦虑问卷.sav")
 
@@ -226,7 +226,7 @@ def test_past_chats_across_folders(me):  # noqa: F811
 def test_typing_in_the_instant_after_a_redraw_is_not_swallowed(me):  # noqa: F811
     d, f, _ = me
     d.brain.script = [lambda box: "甲。", lambda box: "乙。"]
-    f.just = "第二个问题是什么\n"  # 答完那一下重画，字和回车已经打进来了
+    f.just = "第二个问题是什么\n"  # The text and Enter keystroke have already arrived by the final redraw.
     ask(d, f, "第一个问题是什么")
     d.tick(), d.tick()
     assert [x[1] for x in d.brain.heard][-1].endswith("第二个问题是什么") and "● AI  乙。" in f.text

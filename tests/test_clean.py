@@ -1,7 +1,7 @@
-"""清理数据。期望值来自“故意埋进去的行号”或逐行重算，不调用被测代码。
+"""Test data cleaning against planted row indices or independent row-by-row calculations without calling the code under test.
 
-SPSS 端的判断用一个很小的语法解释器执行：它按语法手册的缺失值规则逐行跑生成的语法，
-用来确认“这里数出来的人”和“SPSS 会标记的人”是同一批。它不能代替真 SPSS。
+A minimal interpreter runs the generated syntax row by row using the SPSS manual's missing-value rules.
+It checks that local counts cover the same respondents SPSS would flag. It cannot replace SPSS itself.
 """
 
 import copy
@@ -22,10 +22,10 @@ A, B = [f"焦虑{i}" for i in range(1, 9)], [f"Q{i}" for i in range(1, 7)]
 ITEMS = A + B
 
 
-# ---------- 迷你 SPSS ----------
+# ---------- Minimal SPSS interpreter ----------
 
 class Spss:
-    """只懂清理要用的几条命令。None 代表缺失。"""
+    """Support only the commands needed for cleaning. None represents a missing value."""
 
     def __init__(self, frame, declared=()):
         self.rows = [{k: (None if isinstance(v, float) and math.isnan(v) else v) for k, v in r.items()} for r in frame.to_dict("records")]
@@ -141,7 +141,7 @@ class Spss:
         return None if not raw and self.user_missing(t, x) else x
 
 
-# ---------- 造数据 ----------
+# ---------- Test data ----------
 
 def survey(n=240, seed=1, text_time=False):
     rng = np.random.default_rng(seed)
@@ -155,22 +155,22 @@ def survey(n=240, seed=1, text_time=False):
     secs = rng.integers(60, 400, n)
     d["所用时间"] = [f"{s}秒" for s in secs] if text_time else secs.astype(float)
     df = pd.DataFrame(d)
-    flat = [len(set(r)) == 1 for r in df[A].to_numpy()]  # 去掉随机碰巧全选一样的，保证问题只来自埋进去的行
+    flat = [len(set(r)) == 1 for r in df[A].to_numpy()]  # Eliminate chance uniform responses so only planted rows trigger the rule.
     df.loc[flat, A[0]], df.loc[flat, A[1]] = 1.0, 2.0
     return df
 
 
 def plant(df, text_time=False):
-    """埋进已知的问题答卷，返回每条规则应当查出的行。"""
+    """Insert known problematic responses and return the rows each rule should flag."""
     df = df.copy()
-    df.loc[10, A] = 5.0                      # 正反题都选 5：矛盾
-    df.loc[11, ITEMS] = 3.0                  # 全部题都选 3
-    df.loc[12, A] = 3.0                      # 只有这个量表选中间值：不算
-    df.loc[13, B] = 7.0                      # 没有反向题的量表选到顶：不算
-    df.loc[20, ITEMS[:3]] = NAN              # 14 题漏 3 题 = 21.4%
-    df.loc[21, ITEMS[:2]] = NAN              # 14.3%：不算
-    df.loc[22, ITEMS] = NAN                  # 全漏
-    df.loc[[30, 31, 32], "所用时间"] = ["27秒", "9秒", "28秒"] if text_time else [27.0, 9.0, 28.0]  # 14 题 × 2 秒 = 28
+    df.loc[10, A] = 5.0                      # Choosing 5 for both positive and reverse-keyed items is inconsistent.
+    df.loc[11, ITEMS] = 3.0                  # All items answered 3
+    df.loc[12, A] = 3.0                      # Midpoint responses on this scale alone do not count.
+    df.loc[13, B] = 7.0                      # Maximum scores on a scale without reverse-keyed items do not count.
+    df.loc[20, ITEMS[:3]] = NAN              # Missing 3 of 14 items (21.4%)
+    df.loc[21, ITEMS[:2]] = NAN              # 14.3% missing does not qualify.
+    df.loc[22, ITEMS] = NAN                  # All items missing
+    df.loc[[30, 31, 32], "所用时间"] = ["27秒", "9秒", "28秒"] if text_time else [27.0, 9.0, 28.0]  # 14 items at 2 seconds each = 28 seconds
     answers = ["性别", "年龄", *ITEMS]
     df.loc[[40, 41], answers] = df.loc[5, answers].to_numpy()
     df.loc[42, answers] = df.loc[6, answers].to_numpy()
@@ -190,14 +190,14 @@ def setup(*rules, missing=()):
 
 
 def marked(ds, st, order=None):
-    """在迷你 SPSS 里运行生成的语法，返回留下的编号。"""
+    """Run the generated syntax in the minimal interpreter and return the retained IDs."""
     syntax = plan.build(ds, st, [{"method": "ttest", "group": "性别", "targets": ["S1"]}, {"method": "descriptives", "targets": ["性别", "S2"]}])["syntax"]
     s = Spss(ds.frame if order is None else ds.frame.iloc[order], {v.name: v.missing_ranges for v in ds.variables if v.missing_ranges})
     s.run(syntax)
     return s
 
 
-# ---------- 查得准不准 ----------
+# ---------- Detection accuracy ----------
 
 @pytest.mark.parametrize("text_time", [False, True])
 def test_audit_finds_exactly_the_planted_rows(text_time):
@@ -223,7 +223,7 @@ def test_thresholds_are_recomputed_and_stay_visible_at_zero():
 
 
 def test_sensible_extreme_answers_are_not_suggested():
-    """没有反向题、很多人本来就选到底：可以提示，但不能建议剔除。"""
+    """Many respondents may legitimately select the lowest option throughout a scale without reverse-keyed items. Allow a warning but no exclusion recommendation."""
     rng = np.random.default_rng(3)
     df = pd.DataFrame(np.clip(rng.integers(0, 4, (200, 12)), 0, 3).astype(float), columns=[f"症状{i}" for i in range(1, 13)])
     df.iloc[:9] = 0.0
@@ -234,13 +234,13 @@ def test_sensible_extreme_answers_are_not_suggested():
 
 def test_too_many_hits_are_not_suggested():
     df = survey()
-    df.loc[:59, ITEMS[:5]] = NAN  # 四分之一的人都跳过，多半是跳题逻辑
+    df.loc[:59, ITEMS[:5]] = NAN  # A quarter of respondents skipped the item, suggesting skip logic.
     blank = next(c for c in clean.audit(dataset(df), setup())["checks"] if c["id"] == "blank")
     assert blank["count"] == 60 and not blank["suggest"]
 
 
 def test_natural_ties_are_not_called_duplicates():
-    """是非题全班多数答对，答案一样很正常。"""
+    """Identical true/false answers are normal when most of the class answers correctly."""
     rng = np.random.default_rng(5)
     x = (rng.random((300, 12)) < 0.93).astype(float)
     df = pd.DataFrame(x, columns=[f"K{i}" for i in range(1, 13)])
@@ -294,12 +294,12 @@ def test_no_scales_all_missing_and_one_row():
     assert clean.audit(dataset(pd.DataFrame({"性别": [1.0, 2.0]})), empty) == {"rows": 2, "checks": [], "values": []}
 
 
-# ---------- 剔除 ----------
+# ---------- Exclusions ----------
 
 def test_apply_counts_in_order_and_writes_text():
     df, want = plant(survey())
-    df.loc[10, "所用时间"] = 5.0  # 同时中两条，只算在前一条里
-    df.loc[5, "所用时间"] = 5.0   # 第一份太快，重复的那两份里要留一份
+    df.loc[10, "所用时间"] = 5.0  # Count a row matching two rules under the first rule only.
+    df.loc[5, "所用时间"] = 5.0   # The first response was too fast. Keep one of the two duplicates.
     out = clean.apply(dataset(df), setup("dup", "fast", "same", "blank"))
     assert [(s["id"], s["count"]) for s in out["steps"]] == [("same", 2), ("fast", 3), ("blank", 2), ("dup", 2)]
     gone = {10, 11, 30, 31, 5, 20, 22, 41, 42}
@@ -316,17 +316,17 @@ def test_bad_rules_are_refused(rule):
         clean.apply(dataset(survey()), setup() | {"clean": [rule]})
 
 
-# ---------- 语法和这里的判断一致 ----------
+# ---------- Agreement between generated syntax and local decisions ----------
 
 @pytest.mark.parametrize("text_time", [False, True])
 @pytest.mark.parametrize("rules", [("same",), ("fast",), ("blank",), ("dup",), ("same", "fast", "blank", "dup")])
 def test_spss_marks_the_same_people(rules, text_time):
     df, want = plant(survey(text_time=text_time), text_time)
-    df.loc[50, A[:4]] = 9.0  # 用户缺失值要当成漏答
+    df.loc[50, A[:4]] = 9.0  # Treat user-defined missing values as unanswered items.
     ds, st = dataset(df), setup(*rules, missing=[{"variable": a, "value": 9} for a in A[:4]])
     gone = sorted({i for r in rules for i in want[r]} | ({50} if "blank" in rules else set()))
     s = marked(ds, st)
-    assert [r["编号"] for r in s.rows] == list(df["编号"])  # 一行也没删
+    assert [r["编号"] for r in s.rows] == list(df["编号"])  # No rows removed
     assert [w for w, _ in s.runs] == ["T-TEST", "FREQUENCIES", "DESCRIPTIVES"]
     for _, rows in s.runs:
         assert sorted(set(df["编号"]) - {r["编号"] for r in rows}) == [1001 + i for i in gone]
@@ -339,7 +339,7 @@ def test_sorting_in_spss_does_not_remove_the_wrong_people():
     left = pd.DataFrame(marked(ds, setup("dup"), order).runs[0][1])
     assert len(left) == 237
     everyone = {tuple(-1 if x != x else x for x in r) for r in df[answers].to_numpy().tolist()}
-    assert {tuple(-1 if x is None or x != x else x for x in r) for r in left[answers].to_numpy().tolist()} == everyone  # 每种作答都还有一份
+    assert {tuple(-1 if x is None or x != x else x for x in r) for r in left[answers].to_numpy().tolist()} == everyone  # One copy of each response pattern remains.
 
 
 def test_syntax_is_repeatable_and_never_deletes():
@@ -350,7 +350,7 @@ def test_syntax_is_repeatable_and_never_deletes():
     assert out["sample"] == {"kept": 235, "removed": 5} and plain["sample"] is None
     assert [s["commands"] for s in out["specs"]] == [s["commands"] for s in plain["specs"]] == [2, 2]
     assert out["syntax"].count("TEMPORARY.\nSELECT IF (statside_keep = 1).\n") == 4
-    assert max(map(len, out["syntax"].splitlines())) < 256  # 手册：每行不要超过 256 个字符
+    assert max(map(len, out["syntax"].splitlines())) < 256  # The manual limits lines to 256 characters.
     assert "statside_keep" not in plain["syntax"] and "TEMPORARY" not in plain["syntax"]
     assert not re.search(r"^\s*(FILTER|USE|DELETE|N OF CASES|SORT)\b", out["syntax"], re.M)
     s = Spss(df)
@@ -389,7 +389,7 @@ def test_many_missing_codes_become_a_range():
     assert f"MISSING VALUES {A[0]} (22 THRU 55, 0)." in plan.build(dataset(df), st, [{"method": "reliability", "targets": ["S1"]}])["syntax"]
 
 
-# ---------- 作答用时 ----------
+# ---------- Completion time ----------
 
 def test_answer_time_column_is_told_apart_from_questions():
     yes = ["所用时间", "答题用时（秒）", "用时", "作答时长", "Duration (in seconds)", "Duration__in_seconds_", "总用时_分钟", "totaltime"]
@@ -411,7 +411,7 @@ def test_minutes_column():
 
 
 def test_excel_with_text_times_round_trips():
-    """问卷星表格：用时是“64秒”，取值种类少时也不能被当成选项编码。"""
+    """In Wenjuanxing exports, parse durations such as 64 seconds as times even when few distinct values make them look like option codes."""
     df, want = plant(survey(text_time=True), True)
     df["所用时间"] = df["所用时间"].where(df.index.isin([30, 31, 32]), "90秒")
     df = df.rename(columns={"编号": "序号"})

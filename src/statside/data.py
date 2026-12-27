@@ -1,4 +1,4 @@
-"""读取问卷数据（.sav / .xlsx / .csv），只在本机处理。"""
+"""Read and process survey data (.sav, .xlsx, or .csv) locally."""
 
 from __future__ import annotations
 
@@ -16,17 +16,17 @@ from .lang import L
 
 RESERVED = {"ALL", "AND", "BY", "EQ", "GE", "GT", "LE", "LT", "NE", "NOT", "OR", "TO", "WITH"}
 KEEP_NAME, KEEP_LABELS = "statside_keep", ("纳入分析（统计侧边栏标记）", "Included in analysis (marked by statside)")
-REVERSED, CODED = ("（反向计分后）", " (reverse-scored)"), ("（数字编码）", " (numeric code)")  # 我们自己加的列，标签结尾长这样
+REVERSED, CODED = ("（反向计分后）", " (reverse-scored)"), ("（数字编码）", " (numeric code)")  # Labels for columns we add end with this suffix.
 _SPENT = r"(?:您的|本次|总|问卷|答题|作答|填写|填答|答卷|回答|完成)*"
-# 只认“答这份问卷花了多久”，不能把“每天手机使用时长”当成作答用时
+# Match survey completion time only. Durations such as daily phone use are unrelated.
 ANSWER_TIME = re.compile(
     rf"^(?:{_SPENT}(?:所用时间|所花时间|用时|时长|耗时)|(?:答题|作答|填写|填答|答卷)时间|duration|(?:total|completion|answer)_?time|time_?spent)"
     r"[\s_(（]*(?:in[\s_]*)?(?:秒钟?|分钟?|s|sec\w*|min\w*)?[\s_)）]*$", re.I)
-MAX_NAME_BYTES = 60  # SPSS 上限是 64 字节，留一点给 _R、_code 这类后缀
+MAX_NAME_BYTES = 60  # SPSS allows 64 bytes. Reserve space for suffixes such as _R and _code.
 
 
 class DataError(ValueError):
-    """能直接给用户看的数据问题。"""
+    """A data issue that can be shown directly to the user."""
 
 
 @dataclass
@@ -35,7 +35,7 @@ class Variable:
     label: str = ""
     kind: str = "numeric"  # numeric / string / date
     value_labels: dict = field(default_factory=dict)
-    missing_ranges: list = field(default_factory=list)  # [(lo, hi)]，数据里已声明的用户缺失值
+    missing_ranges: list = field(default_factory=list)  # [(lo, hi)] ranges of user-defined missing values declared in the data
 
 
 @dataclass
@@ -56,7 +56,7 @@ class Dataset:
         return any(v.name == name for v in self.variables)
 
     def valid(self, name: str) -> pd.Series:
-        """去掉系统缺失和已声明缺失后的取值。"""
+        """Return values excluding system-missing and declared missing values."""
         s = self.frame[name].dropna()
         v = self.var(name)
         if v.kind == "string":
@@ -68,7 +68,7 @@ class Dataset:
 
 
 def seconds(text: str, unit: float = 1) -> float:
-    """“123秒”“2分5秒”“0:02:05”换成秒；只有数字时按 unit 换算；看不懂返回 NaN。"""
+    """Convert durations such as 123 seconds, 2 minutes 5 seconds, or 0:02:05 to seconds. Apply unit to bare numbers and return NaN for unrecognized input."""
     t = re.sub(r"\s+", "", text)
     if re.fullmatch(r"\d+(\.\d+)?", t):
         return float(t) * unit
@@ -87,7 +87,7 @@ def _fit_bytes(name: str, limit: int = MAX_NAME_BYTES) -> str:
 
 
 def clean_names(headers: list[str]) -> list[str]:
-    """把 Excel 表头变成合法的 SPSS 变量名。问卷星的“4、题干—选项”会变成 Q4_1、Q4_2。"""
+    """Convert Excel headers to valid SPSS variable names. Wenjuanxing headers for options under question 4 become Q4_1, Q4_2, etc."""
     numbered = [re.match(r"^\s*[Qq]?(\d+)\s*[、.．:：]\s*\S", h) for h in headers]
     counts: dict[str, int] = {}
     for m in numbered:
@@ -134,7 +134,7 @@ def _load_sav(path: str) -> tuple[pd.DataFrame, list[Variable]]:
         try:
             df, meta = pyreadstat.read_sav(path, user_missing=True, encoding=enc)
             break
-        except Exception as e:  # pyreadstat 对坏文件和编码错误抛的类型不统一
+        except Exception as e:  # pyreadstat raises different exception types for corrupt files and encoding errors.
             last = e
     else:
         raise DataError(L(f"这个 .sav 文件读不了：{last}", f"This .sav file cannot be read: {last}"))
@@ -152,13 +152,13 @@ def _load_sav(path: str) -> tuple[pd.DataFrame, list[Variable]]:
 
 
 def _level_order(text: str) -> tuple:
-    """让“大一、大二、大三、大四”按数字而不是按笔画编码排序。"""
+    """Sort Chinese labels for years 1 through 4 of college by year instead of character code."""
     digits = "一二三四五六七八九"
     return tuple((0, digits.index(c)) if c in digits else (1, ord(c)) for c in text)
 
 
 def _code_text_options(df: pd.DataFrame, variables: list[Variable]) -> None:
-    """文字选项（男/女）转成数字加值标签。量表题除外：“比较符合”该算几分不能猜。"""
+    """Encode text options such as male and female as numbers with value labels. Skip scale items because the score for a response cannot be inferred."""
     for v in variables:
         if v.kind != "string" or re.match(r"^Q\d+_\d+$", v.name) or ANSWER_TIME.search(v.name) or ANSWER_TIME.search(v.label.strip()):
             continue
@@ -219,7 +219,7 @@ def load(filename: str, content: bytes) -> Dataset:
 
 
 def drop_derived(ds: Dataset) -> None:
-    """去掉我们自己以前算出来的列，重新读取时沿用同样的名字，不会越积越多。"""
+    """Remove previously computed columns so reloading reuses their names without accumulating extra columns."""
     mine = [v.name for v in ds.variables
             if re.fullmatch(r"S\d+_score\d*", v.name) or (re.search(r"_R\d*$", v.name) and v.label.endswith(REVERSED))
             or (re.search(r"_code\d*$", v.name) and v.label.endswith(CODED))
@@ -229,7 +229,7 @@ def drop_derived(ds: Dataset) -> None:
 
 
 def to_sav_bytes(ds: Dataset) -> bytes:
-    """把 Excel/CSV 整理成 .sav 副本，变量名与生成的语法一致。"""
+    """Create a .sav copy of Excel or CSV data with variable names matching the generated syntax."""
     df = ds.frame.copy()
     for v in ds.variables:
         if v.kind == "date":

@@ -1,6 +1,8 @@
-"""PROCESS 宏（中介、调节的 bootstrap 检验）：不随程序带，用户要用、点了同意，才从作者的官网下载到这台电脑。
+"""The PROCESS macro provides bootstrap tests for mediation and moderation. Download it locally
+from the author's official site only when the user requests it and consents.
 
-作者 Andrew F. Hayes 不许别人分发它，所以安装包、复现包和 GitHub 上都不放，只写明去哪里下。
+Andrew F. Hayes prohibits redistribution. Provide download instructions only and exclude the
+macro from the installer, reproduction packages, and GitHub.
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ from .data import DataError
 from .lang import L
 
 PAGE = "https://www.afhayes.com/download.html"
-KNOWN = "https://www.afhayes.com/public/processv51.zip"  # 网页读不出来时用
+KNOWN = "https://www.afhayes.com/public/processv51.zip"  # Fallback when the web page cannot be read
 AT_MOST = 60 * 2 ** 20
 HOME = lang.HOME
 
@@ -43,7 +45,7 @@ def _check_url(url: str) -> None:
         target = urlsplit(url)
     except ValueError:
         target = None
-    # 核对整个地址的主机部分，排除用户信息、非默认端口及其他子域名。
+    # Match the full host exactly. Reject user information, nondefault ports, and other subdomains.
     if not target or target.scheme != "https" or target.netloc.lower().removesuffix(":443") not in {"afhayes.com", "www.afhayes.com"}:
         raise DataError(L("PROCESS 官网把下载转到了别的网站，我没有下载。", "The PROCESS site redirected the download to another website, so I did not download it."))
 
@@ -74,7 +76,7 @@ def _get(url: str, seconds: int = 30):
 
 
 def newest() -> str:
-    """官网上版本号最大的那个。"""
+    """Select the highest version number listed on the official site."""
     try:
         with _get(PAGE, 15) as r:
             got = re.findall(r"""href=["']([^"']*processv(\d+)\w*\.zip)["']""", r.read(2 ** 21).decode("utf-8", "replace"), re.I)
@@ -86,7 +88,7 @@ def newest() -> str:
 
 
 def _macro(body: bytes) -> bytes:
-    """压缩包里还有 SAS 和 R 的，只要 SPSS 的那个语法文件。"""
+    """Extract only the SPSS syntax file from the archive, which also contains SAS and R files."""
     try:
         with zipfile.ZipFile(io.BytesIO(body)) as z:
             names = [n for n in z.namelist() if n.rsplit("/", 1)[-1].lower() == "process.sps" and not n.startswith("__MACOSX")]

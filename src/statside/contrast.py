@@ -95,7 +95,7 @@ def _direction(names, question: str) -> list[int] | None:
     if not names:
         return None
     choices = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
-    # Bound Latin words explicitly, while still accepting 女生减男生 and 组2减组1.
+    # Require explicit Latin word boundaries while allowing unspaced Chinese differences between named or numbered groups.
     part = (r"(?<![a-z0-9_.])(?:组\s*|mean of )?(" + choices + r")(?![a-z0-9_])"
             r"(?:组)?(?:的?(?:平均分|平均值|平均数|均分|均值)| mean\b)?")
     op = r"\s*(?:减去?|[-−–—]|\bminus\b)\s*"

@@ -1,4 +1,4 @@
-"""低级错误：因变量自变量搞反、高低说反、正负说反、图的轴写反；自己写代码要先问。"""
+"""Catch swapped dependent and independent variables, reversed comparisons or signs, and mislabeled axes. Require consent before running AI-generated code."""
 
 import glob
 
@@ -54,7 +54,7 @@ def test_charts_use_the_apa_look_that_comes_with_spss(live, tmp_path, monkeypatc
     assert "it''s/APA_Styles.sgt'." in ran and "FORMATS S1_score S2_score (F8.0)." in ran and ran.index("PRESERVE") < ran.index("CTEMPLATE") < ran.index("GRAPH") < ran.index("RESTORE")
     go(s, setup, {**one, "look": "color"})
     assert "CTEMPLATE" not in s.ran[-1][0]
-    monkeypatch.setattr(free, "_apa", lambda: None)  # 老版本没有这个模板
+    monkeypatch.setattr(free, "_apa", lambda: None)  # Older versions lack this template.
     go(s, setup, one)
     assert "CTEMPLATE" not in s.ran[-1][0]
     go(s, setup, step())
@@ -71,7 +71,7 @@ def test_which_variable_is_on_which_axis(code, x, y):
 
 
 def test_swapped_axes_do_not_run_and_the_program_says_which_is_which(live):  # noqa: F811
-    """真机上 AI 写了 焦虑 WITH 社会支持，却告诉用户横轴是社会支持。"""
+    """In a live session, the AI wrote Anxiety WITH SocialSupport but told the user that social support was on the x-axis."""
     s, setup = live
     right = {"outcome": "S1", "predictors": ["S2"]}
     with pytest.raises(plan.PlanError, match="A 是横轴"):
@@ -138,12 +138,12 @@ END GPL."""
 
 def test_swapped_axis_names_are_refused(live):  # noqa: F811
     s, setup = live
-    with pytest.raises(plan.PlanError, match="写反了"):  # 真机上 DeepSeek 就是这么写反的
+    with pytest.raises(plan.PlanError, match="写反了"):  # DeepSeek reversed these in a live SPSS session.
         s.prepare("散点图", setup, [step(GPL % ("社会支持", "焦虑"), "图")])
     s.prepare("散点图", setup, [step(GPL % ("焦虑", "社会支持"), "图")])
 
 
-# ---------- 自己写代码要先问 ----------
+# ---------- Ask before running AI-generated code ----------
 
 @pytest.mark.parametrize("code,own", [(FACTOR, False), (REG, False), ("COMPUTE z=S1_score*age.\nEXECUTE.\nUNIANOVA S1_score BY gender WITH z.", False), ("GRAPH /SCATTERPLOT(BIVAR)=age WITH S1_score.", False),
                                       ("DO IF age > 20.\nCOMPUTE a=1.\nEND IF.\nFREQ a.", False), (GPL % ("a", "b"), True), ("MATRIX.\nCOMPUTE a=1.\nPRINT a.\nEND MATRIX.", True), ("LOOP #i=1 TO 3.\nEND LOOP.", True), ("ZZZZ a.", True)])
@@ -162,15 +162,15 @@ def test_own_code_is_shown_first_and_only_runs_after_yes(me):  # noqa: F811
         assert "waiting" in box.call("analyse", {"question": "画图", "steps": [{**one, "reason": "SPSS 菜单里没有这种图，这段代码自己画点。"}]})[0]
         return ""
 
-    def second(box):  # 程序已经原样跑过了，AI 只解释
-        assert box.results and f.hidden == [True, False] and not box.may_code  # 先悄悄试，再正式跑
+    def second(box):  # The application already ran this exact syntax. The AI only explains it.
+        assert box.results and f.hidden == [True, False] and not box.may_code  # Run a silent trial before the actual analysis.
         return "画好了。"
     d.brain.script = [first, second, lambda box: "" if "waiting" in box.call("analyse", {"question": "画图", "steps": [{**one, "reason": "菜单里没有这种图，要自己画。"}]})[0] else "没问就跑了"]
     out = ask(d, f, "画个特别的图")
     assert "要运行 AI 自己写的代码吗" in out and "SPSS 菜单里没有这种图" in out and "BEGIN GPL" in out and not f.hidden
     assert "画好了" in ask(d, f, "同意") and f.hidden
     n = len(f.hidden)
-    assert "要运行 AI 自己写的代码吗" in ask(d, f, "再画一张").split("画好了")[-1] and len(f.hidden) == n  # 同意只管一次
+    assert "要运行 AI 自己写的代码吗" in ask(d, f, "再画一张").split("画好了")[-1] and len(f.hidden) == n  # Consent applies only once.
     assert "好，不运行" in ask(d, f, "不用") and len(f.hidden) == n
 
 
@@ -222,7 +222,7 @@ def test_a_chart_is_not_counted_as_a_test(me):  # noqa: F811
 
 
 def test_a_fixed_version_of_approved_code_is_asked_about_again(me):  # noqa: F811
-    """同意的是那一段。没跑通、AI 改过的就是另一段了，要重新问。"""
+    """Consent covers the exact syntax approved. If it fails and the AI revises it, ask again."""
     from test_free import BAD
     d, f, _ = me
     d.bridge = spss_says(f, BAD)
@@ -235,7 +235,7 @@ def test_a_fixed_version_of_approved_code_is_asked_about_again(me):  # noqa: F81
 
 
 def test_outcome_made_in_the_same_step(me):  # noqa: F811
-    """真机上：因变量是同一步里刚算出来的，SPSS 跑完了，程序却去原始数据里找它，报“没有这个变量”。"""
+    """In a live session, SPSS computed the dependent variable in the same step. The app then looked for it in the original data and incorrectly reported it missing."""
     d, f, _ = me
     d.bridge = spss_says(f)
     one = {**step("COUNT n5 = Q1 TO Q10 (5).\nT-TEST GROUPS=gender(1 2) /VARIABLES=n5.", "选 5 的题数"), "outcome": "n5", "predictors": ["gender"]}
@@ -249,7 +249,7 @@ def test_outcome_made_in_the_same_step(me):  # noqa: F811
 
 
 def test_the_t_test_table_itself_goes_into_the_report():
-    """真机上报告里只有组统计，最要紧的检验表因为有 10 列被丢掉了。"""
+    """A live report included only group statistics because the main test table was dropped for having 10 columns."""
     from statside.server import _sections
     g = results.free(open("tests/spss27/sav_ttest.xml", "rb").read())
     got = _sections("问题", "标题", {**g, "free": True, "notes": []})

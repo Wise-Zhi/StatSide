@@ -1,4 +1,4 @@
-"""给 AI 用的工具箱：碰不到项目外面的文件，数字只来自 SPSS。"""
+"""Assistant tools can access only project files. All numbers come from SPSS."""
 
 import io
 import json
@@ -74,4 +74,4 @@ def test_people_is_not_degrees_of_freedom(box):
         if "t 检验" in r["title"] or "方差" in r["title"]:
             assert sorted(r["people"].values()) == [323, 326], r
     assert any(r["people"] == {"全部": 323} for r in by.values()), {k: r["people"] for k, r in by.items()}
-    assert got["results"][1]["not_answered"] == {"Q5": 3}  # 少了三个人，是因为这一题没答
+    assert got["results"][1]["not_answered"] == {"Q5": 3}  # The count is lower by three because three respondents skipped this item.

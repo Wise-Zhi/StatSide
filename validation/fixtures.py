@@ -1,4 +1,4 @@
-"""公开夹具的输入契约与报告读写。独立校验不导入产品或样本生成器。"""
+"""Define the public fixture input contract and handle report I/O. Independent validation imports neither the application nor the sample generator."""
 
 import csv
 import hashlib
@@ -65,7 +65,7 @@ def load_inputs(out):
         points = set(range(1, limit + 1))
         require(set(labels[item]) == points and sav[item].dropna().isin(points).all(), f"{item} 取值不符")
 
-    # 两种编码各自保留。仅在逐格比对时临时翻转性别，缺失位置也必须相同。
+    # Preserve both encodings. Reverse sex coding only for cell-by-cell comparisons and require missing values in identical positions.
     xlsx.columns = sav.columns
     xlsx.gender = xlsx.gender.map({"女": 1, "男": 2})
     xlsx.grade = xlsx.grade.map({name: code for code, name in enumerate(YEARS, 1)})

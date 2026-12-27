@@ -1,4 +1,4 @@
-"""只回放留存的原始 OMS。语法、跨语言解析和独立表体分别判定。"""
+"""Replay only archived raw OMS output. Evaluate syntax, cross-language parsing, and independently computed table bodies separately."""
 
 import xml.etree.ElementTree as ET
 
@@ -32,13 +32,13 @@ def batches(ext):
 
 
 def normalize(lines):
-    # 忽略注释和采集用的 OMSEND。只在这批固定日志上折叠空白。
+    # Ignore comments and the OMSEND used for capture. Collapse whitespace only for these fixed logs.
     code = [line for line in lines if line and not line.strip().startswith(("*", "OMSEND"))]
     return " ".join(" ".join(code).split())
 
 
 def table_index(raw):
-    """从留存 XML 独立建立本地化表名到 OMS 表类型的映射。歧义即停止。"""
+    """Independently map localized table names to OMS table types from archived XML. Stop on ambiguity."""
     index = {}
     for node in raw.findall(".//{*}pivotTable"):
         kind = node.get("subType", "")
@@ -58,7 +58,7 @@ def canonical_step(step, index):
 def same_output(method, en, zh):
     if method != "ttest":
         return en == zh
-    # 英文独立样本 t 另含 S2，只比公共的 S1 行和文字。
+    # English independent-samples t-test output also includes S2. Compare only the shared S1 rows and text.
     return (en["sources"] == zh["sources"]
             and en["notes"][:1] == zh["notes"]
             and en["lines"][:1] == zh["lines"]
@@ -69,7 +69,7 @@ def run(out, datasets, expected):
     files, rendered = {}, {}
     for ext, ds in datasets.items():
         profile = recognize.recognize(ds)
-        if ext == "xlsx":  # 与项目夹具的人工命名步骤相同
+        if ext == "xlsx":  # Follow the same manual naming procedure as for the project fixtures.
             for group, name in zip(profile["scales"], SCALES, strict=True):
                 group["name"] = name
         setup = dict(scales=profile["scales"], missing=profile["missing_codes"])

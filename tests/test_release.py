@@ -1,4 +1,4 @@
-"""在普通 Windows 上验证发布文件，测试只使用临时目录和本机 HTTP 服务。"""
+"""Verify release files on standard Windows using only temporary directories and a local HTTP server."""
 
 import hashlib
 import importlib.util
@@ -75,7 +75,7 @@ def test_spss_connection_never_invokes_process_tree_kill():
 
 
 def test_sidebar_batch_runs_the_real_sidebar(tmp_path):
-    # 只拦截 uv 参数，防止测试开窗口、同步用户的环境。
+    # Capture only the uv arguments to avoid opening windows or syncing the user's environment.
     (tmp_path / "uv.cmd").write_text('@echo off\necho %*\n', encoding="ascii")
     env = os.environ | {"PATH": str(tmp_path) + os.pathsep + os.environ["PATH"]}
     p = subprocess.run([str(ROOT / "start.bat"), "--browser", "--no-open"],

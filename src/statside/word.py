@@ -1,4 +1,4 @@
-"""改已经有的 Word：只换用户要改的那几段，别的一个字不动。表格不让改，里面都是 SPSS 的数字。"""
+"""Edit only the requested paragraphs in an existing Word document. Leave all other content unchanged and protect tables containing SPSS numbers."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def _text(p: str) -> str:
 
 
 def _split(xml: str) -> list[dict]:
-    """正文里的每一段：在哪、写了什么、能不能改。"""
+    """Describe each body paragraph's location, text and editability."""
     out, deep = [], 0
     for m in PARA.finditer(xml):
         x = m.group()
@@ -56,31 +56,31 @@ def _split(xml: str) -> list[dict]:
 
 
 def read(f: Path) -> list[dict]:
-    """给 AI 看的。段落有编号，改的时候用编号说是哪一段。"""
+    """Number paragraphs so the AI can refer to them by number when requesting edits."""
     return [{"n": i, "text": p["text"], **({"style": p["style"]} if p["style"] else {}), **({"fixed": True} if p["fixed"] else {})}
             for i, p in enumerate(_split(_open(f)[0]), 1) if p["text"].strip() and p["style"] != "Syntax" and not p["table"]]
 
 
 def _filled(p: str, text: str) -> str:
-    """换掉一段里的字，段落的样子和第一处字的样子留着。"""
+    """Replace paragraph text while retaining paragraph formatting and the first run's formatting."""
     head = re.match(r"(<w:p(?: [^>]*)?>)(<w:pPr>.*?</w:pPr>|<w:pPr/>)?", p, re.S)
     look = re.search(r"<w:r(?: [^>]*)?>\s*<w:rPr>(.*?)</w:rPr>", p[head.end():], re.S)
     ours = not look or not re.search(r"<w:(?:b|sz|color|u|highlight|rStyle)\b", look[1])
     body = report.runs(text) if ours else report.run(report.flat(text), re.sub(r"<w:(?:i|vertAlign)\b[^>]*/>", "", look[1]))
-    if not ours:  # run() 会自己加字体，原来那段也有，只能留一个
+    if not ours:  # Both run() and the original supply font settings. Keep only one copy.
         body = re.sub(r"(<w:rPr>)<w:rFonts[^>]*/>(?=<w:rFonts)", r"\1", body)
     return head[1] + (head[2] or "") + body + "</w:p>"
 
 
 def edit(f: Path, changes: list[dict], numbers: set[float], backup: Path) -> list[tuple[str, str]]:
-    """返回改了哪些（改前，改后）。有一处不行就全都不改。"""
+    """Return (before, after) pairs for changed text. Apply no changes if any edit fails."""
     body, seen = prepare(f, changes, numbers)
     save(f, body, backup)
     return seen
 
 
 def prepare(f: Path, changes: list[dict], numbers: set[float]) -> tuple[bytes, list[tuple[str, str]]]:
-    """预览和用户同意后保存的是同一份内容。这里不写盘。"""
+    """Preview the exact content to save after user approval without writing to disk."""
     from .agent import NUMBER
     xml, files, order = _open(f)
     parts, todo, seen = _split(xml), [], []
@@ -124,7 +124,7 @@ def prepare(f: Path, changes: list[dict], numbers: set[float]) -> tuple[bytes, l
 
 
 def _replace(f: Path, body: bytes) -> None:
-    """同目录写完再换名。写到一半失败也不会截断原文件。"""
+    """Finish writing in the same directory before renaming so a partial write cannot truncate the original."""
     tmp = tempfile.NamedTemporaryFile(dir=f.parent, prefix=".statside-", delete=False)
     path = Path(tmp.name)
     try:
@@ -136,7 +136,7 @@ def _replace(f: Path, body: bytes) -> None:
 
 
 def save(f: Path, body: bytes, backup: Path) -> None:
-    """先留一份原件。文件被占用等导致写入失败时，也保留上一次撤销。"""
+    """Back up the original first. Preserve the previous undo state if writing fails, including when the file is in use."""
     try:
         if not f.exists():
             return _replace(f, body)
@@ -161,7 +161,7 @@ def kept(f: Path, backup: Path) -> Path:
 
 
 def restore(f: Path, backup: Path) -> bool:
-    """退回改之前的样子。再退一次就又变回改过的。"""
+    """Restore the previous version. Undo again to restore the edits."""
     old = kept(f, backup)
     if not old.exists():
         return False

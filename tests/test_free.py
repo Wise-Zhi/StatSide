@@ -1,4 +1,4 @@
-"""AI 自己写的 SPSS 语法：放开分析方法，拦住碰文件、造数据的；复现包能重跑核对。"""
+"""Test AI-generated SPSS syntax. Allow arbitrary analysis methods, block file access and data fabrication, and verify reproducibility packages by rerunning them."""
 
 import copy
 import io
@@ -94,7 +94,7 @@ BAD = """<outputTree xmlns="http://www.ibm.com/software/analytics/spss/xml/oms">
 
 @pytest.fixture
 def live():
-    """连着“SPSS”的会话，运行时交回准备好的输出。"""
+    """A session connected to simulated SPSS that returns prepared output on execution."""
     s, _, setup = opened(".sav")
     s.link, s.ran, s.replies = {"path": "x", "name": "数据集1", "cases": 326, "variables": 30}, [], []
 
@@ -165,14 +165,14 @@ def test_tables_with_two_way_heads():
     assert t["head"] == ["", "95% CI，下限", "N"] and t["rows"] == [["a", "1.2", "30"]] and t["people"] == [30]
 
 
-# ---------- 对话窗里 ----------
+# ---------- Chat window ----------
 
 from test_agent import me  # noqa: E402, F401
 from test_desk import ask, my_files  # noqa: E402, F401
 
 
 def spss_says(f, *replies):
-    """假 SPSS：AI 写的语法交回准备好的输出，其他照旧。"""
+    """Simulate SPSS by returning prepared output for AI-generated syntax and preserving normal behavior otherwise."""
     f.hidden, left, old = [], list(replies), f.__call__
 
     def call(op, **r):
@@ -237,7 +237,7 @@ def test_package_from_the_window(me):  # noqa: F811
     assert "复现包做好了" in out and "可核对的输出一致" in out and list(folder.glob("*复现包.zip"))
 
 
-# ---------- 真 SPSS 27 中文版的报错（2026-12-26 真机录下来的） ----------
+# ---------- Errors recorded in Chinese SPSS 27 on 2026-12-26 ----------
 
 @pytest.mark.parametrize("name,says", [("err_table", "Q99"), ("err_option", "无效的关键字"), ("err_log", "4023"), ("err_half", "Q99")])
 def test_real_errors_are_never_taken_for_results(live, name, says):
@@ -256,7 +256,7 @@ def test_running_number_of_a_model_is_not_a_difference():
 
 
 def test_a_step_without_output_is_explained_to_the_ai(live):
-    """真 SPSS 27：只有 COMPUTE 的一步，交回来的文件里只有 </outputTree>。"""
+    """In SPSS 27, a step containing only COMPUTE returned a file containing just </outputTree>."""
     s, setup = live
     s.replies = ["</outputTree>\r\n"]
     with pytest.raises(plan.SpssSaid, match="同一步"):

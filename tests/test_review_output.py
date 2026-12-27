@@ -1,4 +1,4 @@
-"""按需核对最近的输出，不能为此重跑或拼接其他会话的数字。"""
+"""Review the latest output on demand without rerunning the analysis or combining numbers from other sessions."""
 from copy import deepcopy
 from types import SimpleNamespace
 

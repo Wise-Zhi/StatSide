@@ -1,35 +1,35 @@
-"""两个视图的角色标记与显示用统计行。保留 SPSS 原始的数值精度。"""
+"""Role markers and statistical summaries for both views. Preserve the original SPSS numeric precision."""
 
 import re
 
 from .lang import L
 
-# SPSS 对 * 后面的整行使用注释色。仅在聊天窗口用竖条标出提问，正文沿用原主题。
+# SPSS colors the rest of the line after * as a comment. Mark questions with a vertical bar only in chat and keep the theme's body text colors.
 EDITOR_MARK = "▌"
 _USER_LABELS = ("你  ", "You ")
 EDITOR_PROMPTS = tuple(f"{mark} {label}" for mark in (EDITOR_MARK, "*") for label in _USER_LABELS)
 
-# 两个界面按同一条规则断行。例：不能把 Cohen's d 留在行尾，数值掉到下一行。
+# Use the same wrapping rules in both views. Keep labels such as Cohen's d on the same line as their values.
 STATISTIC = (r"(?:· {1,2})?(?:(?:t|F|Welch F|rs?|χ²)\([\d., ]+\)|Cohen['’]s d|M|SD|p|n|β|α|R²)"
              r" *[=<] *[−-]?(?:\d+(?:\.\d+)?|\.\d+)")
 
 
 def units(text: str) -> str:
-    """输出查看器的短表名尽量留在同一行。"""
+    """Keep short Output Viewer table names on one line when possible."""
     if text.lstrip().startswith(("原表  ", "OMS  ")):
         return r"(?:· |(?<=原表  )|(?<=OMS  ))[^·\n]+?(?= · |$)"
     return STATISTIC
 
 
 def prompt(user: bool, *, editor=False) -> str:
-    """一行聊天的前六个位置。语法编辑器和终端都保留文字角色标记。"""
+    """Format the first six positions of a chat line. Keep text role markers in both the syntax editor and terminal."""
     if user:
         return (EDITOR_MARK + " " if editor else "❯ ") + L(*_USER_LABELS)
     return "● AI  "
 
 
 def review_output(run: dict) -> list[str]:
-    """展示最近一批结果的现有表格、样本量和选行记录。未知语法留给用户核对。"""
+    """Show available tables, sample sizes, and case selection records for the latest batch. Leave unfamiliar syntax for the user to verify."""
     got = run["result"]
     lines = [L("核对最近一次输出", "Check the last output")]
     for step, item in zip(run["steps"], got["steps"]):
@@ -63,12 +63,12 @@ def review_output(run: dict) -> list[str]:
     return lines + ["", L("请按分析计划核对原表。输入“看语法”查看命令。", "Check the tables against your plan. Type “show syntax” for the commands.")]
 
 
-# 限定在本程序生成的统计句。其余句子（含事后比较、宏和模型输出）保留全文。
+# Match only statistical sentences generated here. Preserve all other text, including post hoc comparisons, macros, and model output.
 _STAT = re.compile(r"(?:，|, )(?=(?:t|F|Welch F|rs?|χ²)\(\d|β = )")
 
 
 def pair(line: str, plain) -> list[str]:
-    """把一条已核对的正式结果拆成短结论和统计量，不推算或改写数值。"""
+    """Split a verified result statement into a brief conclusion and statistics without deriving or rewriting values."""
     start = _STAT.search(line)
     if (not start or "事后比较" in line or "Post hoc" in line
             or not re.search(r"\bp\s*[=<]", line[start.end():])):
@@ -76,18 +76,18 @@ def pair(line: str, plain) -> list[str]:
     tail = line[start.end():].removesuffix("。").removesuffix(".")
     if "。" in tail or ". " in tail:
         return [line]
-    # 保留自由度内的逗号，分开检验值、p 值和效应量。
+    # Preserve commas within degrees of freedom while separating test statistics, p-values, and effect sizes.
     tail = re.sub(r"(?:，|, )(?=p\s*[=<]|Cohen|β |t = |调整后|adjusted|η|φ|Cram)", "  ·  ", tail)
     return [plain(line), "  └ " + tail]
 
 
 def brief(text: str, question: str, steps: list[dict], results: list[dict]) -> str:
-    """常规分析的首答过长或复述数表时，用原表结论。保留追问、详细要求和自编分析。"""
+    """Use the original table conclusion when an initial routine analysis reply is too long or repeats the table. Preserve follow-ups, requests for detail, and custom analyses."""
     if (not text or not results or len(steps) != len(results) or any("tables" in x for x in results)
             or re.search(r"详细|展开|为什么|如何解释|怎么解释|逐[项个]|写作|怎么写|原理|语法|代码|局限|假设检验的前提|"
                          r"\b(?:detail\w*|elaborate|explain|why|discuss|limitations|assumptions|write|code|syntax)\b", question, re.I)):
         return text
-    # 约两行。即使文字短，连续复述多项小数也会造成数字重复。
+    # About two lines. Even short replies can repeat figures by listing several decimal values in succession.
     if (len(text) + len(re.findall(r"[\u3000-\u9fff\uff00-\uffef]", text)) <= 144
             and len(re.findall(r"\.\d+", text)) < 2 and not re.search(r"直接写进论文|ready for publication", text, re.I)):
         return text

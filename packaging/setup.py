@@ -1,6 +1,8 @@
-"""安装程序：双击就装好，不用管理员权限，也不问问题。装完不打开，要用时在 SPSS 里运行 STATSIDE.
+"""Double-click to install without prompts or administrator privileges. The installer does not launch the app.
+Run STATSIDE. in SPSS when needed.
 
-只往自己的文件夹和开始菜单放东西；在 Windows 的“设置 > 应用”里能卸载。SPSS 的文件一个都不动。
+Install files only in the application folder and Start menu. Uninstall via Windows Settings > Apps.
+Leave all SPSS files untouched.
 """
 
 import ctypes
@@ -33,7 +35,7 @@ def folder(name: str) -> Path:
 
 
 def on_path(home: Path) -> None:
-    """让终端里打 statside 也能启动。只在最后面加一项，原来的一个字不动。"""
+    """Enable the statside terminal command by appending one PATH entry. Preserve the existing text exactly."""
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_READ | winreg.KEY_WRITE) as k:
         try:
             old, kind = winreg.QueryValueEx(k, "Path")
@@ -45,7 +47,7 @@ def on_path(home: Path) -> None:
 
 
 def running(home: Path) -> None:
-    """升级前检查目标实例。不要中断正在做的分析或文件保存。"""
+    """Check the target instance before upgrading to avoid interrupting analysis or file saves."""
     path = str(home / EXE).replace("'", "''")
     check = f"if (Get-Process statside -ErrorAction SilentlyContinue | Where-Object Path -eq '{path}') {{ exit 1 }}; exit 0"
     if subprocess.run(["powershell", "-NoProfile", "-Command", check], creationflags=0x08000000).returncode:
@@ -53,7 +55,7 @@ def running(home: Path) -> None:
 
 
 def unpack(payload: Path, home: Path, extract_only: bool) -> None:
-    """在同一卷临时解压，只有换名成功后才清理本次升级留下的旧版。"""
+    """Extract to a temporary directory on the same volume. Remove the old version from this upgrade only after the rename succeeds."""
     if home.is_symlink() or home.is_junction():
         raise OSError(L("不能安装到链接目录。", "The installation folder must not be a link."))
     if home.exists() and any(home.iterdir()):
@@ -83,7 +85,7 @@ def unpack(payload: Path, home: Path, extract_only: bool) -> None:
     except zipfile.BadZipFile as e:
         raise OSError(L("安装包损坏。", "The installer is damaged.")) from e
     finally:
-        if not old.exists():  # 还原也失败时保留 previous，便于手动找回
+        if not old.exists():  # If rollback also fails, keep previous for manual recovery.
             shutil.rmtree(stage, ignore_errors=True)
 
 
@@ -100,9 +102,9 @@ def install(home: Path, quiet: bool, spss: bool = False) -> None:
         for n in ("NoModify", "NoRepair"):
             winreg.SetValueEx(k, n, 0, winreg.REG_DWORD, 1)
     ready = subprocess.run([str(home / EXE), "--ready"], cwd=home, creationflags=0x08000000).returncode == 0
-    if spss:  # 从 SPSS 里装的，话由外面的窗口说
+    if spss:  # When installing from SPSS, let the calling window display messages.
         sys.exit(0 if ready else 3)
-    # 不打开，也不问要不要打开：要用的时候在 SPSS 里叫
+    # Skip launch and launch prompts. Users start the assistant from SPSS when needed.
     ctypes.windll.user32.MessageBoxW(None, L("已安装 StatSide。\n\n打开 SPSS，在语法窗口运行 STATSIDE.\n然后输入 1 留在语法编辑器，或输入 2 打开独立终端，按回车确认。", "StatSide installed.\n\nOpen SPSS and run STATSIDE. in a syntax window.\nEnter 1 for the Syntax Editor or 2 for a separate terminal. Press Enter.")
                                      + ("" if ready else L("\n\nSPSS 正开着的话，请重开一次。", "\n\nIf SPSS is open, restart it first.")), NAME, 0x40)
 

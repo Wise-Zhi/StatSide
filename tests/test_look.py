@@ -1,4 +1,4 @@
-"""只在临时的注册表位置上试，不碰真正的 SPSS 偏好。"""
+"""Test only in a temporary registry location and leave actual SPSS preferences untouched."""
 
 import uuid
 import winreg as w
@@ -13,7 +13,7 @@ NAV, LINES = "syntax_display_nav_pane", "syntax_display_line_nums"
 @pytest.fixture
 def root():
     path = rf"Software\statside-test-{uuid.uuid4().hex}"
-    for v in ("27.0", "27.0 1234"):  # 后一个是正在运行的那份，不该动
+    for v in ("27.0", "27.0 1234"):  # The latter is the running instance. Leave it untouched.
         w.CreateKey(w.HKEY_CURRENT_USER, rf"{path}\{v}")
     yield path
 

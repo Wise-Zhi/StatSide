@@ -1,4 +1,4 @@
-"""用假的 SpssClient 测连接层：真的走 .bat、真的起进程，只是不碰真 SPSS。"""
+"""Test the connection layer with a fake SpssClient. Run the actual .bat file and launch real processes without touching SPSS."""
 
 import json
 import sys
@@ -39,12 +39,12 @@ def RunSyntax(text):
 
 @pytest.fixture
 def fake(tmp_path, monkeypatch):
-    home = tmp_path / "Program Files (x86) & 统计"  # 空格、括号、& 都是 cmd 容易出错的字符
+    home = tmp_path / "Program Files (x86) & 统计"  # Spaces, parentheses, and & can cause parsing errors in cmd.
     home.mkdir()
     (home / "SpssClient.py").write_text(FAKE, encoding="utf-8")
     (home / "statisticspython3.bat").write_bytes(f'@set "PYTHONPATH=%~dp0"\r\n@"{sys.executable}" -X utf8 %*\r\n'.encode())
     monkeypatch.setattr(spss, "home", lambda: home)
-    monkeypatch.setattr(spss, "_processes", lambda: {})  # 模拟连接与真实桌面隔离
+    monkeypatch.setattr(spss, "_processes", lambda: {})  # Isolate the simulated connection from the actual desktop.
 
     class Fake:
         ran = property(lambda _: (home / "ran.txt").read_text(encoding="utf-8") if (home / "ran.txt").exists() else "")
@@ -89,13 +89,13 @@ def test_refuses_when_dataset_was_closed(fake):
     fake.set(B)
     with pytest.raises(spss.SpssError, match="找不到"):
         s.run({"id": r["id"]})
-    assert fake.ran == before  # 没有把分析跑到另一份数据上
+    assert fake.ran == before  # Verify the analysis did not run on a different dataset.
 
 
 def test_unmodified_file_is_read_without_touching_spss(fake):
     fake.set((str(make_sample.HERE / "焦虑问卷_模拟.sav"), "数据集1"), modified=False)
     assert Session().open_from_spss({})["rows"] == 326
-    assert fake.ran == ""  # 没有在用户的输出窗口里留下痕迹
+    assert fake.ran == ""  # Leave no trace in the user's output window.
 
 
 def test_added_columns_are_noticed_before_running(fake):
@@ -153,7 +153,7 @@ def test_text_groups_get_explicit_codes_and_rerun_cleanly():
         assert f"('{name.replace(chr(39), chr(39) * 2)}'={code})" in b["syntax"]
     assert "AUTORECODE" not in b["syntax"] and "ELSE=SYSMIS" in b["syntax"]
 
-    # 重新读取时，上次留下的编码列会被认出来去掉，名字不会越积越多
+    # On reload, detect and remove previous encoding columns so column names do not accumulate.
     import copy
     extra = copy.copy(v)
     extra.name, extra.label = g.column_used, f"{g.title}（数字编码）"
@@ -163,10 +163,10 @@ def test_text_groups_get_explicit_codes_and_rerun_cleanly():
     assert extra.name not in ds.frame.columns
 
 
-# ---------- 不能自动连接的 SPSS ----------
+# ---------- SPSS instances ineligible for automatic connection ----------
 
 def test_parallel_start_is_never_mistaken_for_our_worker(fake, monkeypatch):
-    """另一个 Python 程序恰在连接期间启动 SPSS，窗口还没显示。"""
+    """Another Python program starts SPSS during connection, before its window appears."""
     fake.set(A)
     old = {10: ("stats.exe", 1), 1: ("explorer.exe", 0)}
     seen = iter([old, old | {77: ("stats.exe", 5), 5: ("python.exe", 3)}])
@@ -237,4 +237,4 @@ def test_titles_of_other_versions(name):
 
 def test_worker_runs_on_older_python():
     import ast
-    ast.parse(spss.WORKER.read_text(encoding="utf-8"), feature_version=(3, 4))  # SPSS 25 自带 3.4
+    ast.parse(spss.WORKER.read_text(encoding="utf-8"), feature_version=(3, 4))  # SPSS 25 ships with Python 3.4.

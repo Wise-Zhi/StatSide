@@ -1,4 +1,4 @@
-"""只监听本机的小服务，给侧边栏页面用。"""
+"""Localhost-only server for the sidebar page."""
 
 from __future__ import annotations
 
@@ -28,14 +28,14 @@ MAX_UPLOAD = 100 * 1024 * 1024
 
 
 def _rules(setup: dict) -> str:
-    """剔除标准、计分和缺失值的指纹。改名字不算改规则。"""
+    """Fingerprint exclusion criteria, scoring, and missing-value rules. Renaming does not change the rules."""
     pick = lambda xs, *ks: sorted(json.dumps([sorted(x[k]) if isinstance(x.get(k), list) else x.get(k) for k in ks]) for x in xs or [])
     return json.dumps([pick(setup.get("clean"), "id", "value"), pick(setup.get("missing"), "variable", "value"),
                        pick(setup.get("scales"), "id", "items", "reverse", "min", "max", "score")])
 
 
 def _sections(question: str, title: str, s: dict) -> list[dict]:
-    """报告里的一项。AI 写的分析可能有好几张表，列多行少的横竖对调（独立样本 t 检验那张最要紧的表就是这样），还放不下的只说在查看器里。"""
+    """Format one report item. AI-generated analyses may produce several tables. Transpose wide, short tables such as the main independent-samples t-test table. If they still do not fit, refer readers to the Viewer."""
     if not s.get("free"):
         return [{"question": question, "title": title, "lines": s["lines"], "notes": s["notes"] or ([] if s["lines"] else [s["verdict"]]), "table": s.get("table")}]
     turned = lambda t: t if len(t["head"]) <= 9 or len(t["rows"]) > 8 else t | {"head": ["", *(r[0] for r in t["rows"])], "rows": [[h, *(r[i] for r in t["rows"])] for i, h in enumerate(t["head"][1:], 1)]}
@@ -50,7 +50,7 @@ def _sections(question: str, title: str, s: dict) -> list[dict]:
 
 
 def _most_people(steps: list[dict]) -> int:
-    """SPSS 输出里出现过的最大人数，用来核对剔除有没有生效。"""
+    """Use the largest sample size in the SPSS output to check whether exclusions took effect."""
     found = [0]
     for s in steps:
         t = s.get("table") or {"head": [], "rows": []}
@@ -63,7 +63,7 @@ def _most_people(steps: list[dict]) -> int:
 
 
 def _read_batches(batches: Iterable[tuple[bytes, list[dict]]]) -> dict:
-    """正式运行与换语言按相同顺序读表，跨批次只合并重复的提示。"""
+    """Read tables in the same order for normal runs and language changes. Merge only duplicate notices across batches."""
     out = {"steps": [], "problems": [], "settings": []}
     for xml, specs in batches:
         batch = results.read(xml, specs)
@@ -75,7 +75,7 @@ def _read_batches(batches: Iterable[tuple[bytes, list[dict]]]) -> dict:
 
 
 def _same_analysis(old: dict, new: dict) -> bool:
-    """只允许量表名称、得分标题和角色说明变化。方法相同也要核对变量、顺序和组码。"""
+    """Allow changes only to scale names, score titles, and role descriptions. Check variables, order, and group codes even when methods match."""
     if old.get("contrast") != new.get("contrast") or any(old[k] != new[k] for k in ("method", "kind", "commands", "syntax")):
         return False
     for a, b in zip(old["refs"], new["refs"], strict=True):
@@ -87,7 +87,7 @@ def _same_analysis(old: dict, new: dict) -> bool:
 
 
 def _replay(run: dict, built: dict) -> Iterable[tuple[bytes, list[dict]]]:
-    """复现用的 digest 忽略附注和日志，换语言则要逐批核对同一份原文。"""
+    """The reproducibility digest ignores notes and logs. Language changes require verifying the exact original output for each batch."""
     for data, check, (_, old), (_, new) in zip(run["_oms"], run["_oms_checks"], run["batches"], built["batches"], strict=True):
         if sha256(data).digest() != check or not all(_same_analysis(a, b) for a, b in zip(old, new, strict=True)):
             raise ValueError("OMS batch mismatch")
@@ -95,13 +95,13 @@ def _replay(run: dict, built: dict) -> Iterable[tuple[bytes, list[dict]]]:
 
 
 def _complete(old: dict, new: dict) -> bool:
-    """read 可能只读出部分内容，或返回“没能自动读懂”，不一定抛异常。"""
+    """read may return partial results or report that automatic parsing failed without raising an exception."""
     if old["problems"] != new["problems"] or len(old["settings"]) != len(new["settings"]):
         return False
     for a, b in zip(old["steps"], new["steps"], strict=True):
         if len(a["lines"]) != len(b["lines"]) or len(a["notes"]) != len(b["notes"]):
             return False
-        if a.get("free"):  # 自定义语法没有 lines，可能只有图或文字输出
+        if a.get("free"):  # Custom syntax may have no lines and produce only charts or text.
             if not (b["tables"] or b["charts"] or b["texts"]):
                 return False
             if any(a[k] != b[k] for k in ("free", "charts", "texts", "tests", "people")):
@@ -119,15 +119,15 @@ class Session:
         self.runner = runner or (lambda syntax, link: spss.run(syntax, link))
         self.lock = threading.Lock()
         self.config = config or ai.Config()
-        self.memory = Memory(store)  # 不给路径就不记
+        self.memory = Memory(store)  # Skip recording if no path was supplied.
         self.ds: Dataset | None = None
         self.profile: dict | None = None
-        self.dock = None  # 桌面模式下由 app.py 填入
-        self.link: dict | None = None  # 数据是从 SPSS 里读来的，才能一键运行
+        self.dock = None  # Set by app.py in desktop mode.
+        self.link: dict | None = None  # One-click execution requires data read from SPSS.
         self.plans: dict[str, dict] = {}
-        self.done: dict[str, dict] = {}  # 已经运行过的分析，写报告用
-        self.content = b""  # 打开时的数据文件，做复现包用
-        self.first: dict[str, str] = {}  # 每份数据第一次看到结果时的规则，重新读取也不清
+        self.done: dict[str, dict] = {}  # Completed analyses for the report
+        self.content = b""  # Data file as opened, for the reproducibility package
+        self.first: dict[str, str] = {}  # Rules in effect when results first appeared for each dataset. Retain them across reloads.
 
     def open(self, name: str, content: bytes, link: dict | None = None) -> dict:
         ds = load(name, content)
@@ -149,14 +149,14 @@ class Session:
         return profile
 
     def run(self, d: dict) -> dict:
-        """只运行本程序自己生成过的语法，页面不能传语法进来。"""
+        """Run only syntax generated by this application. The page cannot submit syntax."""
         saved = self.plans.get(str(d.get("id")))
         if not saved:
             raise DataError(L("数据已经换过了，请重新提问。", "The data has changed. Please ask again."))
         if not self.link:
             raise DataError(L("这份数据不是从 SPSS 里读取的，不能一键运行。", "This data was not read from SPSS, so it cannot be run directly."))
         self.trial(saved)
-        oms, digest = [], []  # 只跟随 done 里的完成记录，不能放进计划、接口返回值或报告
+        oms, digest = [], []  # Keep these only in completed records in done. Exclude them from plans, API responses, and reports.
 
         def capture():
             for syntax, specs in saved["batches"]:
@@ -178,7 +178,7 @@ class Session:
         return out | {"report": self._report_size(d.get("setup") or saved["setup"])}
 
     def reword(self, setup: dict) -> bool:
-        """切换语言后用原始输出重写当前设置下的结果。任何一项对不上就全部保留原样。"""
+        """After a language change, regenerate results for the current settings from the original output. Leave all results unchanged on any mismatch."""
         with self.lock:
             changed = {}
             try:
@@ -193,13 +193,13 @@ class Session:
                     if not _complete(run["result"], out):
                         return False
                     changed[pid] = run | {"result": out, "titles": [s["title"] for s in built["steps"]], "scoring": built["scoring"]}
-            except Exception:  # 旧记录不全、计划失效或 OMS 损坏都不能靠重跑来补
+            except Exception:  # Never rerun analyses to compensate for incomplete records, invalid plans, or corrupt OMS output.
                 return False
-            self.done.update(changed)  # 替换原键，不改变完成顺序
+            self.done.update(changed)  # Replace values at existing keys to preserve completion order.
             return True
 
     def _named(self, syntax: str) -> str:
-        """AI 写的语法在副本上跑，跑完要按名字切回来，所以数据集得有名字。"""
+        """AI-generated syntax runs on a copy. The original dataset needs a name so we can switch back to it afterward."""
         if free.COPY not in syntax:
             return syntax
         if not re.match(r"^[^\W\d][\w.]*$", self.link.get("name") or ""):
@@ -207,7 +207,7 @@ class Session:
         return free.named(syntax, self.link["name"])
 
     def quietly(self, syntax: str) -> bytes:
-        """跑一遍，但不往查看器里放东西。"""
+        """Run once without adding output to the Viewer."""
         link = {**self.link, "hidden": True}
         try:
             return self.runner(syntax, link)
@@ -215,7 +215,7 @@ class Session:
             self.link.update({k: link[k] for k in ("cases", "variables")})
 
     def trial(self, saved: dict) -> None:
-        """AI 写的语法先悄悄试一遍，出错就把 SPSS 的原话交回去让它改，不弄乱用户的查看器。"""
+        """Test AI-generated syntax silently first. Return SPSS errors verbatim to the AI for correction without cluttering the Viewer."""
         for syntax, specs in saved["batches"]:
             if specs[0]["method"] != plan.FREE:
                 continue
@@ -227,19 +227,19 @@ class Session:
                 raise plan.SpssSaid(L("SPSS 没有给出任何结果。", "SPSS produced no output. ") + free.ALONE() + " " + " ".join(got["said"])[:600])
 
     def audit(self, d: dict) -> dict:
-        """只在本机算，结果不发给 AI。"""
+        """Compute locally and keep results out of AI requests."""
         ds, _ = self._need()
         setup = d.get("setup", {})
         done = clean.apply(ds, setup)
         done.pop("keep")
-        levels = d.get("levels") or setup.get("clean")  # 没勾选的规则也按页面上的阈值数人数
+        levels = d.get("levels") or setup.get("clean")  # Count cases using the thresholds shown on the page, even for unchecked rules.
         return clean.audit(ds, setup | {"clean": levels}) | {"applied": done, "report": self._report_size(setup)}
 
     def remember(self, d: dict) -> dict:
-        """用户确认过设置之后才记。"""
+        """Record settings only after the user confirms them."""
         ds, profile = self._need()
         setup = d.get("setup", {})
-        plan.Context(ds, setup)  # 不成立的设置不记
+        plan.Context(ds, setup)  # Skip invalid settings.
         return {"saved": self.memory.save(ds, setup, profile["missing_codes"])}
 
     def forget(self, _: dict) -> dict:
@@ -247,7 +247,7 @@ class Session:
         return self.status()
 
     def _included(self, setup: dict) -> list[dict]:
-        """报告只收按当前设置算的分析，免得一份报告里混着两种样本。"""
+        """Include only analyses run with current settings to avoid mixing samples in one report."""
         return [r for r in list(self.done.values()) if r["rules"] == _rules(setup)]
 
     def _report_size(self, setup: dict) -> dict:
@@ -265,7 +265,7 @@ class Session:
         if setup.get("clean"):
             cleaning = clean.apply(ds, setup)
             cleaning.pop("keep")
-        # 正文与附录使用同一份计划，避免把无关变量的候选缺失编码写成已执行的操作。
+        # Use the same plan for the body and appendix so candidate missing codes for unrelated variables are never reported as applied.
         combined = plan.build(ds, setup, [x for r in use for x in r["steps"]], limit=10**6)
         missing = set(combined["missing_variables"])
         body = report.build({
@@ -276,7 +276,7 @@ class Session:
             "missing": [{"variable": ds.var(m["variable"]).label or m["variable"], "value": m["value"]}
                         for m in setup.get("missing", []) if m["variable"] in missing],
             "sections": [x for r in use for t, s in zip(r["titles"], r["result"]["steps"]) for x in _sections(r["question"], t, s)],
-            # 合成一份，准备数据的语句只写一遍
+            # Combine the syntax and include data preparation statements only once.
             "syntax": free.named(free.unstyled(combined["syntax"]), (self.link or {}).get("name") or free.DATA),
         })
         return L(f"{Path(ds.filename).stem} 分析报告.docx", f"{Path(ds.filename).stem} analysis report.docx"), body
@@ -300,7 +300,7 @@ class Session:
     def configure(self, d: dict) -> dict:
         base = str(d.get("base_url") or ai.Config.base_url).strip()
         key = str(d.get("api_key") or "").strip()
-        if not key and base == self.config.base_url:  # 换了服务商就不沿用旧 Key
+        if not key and base == self.config.base_url:  # Do not reuse the old API key when switching providers.
             key = self.config.api_key
         new = ai.Config("" if d.get("clear") else key, base, str(d.get("model") or ai.Config.model).strip())
         new.check()
@@ -316,7 +316,7 @@ class Session:
         setup, question = d.get("setup", {}), str(d.get("question", "")).strip()[:2000]
         if not question:
             raise DataError(L("请先写下想分析什么。", "Please write what you want to analyse first."))
-        plan.Context(ds, setup)  # 设置本身有问题就先告诉用户，不去问模型
+        plan.Context(ds, setup)  # Report invalid settings to the user before contacting the model.
         if ai.CHEATING.search(question):
             return {"reply": ai.CHEATING_REPLY, "steps": [], "syntax": "", "by": "rule"}
         if self.config.ready:
@@ -330,9 +330,9 @@ class Session:
         return {"reply": out["reply"], "by": by, **self.prepare(question, setup, out["steps"])}
 
     def prepare(self, question: str, setup: dict, steps: list[dict], limit: int = plan.MAX_STEPS) -> dict:
-        """生成语法并记下来，之后只能按编号运行。"""
+        """Generate and store syntax for subsequent execution by ID only."""
         ds, _ = self._need()
-        setup, steps = deepcopy(setup), deepcopy(steps)  # 桌面端可能在原对象上改名或调整计分
+        setup, steps = deepcopy(setup), deepcopy(steps)  # The desktop app may rename items or adjust scoring in place.
         built = plan.build(ds, setup, steps, question, limit)
         for step, spec in zip(steps, built["specs"]):
             if spec.get("contrast"):

@@ -193,7 +193,7 @@ function copyBtn(label, text, cls=""){
 function say(...kids){ const m=h("div",{},kids); $("log").append(m); return m; }
 const show=e=>e.scrollIntoView({block:"start"});
 
-/* ---------- 数据 ---------- */
+/* Data */
 async function open(run){
   if(reading) return; reading=true;
   $("menu").hidePopover(); closeSettings(); $("loadmsg").textContent="";
@@ -264,7 +264,7 @@ function review(old){
   if(old) old.replaceWith(node); else $("log").append(node);
   show(node);
 }
-/* 剔除标准要在看结果之前定好，所以放在提问之前。 */
+/* Set exclusion criteria before prompting so they precede any results. */
 async function inspect(from, msg){
   const go=from.querySelector(".done button"); go.disabled=true; msg.textContent="";
   let first; try{ first=await post("/api/audit",{setup}); }catch(e){ msg.textContent=e.message; go.disabled=false; return; }
@@ -277,7 +277,7 @@ async function inspect(from, msg){
   const same=(m,v)=>m.variable===v.variable&&m.value===v.value;
   size=first.report; let last=first.applied, turn=0, running=false;
   async function redo(){
-    turn++; next.disabled=true; if(running) return; running=true;  // 连着改几下时，只算最后一次
+    turn++; next.disabled=true; if(running) return; running=true;  // Only process the last change in a burst.
     const mine=turn; err.textContent="";
     setup.clean=first.checks.filter(c=>on.has(c.id)).map(c=>({id:c.id,value:level[c.id]}));
     try{
@@ -320,7 +320,7 @@ function accept(node, fine){
   $("q").focus();
 }
 
-/* ---------- 建议 ---------- */
+/* Suggestions */
 function suggest(){
   document.querySelector(".next")?.remove();
   const demo=profile.variables.filter(v=>v.role==="demographic"&&v.levels&&v.levels.length>=2&&Object.keys(v.value_labels).length), s=setup.scales, out=["描述一下样本"];
@@ -331,7 +331,7 @@ function suggest(){
   if(left.length) $("log").append(h("div",{class:"next"},h("span",{class:"sub"},asked.size?"接着可以问":"可以这样问"),left.map(t=>btn(t,()=>ask(t),"","next"))));
 }
 
-/* ---------- 回答 ---------- */
+/* Replies */
 function answer(r){
   const box=h("div",{},h("p",{},r.reply));
   if(!r.steps.length) return box;
@@ -403,15 +403,15 @@ async function ask(text){
   busy=false; $("send").disabled=false; $("q").focus();
 }
 
-/* ---------- 工具栏和设置 ---------- */
-/* SPSS 里打开了什么就跟着认什么。还没开始聊就直接换；已经聊起来了只提示，不冲掉对话。 */
+/* Toolbar and settings */
+/* Follow the active dataset until chat begins. After that, notify the user without replacing the chat. */
 let seen="", steady="", reading=false;
 async function follow(){
   const a=state.active, key=a?a.name+"|"+a.file:"", other=a&&profile&&!(profile.linked&&profile.dataset===a.name);
   const fresh=!profile||(profile.linked&&!asked.size&&!pending&&!confirmed);
   $("switch").hidden=!other||fresh;
   if(other) $("switch").replaceChildren(`SPSS 里现在是 ${a.file}`,btn("改用它",()=>fromSpss({name:a.name}),"link"));
-  const settled=key===steady; steady=key;  // 连续两次相同才动手，免得赶上文件正在打开
+  const settled=key===steady; steady=key;  // Wait for two matching samples so the file has time to open.
   if(!key){ seen=""; return; }
   if(reading||busy||key===seen||!settled||!fresh||(profile&&!other)) return;
   seen=key; await fromSpss({name:a.name});

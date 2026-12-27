@@ -1,4 +1,4 @@
-"""只在临时目录用假凭据和假服务验证用户的授权边界。"""
+"""Verify the scope of user consent in a temporary directory using only mock credentials and services."""
 
 import json
 

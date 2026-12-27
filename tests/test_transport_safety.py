@@ -1,4 +1,4 @@
-"""用内存响应走 urllib 的重定向流程，不连接网络。"""
+"""Exercise urllib redirect handling with in-memory responses and no network access."""
 
 import socket
 import urllib.error

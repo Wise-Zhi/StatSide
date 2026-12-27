@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-os.environ.setdefault("STATSIDE_LANG", "zh")  # 测试不看这台电脑是什么语言
-os.environ["STATSIDE_HOME"] = tempfile.mkdtemp(prefix="statside-test-")  # 也不读、不写真的用户文件夹
+os.environ.setdefault("STATSIDE_LANG", "zh")  # Keep tests independent of the machine's language.
+os.environ["STATSIDE_HOME"] = tempfile.mkdtemp(prefix="statside-test-")  # Never read from or write to real user folders.
 
 ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT / "sample"))

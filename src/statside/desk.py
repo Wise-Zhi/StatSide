@@ -1,6 +1,6 @@
-"""SPSS 里的“AI Assistant”窗口：打开数据只读一遍，不做检验；问什么才算什么。
+"""AI Assistant window in SPSS. Read the data once on open and run tests only on request.
 
-窗口是 SPSS 自己的语法窗口，用官方脚本接口读写。结果表格留在查看器里，人话只写在这个窗口里。
+Use the official scripting interface to read and write the SPSS Syntax Editor. Keep tables in the Viewer and plain-language explanations in this window.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ from .server import Session, _rules
 
 live(globals(), HINT=lambda: L("  / 命令", "  / commands"))
 live(globals(), HOW=lambda: [L("输入文件名、文件夹名或路径。", "Enter a file name, a folder name or a path.")])
-BOX = re.compile(r"\n> ?([^─]*)\n─{9,}[^─]*$")  # 输入框里的字
+BOX = re.compile(r"\n> ?([^─]*)\n─{9,}[^─]*$")  # Input field text
 SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 YES = re.compile(r"(可以|行|好|好的|同意|嗯|读|读吧|换|换吧|ok(ay)?|y|yes|yep|sure|go ahead)[的吧啊了。！!.]*", re.I)
 NO = re.compile(r"(不|不用|不要|不行|不可以|不同意|别|算了|n|no|nope|no thanks|never mind)[了吧读换。！!.]*", re.I)
@@ -47,11 +47,11 @@ STOP = re.compile(r"(停|停下|停止|别算了|别想了|stop|esc|cancel)[吧�
 WORD = re.compile(r"报告|文档|文件|(?<![a-z])(?:word|docx|report|document|file)(?![a-z])", re.I)
 AXIS = re.compile(r"(?:[^。！？!?；;\n.]|\.(?=\d))*(?:[横纵][轴坐]|[xy] ?轴|\b[xy][- ]?axis|(?:horizontal|vertical) axis)(?:[^。！？!?；;\n.]|\.(?=\d))*(?:[。！？!?；;]|\.(?!\d)|$)", re.I)
 DRIFT = re.compile(r"(?:[^。！？!?；;\n.]|\.(?=\d))*(?:往[上下]|向[上下]|越.{1,12}越|上升|下降|[正负]相关|斜[的着]|slop|upward|downward|uphill|downhill|(?:positive|negative)(?:ly)? |goes? (?:up|down)|the (?:higher|more|lower)\b)(?:[^。！？!?；;\n.]|\.(?=\d))*(?:[。！？!?；;]|\.(?!\d)|$)", re.I)
-CODE = "\x01"  # 聊天记录里以它开头的一行是代码
-# 选项的原话：聊天记录可能是另一种语言时存的，两种都认
+CODE = "\x01"  # This prefix marks code lines in the chat history.
+# Recognize both languages' option labels because the chat may have been saved in either language.
 GO, CHANGE, TELL = ("就按这个做", "Go ahead with this plan"), ("要改一改", "Change something"), ("我来说研究背景", "Let me describe my research")
 live(globals(), RESUMED=lambda: L("接着上次的聊天", "Continuing the last chat"))
-# 只用各家 AI 通用的，不自创。后面是别家的叫法，也认
+# Use standard AI provider terms and accept the alternative names listed after each one.
 live(globals(), COMMANDS=lambda: {
     "/resume": (L("继续以前的聊天", "Resume an earlier chat"), ("/continue", "/history")),
     "/new": (L("新聊天", "Start a new chat"), ("/clear",)),
@@ -65,7 +65,7 @@ live(globals(), COMMANDS=lambda: {
 
 
 class Closed(Exception):
-    """用户关掉了 AI 的窗口。"""
+    """The user closed the AI window."""
 
 
 Error = (DataError, plan.PlanError, ai.AIError, spss.SpssError)
@@ -87,7 +87,7 @@ _KEEP = re.compile(
 
 
 def _keep_contrast(q: str) -> set[str]:
-    """只从这一轮明确要求沿用的字段取历史，普通的比较仍由原流程选行。"""
+    """Reuse only fields explicitly requested this turn. Use normal row selection for ordinary comparisons."""
     kept = " ".join(m[0] for m in _KEEP.finditer(q))
     fields = {key for key, pattern in (("row", _ROW), ("order", _ORDER)) if re.search(pattern, kept, re.I)}
     if re.search(rf"(?:只|仅)(?:把|将)?{_ORDER}(?:改|换|调)|\bonly change (?:the )?{_ORDER}", q, re.I):
@@ -99,7 +99,7 @@ def _keep_contrast(q: str) -> set[str]:
 
 
 def _only_test_options(q: str) -> bool:
-    """没有明说因变量时，只接受单独的选行、组序指令，不能把未识别的比较当成省略。"""
+    """Without an explicit dependent variable, accept only standalone row selection or group order instructions. An unrecognized comparison does not imply omission."""
     change = _KEEP.sub("", q).strip(" ，,。.!！")
     return not change or bool(re.fullmatch(
         rf"(?:(?:请|帮我)?(?:只|仅)?(?:把|将)?(?:{_FIELD})?(?:改|换|调|用|选)"
@@ -107,7 +107,7 @@ def _only_test_options(q: str) -> bool:
 
 
 def config(home: Path = DEFAULT.parent, packed: Path = Path(__file__).with_name("api.json")) -> ai.Config:
-    """用户自己设了 STATSIDE_API_KEY 就用它；否则用打包时写进来的中转地址；都没有就只用本机的简单规则。"""
+    """Use the user's STATSIDE_API_KEY, then the relay URL embedded at build time, then local rules only."""
     e = os.environ
     if e.get("STATSIDE_API_KEY") or e.get("STATSIDE_API_URL"):
         return ai.Config(e.get("STATSIDE_API_KEY", ""), e.get("STATSIDE_API_URL") or ai.Config.base_url, e.get("STATSIDE_MODEL") or ai.Config.model)
@@ -115,23 +115,23 @@ def config(home: Path = DEFAULT.parent, packed: Path = Path(__file__).with_name(
         url = json.loads(packed.read_text(encoding="utf-8"))["url"]
     except (OSError, ValueError, KeyError):
         return ai.Config()
-    me = home / "device"  # 随机编号，只用来数每天问了几次
+    me = home / "device"  # Random ID used only to count daily queries
     if not me.exists():
         home.mkdir(parents=True, exist_ok=True)
         me.write_text(secrets.token_hex(16), encoding="ascii")
     return ai.Config(me.read_text(encoding="ascii").strip(), url)
 
 
-# ---------- 自动该做哪些分析 ----------
+# ---------- Automatic analysis selection ----------
 
 def auto_steps(profile: dict, setup: dict, ds) -> list[dict]:
-    """毕业论文第四章的常规顺序：样本、信度、相关、各类人的差异。做不成的跳过，不影响别的。"""
+    """Follow the usual order for Chapter 4 of a thesis. Summarize the sample, assess reliability and correlations, then compare groups. Skip infeasible steps independently."""
     ctx = plan.Context(ds, setup)
     scales = [s["id"] for s in setup["scales"]]
     demo = [v["name"] for v in profile["variables"] if v["role"] == "demographic" and v["kind"] != "date"]
     refs = {n: ctx.ref(n) for n in demo}
     groups = [n for n in demo if not refs[n].continuous and 2 <= len(refs[n].levels) <= 8
-              and min(ctx.valid(n).value_counts()) >= 5]  # 每组至少 5 人才比
+              and min(ctx.valid(n).value_counts()) >= 5]  # Compare only groups with at least five participants each.
     want = [{"method": "descriptives", "targets": [n for n in demo if refs[n].continuous or len(refs[n].levels) <= 12] + scales}]
     if scales:
         want.append({"method": "reliability", "targets": scales})
@@ -148,10 +148,10 @@ def auto_steps(profile: dict, setup: dict, ds) -> list[dict]:
     return good
 
 
-# ---------- 把论文句子变成大白话 ----------
+# ---------- Convert academic prose to plain language ----------
 
 def plain(line: str) -> str:
-    """只留结论，去掉数字。句子是 results.py 按固定格式写的。"""
+    """Strip numbers and keep only the conclusion from fixed-format sentences generated by results.py."""
     if lang.now == "en":
         return _plain_en(line)
     x = re.sub(r"（M = [^）]*）", "", line)
@@ -188,12 +188,12 @@ def _plain_en(line: str) -> str:
 
 
 def shows(line: str) -> bool:
-    """这一句说的是不是“显著”。"""
+    """Check whether the sentence reports statistical significance."""
     return not re.search(r"不显著|\b(?:was|were) not significant|\bdid not (?:differ )?significantly", line)
 
 
 def added(before: str, now: str) -> str:
-    """比刚才多出来的字，在窗口哪里都算。"""
+    """Return text inserted anywhere in the window since the last snapshot."""
     a = 0
     while a < min(len(before), len(now)) and before[a] == now[a]:
         a += 1
@@ -202,11 +202,11 @@ def added(before: str, now: str) -> str:
         b += 1
     new = now[a:len(now) - b]
     late = new.rsplit("\n", 1)[-1].lstrip() if "\n" in new else ""
-    return late + new[:-len(late)] if late and now[:a].endswith(late) else new  # 打的字和后面的字开头一样时会切错位，回车应该在最后
+    return late + new[:-len(late)] if late and now[:a].endswith(late) else new  # Matching prefixes in the insertion and following text can shift the split. Enter belongs at the end.
 
 
 def woven(before: str, now: str) -> str:
-    """一边出字一边打，两边的字穿插在一起：挑出不是我们打的。不只是多了字，就是空的。"""
+    """Extract user input interleaved with streamed output. Return an empty string for changes beyond insertions."""
     out, i = "", 0
     for c in now:
         if i < len(before) and c == before[i]:
@@ -221,34 +221,34 @@ def _lf(text: str | None) -> str:
 
 
 def _bare(text: str) -> str:
-    """去掉加载符号。"""
+    """Remove the spinner."""
     return text.translate({ord(c): None for c in SPIN})
 
 
 def _one(text: str) -> str:
-    """并成一行。末尾留一个空格，英文正打到两个词中间。"""
+    """Join lines and preserve one trailing space for English input between words."""
     return " ".join(text.split()) + (" " if text[-1:] == " " and text.strip() and text.strip()[-1].isascii() else "")
 
 
 def typed(before: str, now: str) -> str:
-    """用户刚打进去的问题，按过回车才算。"""
+    """Return the newly typed question only after the user presses Enter."""
     new = added(before, now)
     return " ".join(new.split()) if "\n" in new else ""
 
 
-# ---------- 排版 ----------
+# ---------- Formatting ----------
 
 def _width(c: str) -> int:
     return 2 if c not in ("●", EDITOR_MARK) and unicodedata.east_asian_width(c) in "WFA" else 1
 
 
 def wrap(text: str, cols: int) -> list[str]:
-    """语法窗口不会自动换行，要自己折。英文单词和数字不拆开，标点不放在行首。"""
-    text = text.replace("'", "’")  # 英文撇号会让 SPSS 把后面的字全染成红色
+    """Wrap lines manually in the Syntax Editor. Keep English words and numbers intact and avoid leading punctuation."""
+    text = text.replace("'", "’")  # Apostrophes can make SPSS highlight all subsequent text in red.
     pad = re.match(r"\s*", text).group()
     room = max(2, cols - sum(map(_width, pad)))
     out, line, used = [], "", 0
-    # 结尾标点跟前一个词一起换行，避免右侧多出半行标点。
+    # Wrap closing punctuation with the preceding word to avoid a long run of punctuation on the right.
     for w in re.findall(r"(?:" + units(text) + r"|[A-Za-z0-9.,()=<>−\-+%²']+|.)[，。、；：）！？”]*", text[len(pad):]):
         n = sum(map(_width, w))
         if used + n > room and line:
@@ -257,7 +257,7 @@ def wrap(text: str, cols: int) -> list[str]:
         if not line and w.isspace():
             continue
         if n > room:
-            # 路径或长变量名可能比整行还长。只折显示，不改记录和代码。
+            # Paths and variable names can exceed the line width. Wrap only for display, leaving history and code intact.
             for c in w:
                 if used + _width(c) > room:
                     out.append(line)
@@ -271,13 +271,13 @@ def wrap(text: str, cols: int) -> list[str]:
 
 
 def code(lines: list[str], cols: int) -> list[str]:
-    """一块代码：前面空一行，SPSS 才当它是新的命令，按自己的颜色显示。选中就能复制，也能直接运行。太长的行在空格处折，SPSS 照样认。"""
+    """Precede code with a blank line so SPSS recognizes and highlights a new command. Users can copy or run the selection directly. Wrap long lines at spaces to preserve valid syntax."""
     out = [L("  SPSS 语法", "  SPSS syntax"), ""]
     for x in lines:
         pad = re.match(r" *", x)[0]
         room, x = cols - 4, x.rstrip()
         while sum(map(_width, x)) > room:
-            start = len(x) - len(x.lstrip())  # 从第一个字后面找空格。落在开头的空白里折不短，会一直折下去
+            start = len(x) - len(x.lstrip())  # Search for spaces after the first nonblank character. Splitting in leading whitespace can loop without shortening the line.
             fits = [i for i in range(start + 1, len(x)) if x[i] == " " and not (x[:i].count("'") % 2 or x[:i].count('"') % 2)]
             at = max((i for i in fits if sum(map(_width, x[:i])) <= room), default=min(fits, default=0))
             if not at:
@@ -298,7 +298,7 @@ def paint(text: list[str], cols: int, lead: str = "") -> list[str]:
             out += [*([""] if out and out[-1].strip() else []), *code(block, cols), *([""] if t else [])]
             block = []
         if lead and not out:
-            # 先预留角色标记的宽度。续行只留空白，不重复标记。
+            # Reserve space for the role marker and indent continuation lines without repeating it.
             pad = sum(map(_width, lead))
             first, *rest = wrap(" " * pad + t, cols)
             out += [lead + first[pad:], *rest]
@@ -308,7 +308,7 @@ def paint(text: list[str], cols: int, lead: str = "") -> list[str]:
 
 
 def reverse_hint(scale: dict, confirmed: bool) -> str:
-    """尚未独立核对计分键时，不把筛查阴性或无法判断写成无反向题。"""
+    """Until the scoring key is independently verified, a negative or inconclusive screen cannot rule out reverse-scored items."""
     if scale["reverse"]:
         return L("反向题 ", "reversed ") + " ".join(scale["reverse"])
     if confirmed:
@@ -320,74 +320,74 @@ def reverse_hint(scale: dict, confirmed: bool) -> str:
     return L("反向题未判定，按问卷核对", "Not assessed. Check the scoring key.")
 
 
-SHOWN = 40  # 窗口里只画最近这么多条，更早的还存着
+SHOWN = 40  # Render only this many recent messages and retain the rest.
 
 
 class Desk:
-    """只管内容，不碰 SPSS；bridge 是能执行 state / write / snapshot / run 的函数。"""
+    """Manage content only. The bridge callable handles SPSS operations state, write, snapshot, and run."""
 
     def __init__(self, bridge, store: Path | None = DEFAULT, cfg: ai.Config | None = None, window=None, brain=None):
         self.home = store.parent if store else DEFAULT.parent
-        self.brain = brain                  # 给出 Agent 的函数；没有就用简单模式
+        self.brain = brain                  # Callable that provides an Agent. Fall back to simple mode if absent.
         self.chat = chats.new("")
-        self.jump: dict | None = None       # 数据打开以后要接着的聊天
-        self.pending: tuple | None = None   # 等用户点头的事
-        self.told = ""                      # 上次告诉 AI 的数据情况
-        self.why = ""                       # 反向题是照什么设的
-        self.back: list[tuple] = []         # 撤回用
+        self.jump: dict | None = None       # Chat to resume once the data opens
+        self.pending: tuple | None = None   # Action awaiting confirmation
+        self.told = ""                      # Last data summary sent to the AI
+        self.why = ""                       # Basis for identifying reverse-scored items
+        self.back: list[tuple] = []         # State for undo
         self.half = ""
-        self.guide = None                   # 正带着用户一步步填东西
-        self.glance = ""                    # 上一眼看到的窗口
-        self.next = ""                      # 忙的时候已经按回车发出来的话，忙完接着答
-        self.busy = ""                      # 忙的时候那行字
-        self.saying: list[str] = []         # AI 正在写的，写完一句放一句
-        self.listening = None               # 正在回答的 AI
-        self.early: list[str] = []          # SPSS 已经算出来、AI 还在写说明时先给看的
-        self.menu: list[str] = []           # 打了 / 或 @ 以后列在输入框下面的
-        self.entered = False                # 正在重画时按了回车
-        self.beat = lambda: None            # 报平安，免得被当成卡死了
-        self.spot, self.late = (), False    # 输入框在哪，光标要不要补放
-        self.choices: list[str] = []        # 列出来让用户打数字选的，选了等于打了那句话
-        self.live: list[str] = []           # 用户说这句话之前正列着的选项
-        self.agreed: list[dict] = []        # AI 列的方案，等用户同意
-        self.names: list[str] = []          # @1 @2 指的文件
+        self.guide = None                   # Step-by-step input collection in progress
+        self.glance = ""                    # Last window snapshot
+        self.next = ""                      # Messages submitted with Enter while busy, queued for a reply
+        self.busy = ""                      # Text on the busy line
+        self.saying: list[str] = []         # AI response in progress, one complete sentence at a time
+        self.listening = None               # AI currently responding
+        self.early: list[str] = []          # SPSS results to show while the AI writes its explanation
+        self.menu: list[str] = []           # Suggestions below the input field after / or @
+        self.entered = False                # Enter pressed during a redraw
+        self.beat = lambda: None            # Heartbeat to indicate the process is responsive
+        self.spot, self.late = (), False    # Input field location and whether to reposition the caret
+        self.choices: list[str] = []        # Numbered choices that substitute the corresponding text when selected
+        self.live: list[str] = []           # Choices shown just before this message
+        self.agreed: list[dict] = []        # AI proposal awaiting approval
+        self.names: list[str] = []          # Files referenced by @1 and @2
         self.turning = threading.Lock()
         self.spun = False
-        self.owed: tuple | None = None      # 位置空好了、字还没打出来的
-        self.behind = False                 # AI 又写了几句，还没放进窗口
-        self.pouring = False                # 有没有一条线程在慢慢出字
-        self.hurry = False                  # 别的步骤等着用窗口，出字先停一下
-        self.halt = False                   # 按了 Esc，但现在没有 AI 可停
-        self.drawn, self.width = 56, 0      # 上次按多宽排的版；上一眼看到多宽
+        self.owed: tuple | None = None      # Reserved space for text yet to be typed
+        self.behind = False                 # New AI sentences awaiting display
+        self.pouring = False                # Whether a thread is typing the output incrementally
+        self.hurry = False                  # Pause typing while another step needs the window.
+        self.halt = False                   # Esc pressed with no active AI to stop
+        self.drawn, self.width = 56, 0      # Last layout width and most recently observed width
         self.missed = self.was_front = False
         self.bridge, self.window = bridge, window or Window()
         self.terminal = terminal
-        self.term = None           # 在自己的终端里聊；没有就在语法窗口里聊
-        self.choosing = False      # 首屏只选交互界面，不进入聊天或载入数据
-        self.fixing = False        # 刚问了哪些是反向题，下一句就是题号
+        self.term = None           # Use the standalone terminal if available, otherwise use the Syntax Editor.
+        self.choosing = False      # The initial screen only selects an interface. Defer chat and data loading.
+        self.fixing = False        # Expect item numbers after asking which items are reverse-scored.
         self.suggest = naming.suggest
-        self.first = isinstance(brain, Brain) and not connect.known(self.home)  # 第一次用，先带着走一遍
-        # 对话窗由 Brain 选择服务，跳过 AI 时不再让旧版接口从环境变量取 Key。
+        self.first = isinstance(brain, Brain) and not connect.known(self.home)  # Guide first-time users through the setup.
+        # Brain selects the chat provider. When skipping AI, prevent the legacy interface from reading a key from the environment.
         self.s = Session(cfg or (ai.Config() if isinstance(brain, Brain) else config()), store, self._run)
         self.log: list[tuple[str, list[str]]] = []
         self.key = self.seen = None
         self.data: dict = {}
         self.setup: dict = {}
         self.history: list[dict] = []
-        self._last_test: tuple | None = None  # 用户最近的比较；导出时补跑旧步骤不能覆盖它
-        self.full: list[str] = []  # 做过的分析，带数字
-        self.stamp = ""            # 数据的指纹
+        self._last_test: tuple | None = None  # Preserve the user's latest comparison when rerunning earlier steps for export.
+        self.full: list[str] = []  # Completed analyses with numeric results
+        self.stamp = ""            # Data fingerprint
         self.sure = False
         self.shown = ""
-        self.raw: str | None = None  # 上次看到的窗口原文，写之前拿来核对有没有变
+        self.raw: str | None = None  # Check the last observed window text for changes before writing.
         self.cols, self.gone = 56, 0
-        self.offer: list = []        # 列出来等用户选的，每个是要做的事
-        self.looked = ""             # 上次找的名字
-        self.asking = False          # 这句话之前是不是正问着
-        self.asked: list = []        # 刚问的“要不要”，第一个是要，最后一个是不要
+        self.offer: list = []        # Pending choices, each representing an action
+        self.looked = ""             # Last name searched for
+        self.asking = False          # Whether a question was pending before this message
+        self.asked: list = []        # Pending confirmation with yes first and no last
 
     def start(self, view: str) -> None:
-        """只在新会话调用。未指定界面时先在 SPSS 的语法窗口里选择。"""
+        """Call only for a new session. If no interface is specified, prompt in the SPSS Syntax Editor first."""
         if view == "choose":
             self.choosing = True
         elif view == "terminal":
@@ -404,12 +404,12 @@ class Desk:
         else:
             if requested := lang.preference(value):
                 self.speak(requested)
-            return self.draw()  # 不回显、不写进历史，也不当成对话传给模型
+            return self.draw()  # Never echo this input, save it in history, or send it to the model as chat.
         self.start(view)
         self.choosing = False
         self.shown, self.raw, self.next, self.owed = "", None, "", None
 
-    # ---------- 和 SPSS 来往 ----------
+    # ---------- SPSS interaction ----------
 
     def _run(self, syntax: str, link: dict) -> bytes:
         with tempfile.TemporaryDirectory(prefix="statside-", ignore_cleanup_errors=True) as d:
@@ -432,17 +432,17 @@ class Desk:
         title = (Path(info["path"]).stem or info["name"]) + ".sav"
         p = self.s.open(title, content, {k: out[k] for k in ("path", "name", "cases", "variables")})
         self._last_test = None
-        ds = self.s.ds  # 我们自己加的得分列已经去掉了，不算数据变了
+        ds = self.s.ds  # Our generated score columns have already been removed. Ignore their removal when detecting data changes.
         self.stamp = hashlib.sha256((ds.frame.to_csv(index=False) + repr(ds.variables)).encode("utf-8", "replace")).hexdigest()[:16]
         self.data = info
         if not keep:
             use = p["saved"] or {"scales": p["scales"], "missing": p["missing_codes"], "clean": []}
             self.setup = {k: use[k] for k in ("scales", "missing", "clean")}
             self.history = []
-            self.sure = bool(p["saved"])  # 反向题有没有人看过
+            self.sure = bool(p["saved"])  # Whether anyone has reviewed the reverse-scored items
 
     def _lay(self, busy: str) -> tuple[list[str], int, int, set[str]]:
-        """窗口里的话，不含最底下的输入框：（每一行，用户最后那句之后从哪行开始，到哪行为止，哪些行是代码）。"""
+        """Return the lines above the input field, the start and end of the range after the last user message, and the code line indices."""
         if self.choosing:
             return ["* StatSide.", "", L("  1  语法编辑器", "  1  Syntax Editor"),
                     L("  2  独立终端", "  2  Terminal"), ""], 0, 0, set()
@@ -458,22 +458,23 @@ class Desk:
             elif any(t.startswith(CODE) for t in text):
                 whole |= {x for t in text if t.startswith(CODE) for x in code([t[1:]], self.cols)[2:]}
         stop = len(lines)
-        if busy and self.half.strip():  # 趁忙打的字也要看得见
+        if busy and self.half.strip():  # Keep input typed while busy visible.
             lines += [*wrap(f"> {' '.join(self.half.split())}", self.cols), ""]
         return lines, start, stop, whole
 
     def _tail(self, busy: str) -> str:
-        """忙的时候最底下那一行。"""
+        """Build the bottom line shown while busy."""
         return L(f" {busy}… (esc 中断)", f" {busy}… (esc to interrupt)")
 
     def draw(self, typing: str = "", busy: str = "") -> None:
-        """像终端：旧的在上，新的在下，两条线夹着输入框。提问用竖条，回答用圆点。
-        AI 新说的话先空着，再一个字一个字打进去；打不了就一次写好。"""
+        """Show older messages first, with the input field between two rules. Mark questions with a bar and answers with a dot.
+        Reserve blank lines for new AI text and type it character by character, falling back to a single write.
+        """
         if self.term:
             now = [*self.saying, *([""] if self.saying and self.early else []), *self.early] if busy else []
             self.term.sensitive = bool(self.guide and self.guide.step == self.guide.key_typed)
             self.busy = busy or self.busy
-            if self.term.alive():  # 用户关掉了的话，下一眼就退出
+            if self.term.alive():  # Exit on the next poll if the user closed the window.
                 self.term.show([*self.log[-SHOWN:], *([("AI", now)] if now else [])], busy=busy, status=" ".join(self.status()).strip().replace("  |  ", " · "), typing=typing or None)
             return
         lines, start, stop, whole = self._lay(busy)
@@ -484,17 +485,17 @@ class Desk:
         self.owed = None
         if new and clean:
             self.owed = (lines, new, whole, typing, busy)
-            if not busy or not self.pouring:  # 忙的时候由转圈那条线程慢慢打，别让 SPSS 等
+            if not busy or not self.pouring:  # Let the spinner thread type incrementally while busy so SPSS need not wait.
                 typing = self._pour()
         elif new:
             typing, _ = self._put(lines, typing, busy)
         if self.owed is None:
             self._place(busy)
-        if self.entered and not busy and typing.strip():  # 重画的时候打好按了回车
+        if self.entered and not busy and typing.strip():  # Input submitted with Enter during redraw
             self.next = typing.strip()
 
     def _place(self, busy: str) -> None:
-        """光标放回输入框，窗口也就跟着滚到底。窗口在后面时 SPSS 不理按键，等它到前面再放一次。"""
+        """Restore the caret to the input field to scroll to the bottom. SPSS ignores background keystrokes, so retry when the window returns to the foreground."""
         n = self.shown.count("\n") + 1
         self.was_front = self.window.front()
         self.late = not self.was_front
@@ -503,7 +504,7 @@ class Desk:
             getattr(self.window, "sink", lambda n: None)(n)
 
     def _new(self, lines: list[str], start: int, stop: int, typing: str) -> dict[int, str]:
-        """哪几行要一个字一个字打。"""
+        """Identify lines to type character by character."""
         ready = getattr(self.window, "ready", None)
         if not ready or typing and self.window.typing() or not self.shown.strip() and len(self.log) > 1 or self.shown and self.drawn != self.cols:
             return {}
@@ -511,12 +512,12 @@ class Desk:
         return new if new and ready() else {}
 
     def _put(self, lines: list[str], typing: str, busy: str) -> tuple[str, bool]:
-        """整个写一遍。返回（输入框里的字，写完时窗口是不是正好就是写的那样）。"""
+        """Rewrite the entire window. Return the input text and whether the window matched the intended contents immediately afterward."""
         old, self.busy = self._tail(self.busy), busy or self.busy
-        getattr(self.window, "rest", lambda: None)()  # 刚送的按键先让它走完，不然会和写窗口撞上
+        getattr(self.window, "rest", lambda: None)()  # Let pending keystrokes finish before writing to avoid a race.
         for go in range(30):
             if busy:
-                foot = [self._tail(busy), ""]  # 末尾留空行，否则一改最后一行 SPSS 就自己补换行，会被当成按了回车
+                foot = [self._tail(busy), ""]  # Leave a blank final line. Otherwise SPSS appends a newline on the last edit, which looks like Enter.
             else:
                 rule = "─" * int(self.cols * 0.72)
                 below = self.menu or self.status() or [HINT]
@@ -525,8 +526,8 @@ class Desk:
             was, self.raw = self.raw, out.get("text", "")
             now, sent = _lf(self.raw), "\n".join([*lines, *foot])
             if out.get("moved"):
-                late = _bare(added(_lf(was), now)).replace(_bare(old), "", 1)  # 写之前那一瞬间打的字
-            elif now != sent and now.endswith(sent) and sent.strip():  # 刚写完光标在最前面，那一瞬间打的字落在了那里
+                late = _bare(added(_lf(was), now)).replace(_bare(old), "", 1)  # Text typed just before the write
+            elif now != sent and now.endswith(sent) and sent.strip():  # Immediately after a write, the caret is at the start, so input briefly lands there.
                 late = now[:-len(sent)]
             else:
                 break
@@ -536,13 +537,13 @@ class Desk:
                 self.entered = self.entered or "\n" in late
                 typing = _one(typing + late)
         sent, back = "\n".join([*lines, *foot]), _lf(self.raw)
-        self.shown = sent if not back.strip() or back.count("\n") > sent.count("\n") or added(sent, back) else back  # 刚写完就有人打字或按了回车，要算用户打的
+        self.shown = sent if not back.strip() or back.count("\n") > sent.count("\n") or added(sent, back) else back  # Count typing or Enter immediately after a write as user input.
         self.drawn = self.cols
         self.spot = () if busy else (len(lines) + len(foot), len(below))
         return typing, self.shown == sent == back and not self.entered
 
     def _pour(self, stop=lambda: False) -> str:
-        """把空着的那几行一个字一个字打出来。返回输入框里的字。用户一打字，剩下的就一次写完，他打的字放进输入框。"""
+        """Fill reserved lines character by character and return the input text. When the user starts typing, write the rest at once and restore their text to the input field."""
         lines, new, whole, typing, busy = self.owed
         self.owed = None
         todo, first, before = flow.events(lines, new, whole), min(new), self.shown.split("\n")
@@ -553,7 +554,7 @@ class Desk:
             return typing
         if busy:
             with self._free() as ok:
-                if not ok:  # SPSS 正算着，等它算完再补上剩下的
+                if not ok:  # Finish writing after SPSS completes the calculation.
                     self.behind = True
                     return typing
         if busy:
@@ -567,9 +568,9 @@ class Desk:
         return typing
 
     def _settle(self, want: str, hands: bool, busy: str) -> str | None:
-        """等送的字都进去了再看一眼。返回用户趁机打的字；窗口不是该有的样子、又不是用户打的，就是 None。"""
+        """Wait for pending characters to arrive and check again. Return intervening user input or None if user input cannot explain the discrepancy."""
         with self._free(not busy) as free_now:
-            if not free_now:  # SPSS 正算着，看不了，下次写之前会核对
+            if not free_now:  # SPSS is busy. Check again before the next write.
                 self.raw, self.shown = want.replace("\n", "\r\n") if "\r\n" in (self.raw or "") else want, want
                 return ""
             end = time.monotonic() + 1
@@ -589,7 +590,7 @@ class Desk:
 
     @contextmanager
     def _free(self, wait: bool = False):
-        """SPSS 正算着的时候不去读写窗口：False 就是现在不行。"""
+        """Avoid window reads and writes during SPSS calculations. False means access is temporarily unavailable."""
         one = getattr(self.bridge, "one", None)
         ok = one.acquire(blocking=wait) if one else True
         try:
@@ -603,13 +604,13 @@ class Desk:
         del self.log[:-chats.KEEP]
 
     def pick(self, title: str, options: list) -> list[str]:
-        """列选项。每个是一句话，或者（显示的字，等于打了什么）。"""
+        """List choices as strings or pairs of display text and equivalent input."""
         two = [x if isinstance(x, tuple) else (x, x) for x in options]
         self.choices, self.offer = [b for _, b in two], []
         return [title, *(f"  {i}  {a}" for i, (a, _) in enumerate(two, 1))]
 
     def work(self, note: str, f, ask: str) -> None:
-        """先说在做什么，符号一直转，做完换成结果。用户趁这时打的字留着。"""
+        """Show the current task with a spinner, then replace it with the result. Preserve any intervening input."""
         self.say(ask if len(ask) <= 300 else L(f"{ask[:120]}…（一共 {len(ask)} 个字）", f"{ask[:240]}… ({len(ask)} characters in all)"), who="我")
         self.half, self.spun, self.menu, self.early = "", False, [], []
         self.saying, self.behind, self.halt, self.hurry = [], False, False, False
@@ -619,7 +620,7 @@ class Desk:
         spin = threading.Thread(target=self._spin, args=(done,), daemon=True)
         esc = threading.Thread(target=self._watch, args=(done,), daemon=True)
         if self.pouring:
-            self.window.escaped()  # 开工以前按的不算
+            self.window.escaped()  # Ignore keypresses from before the task started.
         if self.pouring or self.term:
             esc.start()
         spin.start()
@@ -627,9 +628,9 @@ class Desk:
             f()
         except Error as e:
             self.say(str(e))
-        except ConnectionError:  # SPSS 关了
+        except ConnectionError:  # SPSS closed.
             raise
-        except Exception as e:  # 没料到的错也不能让窗口死掉
+        except Exception as e:  # Keep the window responsive even on unexpected errors.
             self.oops(e)
         finally:
             done.set()
@@ -637,15 +638,15 @@ class Desk:
             self.pouring = False
         self._catch()
         late = " ".join(self.half.split())
-        if STOP.fullmatch(late):  # 刚好已经写完了，没什么可停的
+        if STOP.fullmatch(late):  # The task just finished, so there is nothing to stop.
             self.half = late = ""
         if "\n" in self.half and late and not any(x.fullmatch(late) for x in (YES, NO, CORRECT, re.compile(r"[1-9@／/].?"))):
-            self.next, late = late, ""  # 数字和“可以”不替他发：选项可能已经换了
+            self.next, late = late, ""  # Avoid submitting numbers or confirmations automatically because the choices may have changed.
         self.draw(late)
         self.keep()
 
     def oops(self, e: Exception) -> None:
-        """记到本机的文件里，方便以后查。"""
+        """Log locally for later inspection."""
         try:
             f = self.home / "errors.txt"
             old = f.read_text(encoding="utf-8")[-20000:] if f.exists() else ""
@@ -656,10 +657,10 @@ class Desk:
         self.say(L("出了点问题，这一步没做成。再试一次；还是不行就关掉 SPSS 重新打开。", "Something went wrong and this step was not done. Try again; if it keeps happening, restart SPSS."))
 
     def _catch(self) -> None:
-        """忙的时候用户打的字先收着。终端自己会排队。"""
+        """Buffer input typed while busy. The terminal manages its own queue."""
         if self.term:
             return
-        end = time.monotonic() + (0.4 if getattr(self.window, "fresh", lambda: False)() else 0)  # 刚送的字可能还在路上
+        end = time.monotonic() + (0.4 if getattr(self.window, "fresh", lambda: False)() else 0)  # Recently sent characters may still be in transit.
         while True:
             self.raw = self.bridge(op="state").get("text")
             now = _lf(self.raw)
@@ -670,10 +671,10 @@ class Desk:
         self.shown = now or self.shown
 
     def late_words(self, before: str, now: str) -> str:
-        """忙的时候多出来的字，去掉加载符号和“正在算…”。用户点到别处时符号可能落在别的行上，所以两边都先去掉再比。"""
+        """Extract text added while busy. Strip the spinner and calculation status from both snapshots before comparing because a click can move the spinner to another line."""
         a, b = _bare(before), _bare(now)
         new = added(a, b)
-        if len(b) != len(a) + len(new):  # 不止一处变了，一行一行比
+        if len(b) != len(a) + len(new):  # Compare line by line when multiple regions changed.
             x, y, new = a.split("\n"), b.split("\n"), ""
             for kind, i, j, k, m in difflib.SequenceMatcher(None, x, y, autojunk=False).get_opcodes():
                 if kind == "replace":
@@ -686,7 +687,7 @@ class Desk:
         return new
 
     def stage(self, note: str, early: list[str] | None = None) -> None:
-        """忙到哪一步了。early 是已经算出来、可以先看的。"""
+        """Show the current step. early contains results already available for display."""
         if self.halt and not self.listening:
             from . import agent
             raise agent.Stopped(L("停下了。", "Stopped."))
@@ -699,7 +700,7 @@ class Desk:
             self.spun = self.behind = False
 
     def status(self) -> list[str]:
-        """最底下一行：用的哪个 AI、开着哪份数据、做过几项检验。"""
+        """Show the active AI, open dataset, and test count on the bottom line."""
         if self.choosing:
             return ["  1 / 2  +  Enter"]
         if not isinstance(self.brain, Brain) or self.guide:
@@ -714,14 +715,14 @@ class Desk:
             parts.append(L(f"检验 {n} 项", f"{n} test{'' if n == 1 else 's'}"))
         parts += [self.file.name or self.data["name"]] if len(parts) > 1 and self.data else []
         line = "  " + "  |  ".join(parts)
-        if not self.term and sum(map(_width, line)) > self.cols:  # 终端按实际像素裁剪
+        if not self.term and sum(map(_width, line)) > self.cols:  # The terminal clips text to the actual pixel width.
             while sum(map(_width, line)) > self.cols - 2:
                 line = line[:-1]
             line += "…"
         return [line]
 
     def hearing(self, said: str) -> None:
-        """AI 每写完一句，核对过就先放出来。没写完的那句不放，免得数字还没核对就被看见。"""
+        """Show each complete AI sentence after verification. Withhold partial sentences to avoid exposing unchecked numbers."""
         from . import agent
         done = "".join(agent._parts(said)[:-1])
         if not self.listening:
@@ -735,14 +736,14 @@ class Desk:
                 if self.listening:
                     self.draw(busy=self.busy)
             return
-        if self.pouring:  # 那条线程会按节奏放出来
+        if self.pouring:  # The output thread controls the display rate.
             return
         with self.turning, self._free() as ok:
             if ok and self.listening:
                 self._show()
 
     def _show(self) -> None:
-        """忙的时候把新的几句放进窗口。"""
+        """Display new sentences while busy."""
         self.behind = False
         self.window.touched = self.window.unsure = False
         self._catch()
@@ -750,10 +751,10 @@ class Desk:
         self.spun = False
 
     def vet(self, said: str, box) -> tuple[list[str], bool, bool]:
-        """AI 的话先核对：SPSS 没给过的数字、和结果说反的句子都删掉。返回（剩下的，有没有说反，有没有乱写数字）。"""
+        """Remove numbers unsupported by SPSS and sentences that contradict the results. Return the remaining text and flags for contradictions and unsupported numbers, in that order."""
         from . import agent
         both = agent.split_code(said)
-        if any(c for c, _ in both):  # 话照样核对，代码原样放
+        if any(c for c, _ in both):  # Verify prose as usual and leave code intact.
             out, wrong, cut = [], False, False
             for c, x in both:
                 if c and agent.is_syntax(x):
@@ -769,43 +770,43 @@ class Desk:
         heads = {self.s.profile["rows"], *(n for x in got for k in ("people", "not_answered") for n in x[k].values())}
         heads |= {int(n) for x in got for n in x["groups"]}
         if not got and (latest := self._recent_result()):
-            # 纯追问没有新工具返回。只从当前数据、当前计分的最近原表取数，不从用户的问句猜人数。
+            # Follow-ups alone produce no new tool output. Use only the latest raw table for the current data and scoring. Never infer sample size from the question.
             from . import tools
             for step in latest["result"]["steps"]:
                 heads.update(tools.people(step).values())
                 heads.update(tools.groups(step))
         said, cut = agent.honest(re.sub(r"[*#`]+", "", said), " ".join([*box.facts, " ".join(map(str, heads)), *(y for _, t in self.log[-SHOWN:] for y in t)]), heads, loose=bool(self.chat.get("tables")))
-        if not self.chat.get("tables"):  # AI 写的分析没有现成的句子，不知道哪项显著，比不了
+        if not self.chat.get("tables"):  # AI-generated analyses lack reference sentences identifying significant results, so this check is unavailable.
             said, wrong = agent.agrees(said, {shows(x) for x in self.full if re.search(r"\bp\s*[=<]", x)})
-        # 谁高谁低、正相关负相关说反了的也删
+        # Also remove statements that reverse group rankings or correlation signs.
         parts = agent._parts(said)
         known = sense.order([*self.full, *(y for x in got for y in x["sentences"])]) | {tuple(p) for x in got for p in x.get("higher_lower", [])}
         kept = sense.signs(sense.directions(parts, known), [*self.full, *(y for x in got for y in x["sentences"])])
         if len(kept) < len(parts):
             said, wrong = "".join(kept), True
-        # 删掉无法核对的数字后，剩下的长段落仍要整理。核对提示在 think 中单独显示。
+        # Reformat long passages after removing unverifiable numbers. Show verification notices separately in think.
         if current and not wrong:
             said = brief(said, box.q, box.steps, got)
         return [x.strip() for x in said.splitlines() if x.strip()], wrong, cut
 
     def _stop_asked(self) -> bool:
-        """用户在 AI 想的时候打了“停”。SPSS 正算着就先不看，免得加载符号卡住。"""
+        """Check for a typed stop request while the AI is thinking. Skip checks during SPSS calculations to keep the spinner moving."""
         with self._free() as ok:
             return ok and self._stop_typed()
 
     def _stop_typed(self) -> bool:
-        if "\n" in self.half and STOP.fullmatch(self.half.strip()):  # 正出字的时候打的，已经收进来了
+        if "\n" in self.half and STOP.fullmatch(self.half.strip()):  # Input typed during output has already been captured.
             self.half = ""
             return True
         now = _lf(self.bridge(op="state").get("text"))
         late = self.late_words(self.shown, now)
         if "\n" not in late or not STOP.fullmatch(late.strip()):
             return False
-        self.shown = now  # 这个字不留到后面
+        self.shown = now  # Consume the stop command now.
         return True
 
     def _interrupt(self) -> None:
-        """叫停。AI 马上停；已经交给 SPSS 的那一步只能等它算完，后面的不再做。"""
+        """Stop the AI immediately. Let any step already submitted to SPSS finish and skip subsequent steps."""
         me, self.listening = self.listening, None
         if me:
             self.halt = False
@@ -814,11 +815,11 @@ class Desk:
             self.halt = True
 
     def _escaped(self) -> bool:
-        """按了 Esc。关掉终端也算，别让 AI 白跑。"""
+        """Treat closing the terminal like pressing Esc to avoid unnecessary AI work."""
         return self.term.stopped() or not self.term.alive() if self.term else self.window.escaped()
 
     def _watch(self, done: threading.Event) -> None:
-        """只看有没有按 Esc，而且只在 SPSS 的窗口在最前面时算数。"""
+        """Check only for Esc and only while an SPSS window is in the foreground."""
         while not done.wait(0.05):
             if self._escaped() or self.halt and self.listening:
                 self._interrupt()
@@ -828,7 +829,7 @@ class Desk:
         while not done.is_set():
             self.beat()
             with self.turning:
-                if self.term:  # 转圈、出字、排队都由终端自己管
+                if self.term:  # The terminal manages the spinner, typing, and input queue.
                     pass
                 elif self.owed:
                     self._pour(lambda: self.hurry or done.is_set())
@@ -847,7 +848,7 @@ class Desk:
             done.wait(0.2 if not self.behind else 0.02)
 
     def _look(self) -> None:
-        """忙的时候隔一会儿看一眼窗口：空了、符号落错行了、用户打过字、有新的几句，都重新写好。"""
+        """Poll while busy. Redraw if the window is empty, the spinner is misplaced, the user typed, or new sentences are ready."""
         if self.behind:
             return self._show()
         st = self.bridge(op="state")
@@ -868,7 +869,7 @@ class Desk:
         self.window.unsure = False
 
     def keep(self) -> None:
-        """把聊天存下来。存不了也不耽误用。"""
+        """Save the chat without interrupting the session if saving fails."""
         if self.key:
             self.chat |= {"data": self.data.get("path") or "", "log": [list(x) for x in self.log], "setup": self.setup, "sure": self.sure, "why": self.why, "full": self.full,
                           "choices": self.choices, "agreed": self.agreed, "lang": lang.now}
@@ -877,7 +878,7 @@ class Desk:
             except OSError:
                 pass
 
-    # ---------- 隔一会儿看一眼 ----------
+    # ---------- Periodic polling ----------
 
     def tick(self) -> None:
         self.beat()
@@ -887,14 +888,14 @@ class Desk:
         file = None if self.guide or self.choosing else handed(self.home)
         if file:
             return self.work(L("稍等", "One moment"), lambda: self.load(file), L(f"打开 {file.name}", f"Open {file.name}"))
-        if self.term and not self.term.alive():  # 关掉终端就是不用了
+        if self.term and not self.term.alive():  # Closing the terminal ends the session.
             raise Closed
         term = wanted(self.home)
         if self.choosing and term is not None:
             return self.choose_view("2" if term else "1")
         if term is not None and term != bool(self.term):
             return self.switch(term)
-        if term and self.term:  # 又打了一次 STATSIDE TERMINAL.
+        if term and self.term:  # The user ran STATSIDE TERMINAL. again.
             self.tidy()
             self.term.front()
         state_args = {"data": False} if self.choosing else ({"chat": False} if self.term else {})
@@ -909,7 +910,7 @@ class Desk:
         d = {} if self.choosing else (st.get("data") or {})
         key = (d["path"], d["name"]) if d.get("variables") and d.get("cases") else None
         if key != self.key and not self.guide:
-            if key != self.seen:  # 连着两次一样才动手，免得赶上文件正在打开
+            if key != self.seen:  # Wait for two identical observations to avoid acting while a file is opening.
                 self.seen = key
                 return
             self.key = key
@@ -923,20 +924,20 @@ class Desk:
         if self.term:
             return self.listen()
         text = st.get("text")
-        if text is None and self.shown:  # 用户把窗口关了，就是不用了。想用时在 SPSS 里再叫
+        if text is None and self.shown:  # Stop when the user closes the window. They can restart the assistant from SPSS.
             self.gone += 1
             if self.gone > 1:
                 raise Closed
             return
         self.gone = 0
-        if text is None or not self.shown:  # 上次没正常关，旧窗口还开着：里面是以前写的，不是用户刚打的
+        if text is None or not self.shown:  # A window left open after an abnormal exit contains old output. Ignore it as new input.
             if not self.log and not self.choosing:
                 self.greet()
             self.draw()
             return
         text = text.replace("\r\n", "\n")
         here = self.window.front()
-        if self.was_front and not here:  # 刚写完窗口就被查看器盖住了，按键可能没送到
+        if self.was_front and not here:  # The Viewer covered the window immediately after the write, so keystrokes may have been lost.
             self.missed = True
         self.was_front = False
         if self.late and here or self.missed:
@@ -944,41 +945,41 @@ class Desk:
             self.missed = self.window.box(*self.spot) is False
         steady, self.width = st.get("cols") == self.width, st.get("cols")
         if steady and self.cols != self.drawn and not self.menu and "\n" not in added(self.shown, text) and not self.astray(text) and not getattr(self.window, "typing", lambda: False)():
-            return self.draw(self.box(text))  # 用户把窗口拉宽拉窄了，按新的宽度重排
+            return self.draw(self.box(text))  # Reflow text to the resized window width.
         if self.guide and self.guide.step == self.guide.key_typed and connect.looks_like_key(self.box(text)) and self.paused(text):
-            return self.hear(self.box(text))  # 粘贴了 Key，不用等他按回车
+            return self.hear(self.box(text))  # Accept a pasted key without waiting for Enter.
         whole = self.gather(text)
         if whole is not None:
             return self.hear(whole) if whole else None
         q, box, new = typed(self.shown, text), self.box(text), added(self.shown, text).lstrip()
         if self.menu:
-            if q and box:  # 菜单开着时，框里原来就有 / 或 @
+            if q and box:  # The field already contained / or @ when the menu opened.
                 self.hear(box)
-            elif not box:  # 删掉了，或者只按了回车
+            elif not box:  # The user cleared the field or pressed Enter alone.
                 self.menu = []
                 self.draw()
-        elif "\n" in added(self.shown, text) and box and not self.astray(text):  # 框里可能原来就留着半句，整句一起算
+        elif "\n" in added(self.shown, text) and box and not self.astray(text):  # Include any partial input already in the field.
             self.hear(box)
-        elif not self.choosing and new.strip() and new.strip() in "/／、@＠":  # 光标不在输入框里也认
+        elif not self.choosing and new.strip() and new.strip() in "/／、@＠":  # Accept input even when the caret is outside the field.
             if not self.paused(text):
                 return
             new = new.strip()
             self.menu = self.options(new)
             self.draw("@" if new in "@＠" else "/")
         elif q:
-            self.hear(self.box(self.shown) + q)  # 线被打断时框认不出来，框里原来的半句别丢
-        elif self.astray(text) and self.paused(text):  # 打到输入框外面，或者把线弄断了：收进框里，画面复原
+            self.hear(self.box(self.shown) + q)  # A broken border hides the field from detection. Preserve its existing partial input.
+        elif self.astray(text) and self.paused(text):  # Recover text typed outside the field or across a border and restore the layout.
             out = self.outside(text)
             late = (new if out is None else out).replace("─", "").replace(HINT.strip(), "")
             self.draw(_one(f"{box or self.box(self.shown)}{late}"))
 
     def listen(self) -> None:
-        """终端里发来的话。"""
+        """Handle a message from the terminal."""
         if not self.log:
             self.greet()
             return self.draw()
         if self.guide and self.guide.step == self.guide.key_typed and connect.looks_like_key(self.term.typed().strip()):
-            q = self.term.typed().strip()  # 粘贴了 Key，不用等他按回车
+            q = self.term.typed().strip()  # Accept a pasted key without waiting for Enter.
             self.term.show(self.log[-SHOWN:], typing="")
             return self.hear(q)
         q = self.term.take()
@@ -986,7 +987,7 @@ class Desk:
             self.hear(q.strip())
 
     def switch(self, term: bool, carry: bool = True) -> None:
-        """终端和语法编辑器换着用，聊天是同一份。没发出去的半句也带过去。"""
+        """Share the chat across the terminal and Syntax Editor, carrying over unsent input when switching."""
         self.next, self.menu = "", []
         if term:
             half = self.box(_lf(self.bridge(op="state").get("text"))) if carry else ""
@@ -1003,7 +1004,7 @@ class Desk:
             getattr(self.window, "rise", lambda: None)()
 
     def enter(self) -> None:
-        """打开自己的终端，关掉聊天用的语法窗口。开在上次的位置，不动用户别的窗口。"""
+        """Open the standalone terminal at its previous position and close the chat Syntax Editor window. Leave other windows untouched."""
         self.term = self.terminal()
         try:
             size = int((self.home / "font-size").read_text(encoding="ascii"))
@@ -1018,14 +1019,14 @@ class Desk:
             self.term.open((x, y, w, h))
         except (OSError, ValueError):
             self.term.open()
-        self.cols = 400  # 换行由终端自己管
+        self.cols = 400  # The terminal handles line wrapping.
         self.tidy()
 
     def label(self) -> None:
         self.term.on_switch(lambda: ask_for(self.home, False), L("语法编辑器", "Syntax Editor"))
 
     def leave(self) -> None:
-        """关掉终端，记住它在哪、多大。"""
+        """Close the terminal and remember its position and size."""
         old, self.term = self.term, None
         if old:
             old.close()
@@ -1037,11 +1038,11 @@ class Desk:
                 pass
 
     def tidy(self) -> None:
-        if not isinstance(self.bridge, Inside):  # 那几版 SPSS 的连接就是从那个窗口里跑起来的，不能关
+        if not isinstance(self.bridge, Inside):  # Keep this window open because these SPSS versions start the connection from it.
             self.bridge(op="clear")
 
     def complete(self, typed: str) -> list[tuple[str, str]]:
-        """打了 / 或 @ 时列的东西：（填进去的字，说明）。"""
+        """Return / or @ suggestions as pairs of insertion text and description."""
         if typed.startswith("/"):
             return [(k, v[0]) for k, v in COMMANDS.items() if k.startswith(typed.split()[0].lower())] if " " not in typed else []
         if not self.data.get("path"):
@@ -1050,19 +1051,19 @@ class Desk:
         return [("@" + n, "") for n in some if typed[1:].lower() in n.lower()][:9]
 
     def gather(self, text: str) -> str | None:
-        """窗口刚重画时光标还没放好，那一瞬间打的字会落在框外，拼回去。没有这种情况就是 None，还没按回车是空的。"""
+        """Reassemble input typed outside the field before the caret settles after redraw. Return None if this did not happen or an empty string if Enter is still pending."""
         stray = self.outside(text)
         if stray is None:
             return None
         had, has = self.box(self.shown), self.box(text)
-        if stray and had and has == had and not self.menu:  # 前半句已经收进框里，后半句又打在外面
+        if stray and had and has == had and not self.menu:  # The first part is already in the field and the rest was typed outside it.
             return had + stray if text.count("\n") > self.shown.count("\n") else None
         if not stray or len(stray) > 20 or has == had or not has.startswith(had):
             return None
         return had + stray + has[len(had):] if text.count("\n") > self.shown.count("\n") else ""
 
     def outside(self, text: str) -> str | None:
-        """打在输入框外面的字。认不出框在哪（线被打断了）就是 None。"""
+        """Return text typed outside the field or None if a broken border prevents locating it."""
         a, b = (BOX.search("\n" + x) for x in (self.shown, text))
         if not a or not b:
             return None
@@ -1070,18 +1071,18 @@ class Desk:
         return "".join("".join(added(x, y).split("\n")) for x, y in zip(parts(a, self.shown), parts(b, text))).lstrip()
 
     def paused(self, text: str) -> bool:
-        """连着两眼都一样，才是停下来了。还在打字时重画窗口会丢字。"""
+        """Wait for two identical snapshots before assuming typing has stopped. Redrawing mid-entry can lose characters."""
         same, self.glance = text == self.glance, text
         return same
 
     def astray(self, text: str) -> bool:
-        """输入框以外的地方被动过。"""
+        """Check for edits outside the input field."""
         a, b = (BOX.search("\n" + x) for x in (self.shown, text))
         rest = lambda m, x: re.sub(r"\s+", "", ("\n" + x)[:m.start(1)] + ("\n" + x)[m.end(1):])
         return not a or not b or rest(a, self.shown) != rest(b, text)
 
     def box(self, text: str) -> str:
-        """输入框里现在的字。"""
+        """Return the current input field text."""
         m = BOX.search("\n" + text)
         return _one(m[1]) if m else ""
 
@@ -1098,7 +1099,7 @@ class Desk:
         return [*(f"  @{i}  {cut(n)}" for i, n in enumerate(self.names, 1)), L("  例：@1 有哪些反向题", "  e.g. @1 which items are reversed")]
 
     def begin(self, d: dict) -> None:
-        """数据打开了：聊过就接着聊，没聊过就开个新的。"""
+        """Resume the chat for the opened dataset or start a new one."""
         self._open(d)
         jump, self.jump = self.jump, None
         old = jump if jump and os.path.normcase(jump["data"]) == os.path.normcase(d["path"]) else chats.latest(self.home, d["path"])
@@ -1114,7 +1115,7 @@ class Desk:
     def _restore(self, old: dict) -> bool:
         try:
             plan.Context(self.s.ds, old["setup"])
-        except (*Error, KeyError, TypeError):  # 数据改过，旧的设置对不上了
+        except (*Error, KeyError, TypeError):  # The data changed, so the previous settings no longer apply.
             return False
         self.chat, self.setup, self.sure, self.why, self.full = old, old["setup"], old["sure"], old["why"], old["full"]
         self.s.done.clear()
@@ -1122,7 +1123,7 @@ class Desk:
         if not self._contrast_warning():
             self._restore_contrasts()
         log = [(who, list(text)) for who, text in old["log"]]
-        while len(log) >= 2 and log[-1][1][0].startswith(("接着上次的聊天", "Continuing the last chat")):  # 只是打开看了一眼的，不越攒越多
+        while len(log) >= 2 and log[-1][1][0].startswith(("接着上次的聊天", "Continuing the last chat")):  # Avoid accumulating sessions for datasets opened only for a quick look.
             del log[-2:]
         self.log = log + self.log
         self.back, self.pending, self.choices, self.agreed = [], None, old["choices"], old["agreed"]
@@ -1130,7 +1131,7 @@ class Desk:
         return True
 
     def _contrast_warning(self) -> str:
-        """数据变过时，即便组码还在，所代表的组也可能互换。"""
+        """After data changes, group codes may remain the same even if their meanings have swapped."""
         if self.chat["stamp"] in {"", self.stamp}:
             return ""
         for q, steps in self.chat["plans"]:
@@ -1147,13 +1148,13 @@ class Desk:
         return ""
 
     def _restore_contrasts(self) -> None:
-        """旧聊天只在问题里写了选行和组序。补齐后再与已运行的步骤比较，不提交检验。"""
+        """Recover row selection and group order from older chats that stored them only in the question. Compare with completed steps without submitting tests."""
         plans, counts, latest = [], self.chat["tests"], []
         keys = {}
         for q, steps in self.chat["plans"]:
             try:
                 resolved = plan.retain_contrast(self.s.ds, self.setup, steps, q)
-            except plan.PlanError:  # 保留暂时无法重算的步骤，交给 redo 处理
+            except plan.PlanError:  # Keep steps that cannot currently be rerun for redo to handle.
                 resolved, latest = steps, []
             else:
                 latest = resolved
@@ -1162,7 +1163,7 @@ class Desk:
                     keys.setdefault(key, set()).add(_test_key(new))
             if [q, resolved] not in plans:
                 plans.append([q, resolved])
-        # 旧版可能把默认检验和指定选行的检验算在同一个键下。
+        # Older versions may have keyed default tests and tests with explicit row selections identically.
         for key, replacements in keys.items():
             count = counts.pop(key)
             for new_key in replacements:
@@ -1171,7 +1172,7 @@ class Desk:
         self._remember_test(latest if self.stamp and self.stamp == self.chat["stamp"] else [])
 
     def speak(self, new: str) -> None:
-        """只换交流语言和临时量表名。已完成的检验从本会话输出换写，不重新提交。"""
+        """Change only the conversation language and temporary scale names. Rephrase completed tests from session output without resubmitting them."""
         if not lang.use(new):
             return
         lang.remember(self.home)
@@ -1183,9 +1184,9 @@ class Desk:
             return
         before = self._result_blocks()
         if not self.s.reword(self.setup):
-            return  # 不能可靠换写时保留原文
+            return  # Keep the original wording if reliable rephrasing is impossible.
         after = self._result_blocks()
-        # 只换能精确对上的统计段，聊天原文、用户变量名和历史回放保持原样。
+        # Replace only exact matches for statistical passages. Preserve chat text, user variable names, and history replay.
         end = len(self.full)
         for key, old in reversed(before.items()):
             new_block = after.get(key)
@@ -1212,7 +1213,7 @@ class Desk:
             if not self.command(q):
                 return self.guide.hear(q)
             self.guide = None
-        elif connect.contains_key(q):  # 别当成问题发出去
+        elif connect.contains_key(q):  # Avoid sending this as a question.
             from .welcome import Guide
             self.guide = Guide(self)
             return self.work(L("稍等", "One moment"), lambda: self.guide.got_key(q), "[API Key]")
@@ -1221,9 +1222,9 @@ class Desk:
             return self.work(L("稍等", "One moment"), lambda: self.say(L("好，接下来用中文。", "I’ll reply in English.")), q)
         self.speak(lang.guess(q))
         at = re.match(r"[@＠]\s*([1-9])(?!\d)\s*", q)
-        if at and not self.names:  # 打得快，菜单还没弹出来
+        if at and not self.names:  # The user typed before the menu appeared.
             self.options("@")
-        if at and int(at[1]) <= len(self.names):  # @1 换成真的文件名
+        if at and int(at[1]) <= len(self.names):  # Replace @1 with the actual filename.
             name, rest = self.names[int(at[1]) - 1], q[at.end():]
             if not rest and Path(name).suffix.lower() not in find.EXT:
                 rest = L("读一下，核对量表名字和反向题", "Read this and check the scale names and reverse-scored items")
@@ -1236,7 +1237,7 @@ class Desk:
         cmd = self.command(q)
         if cmd:
             if self.asked:
-                self.asked, self.offer = [], []  # 旧预览的同意不能留给下一条命令
+                self.asked, self.offer = [], []  # Approval of an earlier preview must expire before the next command.
             return self.work(L("稍等", "One moment"), cmd, q)
         self.back = [*self.back, (list(self.log), copy.deepcopy(self.setup), self.sure, self.why, self.choices, self.agreed, self.pending)][-10:]
         self.live, self.choices = self.choices, []
@@ -1244,15 +1245,15 @@ class Desk:
         if self.asked and not job:
             job = self.asked[0] if YES.fullmatch(q) or re.fullmatch(r"要|是的?|写吧?|下载吧?|同意，?下载|agree( and download)?|download( it)?", q, re.I) else self.asked[-1] if NO.fullmatch(q) else None
         self.asking = bool(self.asked)
-        self.asked, self.offer = [], [] if self.asked else self.offer  # 说了别的就当没问过
+        self.asked, self.offer = [], [] if self.asked else self.offer  # Clear the pending question on unrelated input.
         if self.key and not job and not self.chat["title"] and len(q) > 3:
             self.chat["title"] = q[:24]
         self.work(L("正在找", "Searching") if job else L("正在想", "Thinking") if self.brain else L("正在算", "Calculating"), job or (lambda: self.answer(q)), q)
 
-    # ---------- 命令 ----------
+    # ---------- Commands ----------
 
     def toggle_view(self) -> None:
-        # 切换只改变显示，不问模型、不把命令写进对话和输入框。
+        # Change the display only. Skip the model and keep the command out of the chat and input field.
         self.switch(not self.term, carry=False)
 
     def command(self, q: str):
@@ -1275,7 +1276,7 @@ class Desk:
                  L("终端字号  Ctrl + / −  ·  Ctrl 0 复原", "Terminal zoom  Ctrl + / −  ·  Ctrl 0 resets"))
 
     def paper(self) -> None:
-        """只展开已经留存的统计句，不重复分析或调用模型。"""
+        """Expand only saved statistical statements without repeating analyses or calling the model."""
         if not self.key or self.chat.get("stamp") not in {None, "", self.stamp}:
             return self.say(L("数据已改变或已关闭，请确认当前数据后重新分析。", "Data changed or closed. Check the active data and run the analysis again."))
         if not self.full:
@@ -1283,7 +1284,7 @@ class Desk:
         self.say(L("论文写法参考", "Suggested wording"), "", *self.full, *self.tally())
 
     def _recent_result(self) -> dict | None:
-        """只用当前会话、当前设置下最后一次完成的结果，不回退到更早的运行。"""
+        """Use only the latest completed result for this session and settings. Never fall back to earlier runs."""
         latest = next(reversed(self.s.done.values()), None)
         if (not self.key or not latest or self.chat.get("stamp") not in {None, "", self.stamp}
                 or not any(r is latest for r in self.s._included(self.setup))):
@@ -1291,7 +1292,7 @@ class Desk:
         return latest
 
     def _group_counts(self, q: str) -> list[str]:
-        """只摘录最近一次独立样本检验的组统计，人数不由 df 推算。"""
+        """Extract only group statistics from the latest independent-samples test. Never infer sample sizes from df."""
         if not re.search(r"多少(?:人|份|名|个样本)|人数|样本量|几人|how many|sample size|group sizes?", q, re.I):
             return []
         if re.search(r"相关|回归|信度|描述|配对|方差分析|卡方|原始数据|整个数据|全部数据|correlat|regress|reliability|descriptive|paired|anova|chi.square|(?:original|entire|whole) data", q, re.I):
@@ -1316,7 +1317,7 @@ class Desk:
         self.say(*review_output(latest))
 
     def past(self, words: str = "", page: int = 0) -> None:
-        """以前的聊天，不分哪个文件夹，新的在前。/resume 后面跟几个字就只找有这些字的。"""
+        """List chats across folders, newest first. Filter by any search text following /resume."""
         got = [c for c in chats.everything(self.home) if c["id"] != self.chat["id"] and all(w in json.dumps([c["title"], c["data"], c["log"]], ensure_ascii=False).lower() for w in words.lower().split())]
         if not got:
             return self.say(L(f"没有提到“{words}”的聊天。", f"No chat mentions “{words}”.") if words else L("还没有别的聊天。", "There are no other chats yet."))
@@ -1357,10 +1358,10 @@ class Desk:
     def undo(self) -> None:
         if not self.back:
             return self.say(L("没有可以撤回的了。", "There is nothing to go back to."))
-        self.log, setup, self.sure, self.why, self.choices, self.agreed, self.pending = self.back.pop()  # 那时的选项还能选
-        self.chat["session"] = ""  # AI 也要忘掉那一步
+        self.log, setup, self.sure, self.why, self.choices, self.agreed, self.pending = self.back.pop()  # Keep the choices from that point selectable.
+        self.chat["session"] = ""  # Remove the undone step from the AI context too.
         self.setup = setup
-        self.s.remember({"setup": setup}) if self.sure else self.s.memory.drop(self.s.ds)  # 撤回的确认，下次打开也不算数
+        self.s.remember({"setup": setup}) if self.sure else self.s.memory.drop(self.s.ds)  # An undone confirmation must remain invalid when the chat reopens.
         self.say(L("已退回上一步。", "Went back one step."))
 
     def settings(self) -> None:
@@ -1369,19 +1370,19 @@ class Desk:
         self.guide.current()
 
     def brain_changed(self) -> None:
-        """换了 AI：旧的会话接不上，下次提问时把前情补给新的。"""
+        """After switching AI providers, supply prior context with the next question because the old session cannot continue."""
         self.chat["session"], self.told = "", ""
         if isinstance(self.brain, Brain):
             self.brain.close()
             self.s.config = ai.Config()
 
     def to_data(self) -> None:
-        """引导走完了。已经开着数据就由下一眼去读，没有就问要哪个文件。"""
+        """Finish onboarding. Read any open data on the next poll or ask which file to open."""
         if not (self.bridge(op="state").get("data") or {}).get("variables"):
             self.greet()
 
     def request(self, kind: str, file: Path, then: str = "") -> None:
-        """读文档、换数据之前先问。"""
+        """Ask before reading a document or switching datasets."""
         self.offer = []
         if kind == "open":
             self.pending = (kind, file, then)
@@ -1403,7 +1404,7 @@ class Desk:
         self.say(*out, *self.unsure([s for x in items for s in x["steps"]]), "", *self.pick(L("按这个做？", "Go ahead?"), [L(*GO), *some, L(*CHANGE)]))
 
     def follow(self, q: str) -> bool:
-        """用户在回答分析方案。说了别的就交给 AI 去改。"""
+        """Handle a response to the analysis plan. Pass other input to the AI for revisions."""
         items, self.agreed = self.agreed, []
         one = re.fullmatch(r"(?:只做第|only do number)\s*(\d+)\s*条?", q, re.I)
         if q in CHANGE:
@@ -1422,7 +1423,7 @@ class Desk:
         return True
 
     def run_plan(self, items: list[dict]) -> None:
-        for i, x in enumerate(items, 1):  # 算完一条就先显示一条
+        for i, x in enumerate(items, 1):  # Show each result as soon as it is ready.
             self.stage(L("SPSS 正在算", "SPSS is calculating") + (f" {i}/{len(items)}" if len(items) > 1 else ""))
             try:
                 _, got = self.do(x["question"], x["steps"])
@@ -1434,26 +1435,26 @@ class Desk:
             try:
                 self.stage(L("正在想", "Thinking"))
                 self.think(L("方案里的分析做完了，结果在 results_so_far 里。对照我的研究背景，一条一条说假设有没有得到支持。不要再做分析。", "The analyses in the plan are done and the results are in results_so_far. Go through my research background one hypothesis at a time and say whether each is supported. Do not run more analyses."))
-            except ai.AIError:  # 结果已经给了，讲解没有也行
+            except ai.AIError:  # Results are already visible, so the explanation is optional.
                 pass
         warnings = [*self.unsure([s for x in items for s in x["steps"]]), *self.tally()]
         if warnings:
             self.say(*[x for x in warnings if x])
 
     def tell(self, steps: list[dict], got: dict) -> list[str]:
-        """先给结论和关键数字。用 /paper 展开完整的统计句。"""
+        """Show conclusions and key figures first. Use /paper to expand the full statistical statements."""
         text = []
         for step, x in zip(steps, got["steps"]):
             if text:
                 text.append("")
             for line in x["lines"] or [x["verdict"]]:
                 text += pair(line, plain) if step["method"] not in {"descriptives", "reliability", "syntax"} else [line]
-            if step["method"] not in {"ttest", "anova"}:  # 这两种的说明只讲看表格哪一行
+            if step["method"] not in {"ttest", "anova"}:  # For these two methods, explain only which table row to read.
                 text += [L(f"  注意：{y}", f"  Note: {y}") for y in x["notes"]]
         return text + [L(f"注意：{x}", f"Note: {x}") for x in got["settings"] + got["problems"]]
 
     def consent(self, q: str) -> bool:
-        """用户在回答刚才那个问题。说了别的就当没问过。"""
+        """Handle the answer to the last question. Clear the question on unrelated input."""
         kind, file, then = self.pending
         self.pending = None
         if NO.fullmatch(q):
@@ -1469,7 +1470,7 @@ class Desk:
             self.think(L(f"用户同意读“{file.name}”了。{then}", f"The user agreed to let you read “{file.name}”. {then}"))
         return True
 
-    # ---------- 找文件 ----------
+    # ---------- File search ----------
 
     def greet(self) -> None:
         files, ask = find.recent()[:8], L("打开哪个数据？", "Open which file?")
@@ -1481,7 +1482,7 @@ class Desk:
         self.say(L("打开哪个数据？", "Open which file?"), *HOW, "", L("  1  练习数据", "  1  Practice data"))
 
     def practise(self) -> None:
-        """带着的练习问卷：编出来的数据和一份问卷，放进“文档”里再打开。"""
+        """Copy the bundled practice questionnaire and synthetic data to Documents before opening them."""
         at = find.places()["文档"] / L("SPSS 练习", "SPSS practice")
         try:
             at.mkdir(parents=True, exist_ok=True)
@@ -1505,7 +1506,7 @@ class Desk:
         self.say(title, "", *rows, *rest, "", *HOW)
 
     def wants_file(self, q: str):
-        """这句话是不是在说文件。是就返回要做的事。这些话不会发给 AI。"""
+        """Return the requested file action if the message concerns a file. Keep these requests local."""
         n = re.fullmatch(r"(?:打开|选|要|就|第|open|pick|choose|number|no\.|#)*\s*([1-9一二三四五六七八九])\s*(?:个|号|吧|。|\.)*", q, re.I)
         if n and self.offer:
             i = "一二三四五六七八九".find(n[1]) + 1 or int(n[1])
@@ -1520,7 +1521,7 @@ class Desk:
             here = self.file
             for p in agent.near(here.parent)[0]:
                 rest = q[1 + len(p.name):].strip()
-                if q[1:].startswith(p.name) and not (rest and p.name == here.name):  # 问的就是开着的这份，交给 AI
+                if q[1:].startswith(p.name) and not (rest and p.name == here.name):  # The question concerns the open dataset. Pass it to the AI.
                     return lambda: self.load(p)
         if self.key and re.search(r"差别|差异|关系|影响|相关|显著|高低|问卷里|differ|relat|correl|effect|affect|influenc|predict|signific|compar|questionnaire", q, re.I):
             return None
@@ -1532,7 +1533,7 @@ class Desk:
         return None
 
     def out_of_range(self, some: list) -> None:
-        """打的数字超了：选项还算数，再选一次。"""
+        """Keep the choices active and prompt again after an out-of-range number."""
         self.offer = some
         self.asked = some if self.asking else []
         self.say(L(f"只有 1 到 {len(some)}，再选一次。", f"Pick a number from 1 to {len(some)}."))
@@ -1574,22 +1575,22 @@ class Desk:
             return self.say(L("这份数据已经开着了。", "This data is already open."))
         self.say(L(f"打开 {origin(file).name}", f"Opened {origin(file).name}"))
 
-    # ---------- 分析和回答 ----------
+    # ---------- Analysis and responses ----------
 
     def do(self, q: str, steps: list[dict]) -> tuple[dict, dict]:
-        """做一次分析，记下来。所有检验都从这里或 AI 的 analyse 工具走，少记一次就等于漏报一次。"""
+        """Run and record one analysis. Route every test through here or the AI analyse tool so the report includes every run."""
         ready = self.s.prepare(q, self.setup, steps, 99)
         got = self.s.run({"id": ready["id"], "setup": self.setup})
         self.note(q, self.s.plans[ready["id"]]["steps"], [(x["title"], r["lines"] or [r["verdict"]], r.get("tests"), r.get("text", "")) for x, r in zip(ready["steps"], got["steps"])])
         return ready, got
 
     def note(self, q: str, steps: list[dict], found: list[tuple]) -> None:
-        """found 是每一步的（名字，句子，检验了几次，表）。后两样只有 AI 写的语法才有。"""
+        """Each entry in found contains a name and sentence. Only AI-generated syntax also supplies a test count and tables."""
         self._remember_test(steps)
         if [q[:200], steps] not in self.chat["plans"]:
             self.chat["plans"].append([q[:200], steps])
         for step, (title, lines, tests, tables) in zip(steps, found):
-            if step["method"] == "syntax":  # 只画了图的没有表，也不算检验
+            if step["method"] == "syntax":  # Chart-only output has no tables and counts as zero tests.
                 if not tables:
                     self.full += [title, *(f"  {x}" for x in lines), ""]
                     continue
@@ -1611,7 +1612,7 @@ class Desk:
         return [L(f"  已做 {n} 项检验 · 请完整报告", f"  {n} tests so far · Report all of them")] if n > 1 else []
 
     def unsure(self, steps: list[dict]) -> list[str]:
-        """用到了量表，反向题又没人核对过，每次都提醒。"""
+        """Warn on every use of a scale whose reverse-scored items remain unverified."""
         used = json.dumps(steps)
         if self.sure or not any(f'"{x["id"]}"' in used or f'{x["id"]}_score' in used or any(f"{n}_R" in used for n in x["reverse"]) for x in self.setup["scales"]):
             return []
@@ -1619,7 +1620,7 @@ class Desk:
         return ["", L(f"反向题还没确认：{some}。对的话回“对”。", f"Reverse-scored items not confirmed: {some}. Reply “correct” if they are right.")]
 
     def everything(self) -> None:
-        """用户明确说了“全部分析”才做。"""
+        """Run all analyses only on explicit request."""
         s = self.s
         steps = auto_steps(s.profile, self.setup, s.ds)
         if not any(x.get("targets") for x in steps):
@@ -1635,7 +1636,7 @@ class Desk:
             dull = [x for x in r["lines"] if not shows(x)]
             if step["method"] == "correlation":
                 no += [plain(x) for x in dull]
-            elif dull:  # 同一种分组的合成一行
+            elif dull:  # Combine results with the same grouping on one line.
                 by = {x["id"]: x["name"] for x in self.setup["scales"]}
                 what = [by[k] for k, x in zip(step["targets"], r["lines"]) if not shows(x)]
                 no.append(L(f"{self._short(step['group'])}：{'、'.join(what)}", f"{self._short(step['group'])}: {', '.join(what)}"))
@@ -1653,7 +1654,7 @@ class Desk:
         self.say(*out, "", *self.unsure(steps), *self.tally())
 
     def redo(self) -> list[str]:
-        """计分、剔除或数据变了：问过的全部重算，旧句子作废。"""
+        """When scoring, exclusions, or data change, discard old statements and rerun all requested analyses."""
         if warning := self._contrast_warning():
             return [warning]
         old, self.full, out = list(self.chat["plans"]), [], []
@@ -1662,7 +1663,7 @@ class Desk:
         for q, steps in old:
             try:
                 _, got = self.do(q, steps)
-            except plan.PlanError:  # 改完以后那一步做不了了
+            except plan.PlanError:  # The change made this step infeasible.
                 self._last_test = None
                 out.append(L(f"  “{q[:20]}”现在做不了了", f"  “{q[:40]}” can no longer be run"))
                 continue
@@ -1671,7 +1672,7 @@ class Desk:
         return [L("前面的结果作废，以下为重算结果", "Previous results superseded. Recalculated results"), "", *out, *self.unsure([s for _, x in old for s in x]), *self.tally()]
 
     def overview(self, offer: bool = True) -> list[str]:
-        """打开数据时说的话：认出了什么、反向题要确认。不做任何检验。"""
+        """On opening data, summarize what was detected and ask for confirmation of reverse-scored items. Run no tests."""
         p, setup = self.s.profile, self.setup
         n = len(p["variables"])
         out = [L(f"{self.file.name or self.data['name']}  {p['rows']} 份 · {n} 个变量", f"{self.file.name or self.data['name']}  {p['rows']} responses · {n} variables")]
@@ -1701,11 +1702,11 @@ class Desk:
 
     @property
     def file(self) -> Path:
-        """用户自己的那个文件。表格转成 .sav 以后，说的还是原来的表格。"""
+        """Return the user's original file, including the source spreadsheet after conversion to .sav."""
         return origin(self.data.get("path") or "")
 
     def _name_scales(self) -> None:
-        """名字是“量表1”的，让 AI 看题目起一个；按题意也像反向题的，提醒用户看。"""
+        """Ask the AI to name generic scales such as Scale 1 from their items and flag wording that suggests reverse scoring for review."""
         h = connect.house(self.home) if isinstance(self.brain, Brain) else None
         if not h or not self.nameless():
             return
@@ -1726,7 +1727,7 @@ class Desk:
         return out
 
     def _guide(self) -> Path | None:
-        """数据旁边像问卷的文档，没读过、反向题也没确认过才提。"""
+        """Mention a likely questionnaire alongside the data only if it is unread and reverse-scored items remain unconfirmed."""
         if not self.brain or self.sure or self.why or not self.setup["scales"] or not self.data.get("path"):
             return None
         from . import agent
@@ -1742,7 +1743,7 @@ class Desk:
         return [c for c in self.s.audit({"setup": self.setup | {"clean": []}})["checks"] if c["suggest"] and c["count"]]
 
     def _suspects(self) -> int:
-        """同一份可能中好几条，按份数算。"""
+        """Count each matching document once even if it matches multiple criteria."""
         got = self._checks()
         if not got:
             return 0
@@ -1764,7 +1765,7 @@ class Desk:
         if self.setup["scales"] and CORRECT.fullmatch(q):
             self.sure = True
             self.s.remember({"setup": self.setup})
-            self.choices = self.live  # 刚才列的选项还等着他选
+            self.choices = self.live  # The previous choices are still awaiting selection.
             return self.say(L("记住了。", "Noted."))
 
         if q in FIX:
@@ -1780,7 +1781,7 @@ class Desk:
             return
         if q in TELL:
             return self.say(L("粘贴研究背景或假设，我先列方案。", "Paste your background or hypotheses and I will draft a plan first."))
-        if sum(map(_width, q)) > 160:  # 长的是背景材料，别从里面认口令
+        if sum(map(_width, q)) > 160:  # Treat long input as background material and skip command detection.
             self.chat["background"] = q[:6000]
             return self.ask(q)
         if re.fullmatch(r"(看|展开)?(论文写法|论文写法参考|完整结果)[。！]*|(show )?(the )?(paper wording|full results|suggested wording)[.!]*", q, re.I):
@@ -1818,12 +1819,12 @@ class Desk:
             return self.everything()
         try:
             self.ask(q)
-        except spss.DataChanged:  # 用户在 SPSS 里改过数据：重新读，设置不变
+        except spss.DataChanged:  # Reload data edited in SPSS while preserving settings.
             self._open(self.data, keep=True)
             self.ask(q)
 
     def again(self) -> None:
-        if self.sure:  # 没人看过反向题就不记，免得下次当成核对过
+        if self.sure:  # Leave unreviewed reverse-scoring decisions unsaved so they cannot appear verified next time.
             self.s.remember({"setup": self.setup})
         self.say(*(self.redo() if self.chat["plans"] else self.overview(offer=False)))
 
@@ -1831,7 +1832,7 @@ class Desk:
         return [x for x in self.setup.get("scales", []) if re.fullmatch(r"(量表|Scale )\d+", x["name"])]
 
     def rename(self, q: str) -> bool:
-        """量表1是焦虑，量表2是社会支持"""
+        """Scale 1 is anxiety and scale 2 is social support."""
         said = re.findall(r"量表\s*(\d+)\s*(?:就?是|叫做?|改成|改名为?)\s*([^，,；;。\s？?吗]{1,20})", q)
         said += re.findall(r"\bscale\s*(\d+)\s*(?:is called|is named|is|means|=)\s*(?:the |called )?([^，,；;。.？?]{1,40}?)(?=\s+and\s+scale|\s*[，,；;。.]|\s*$)", q, re.I)
         said = [(n, re.sub(r"量表$|\s+scale$", "", x, flags=re.I) or x) for n, x in said if not re.match(r"什么|哪|啥|(?:what|which)\b", x, re.I)]
@@ -1865,7 +1866,7 @@ class Desk:
         return True
 
     def think(self, q: str, run: tuple | None = None) -> None:
-        """交给 AI。它只说大白话，结论句、人数、依据都由程序写。"""
+        """Delegate plain-language explanations to the AI. The program supplies conclusions, sample sizes, and supporting evidence."""
         from . import agent, tools
         if ai.CHEATING.search(q):
             return self.say(ai.CHEATING_REPLY)
@@ -1874,7 +1875,7 @@ class Desk:
         box.begin(q)
         earlier = bool(self.chat["plans"])
         rules = json.dumps(self.setup, sort_keys=True)
-        # 结果句中的 r(…) 和 t(…) 给出自由度。另给每个方法的有效人数，避免拿数据行数代替。
+        # The values in r(...) and t(...) are degrees of freedom. Supply each method's valid sample size separately to avoid using the total row count.
         counts_by_step = []
         if self._recent_result():
             for completed in self.s._included(self.setup):
@@ -1909,7 +1910,7 @@ class Desk:
         finally:
             with self.turning:
                 self.listening, self.saying = None, []
-            if getattr(me, "stopped", False):  # 停的时候可能还有一项在算，等它收尾再说话
+            if getattr(me, "stopped", False):  # A step may still be running after a stop request. Wait for it to finish before responding.
                 me.quiet()
         self.told = about
         got = box.results
@@ -1921,11 +1922,11 @@ class Desk:
         changed = rules != json.dumps(self.setup, sort_keys=True)
         if counts and not (changed or got or box.wants or box.edited or box.set):
             text += counts
-        if got and all("tables" in x and not x["tables"].strip() for x in got):  # 只有图：AI 看不到，说走向就是猜
+        if got and all("tables" in x and not x["tables"].strip() for x in got):  # The AI cannot see chart-only output, so any trend description would be speculative.
             text = [x for x in (re.sub(DRIFT, "", y).strip() for y in text) if x] + [L("图我看不到，走向要你自己看。想要能写进论文的数字，就让我算相关或回归。", "I cannot see charts, so please judge the direction yourself. For numbers you can report, ask me for a correlation or regression.")]
-        if any(re.search(r"横轴|Horizontal axis", y) for x in got for y in x.get("roles", [])):  # 哪条轴是谁由程序写，AI 会说反
+        if any(re.search(r"横轴|Horizontal axis", y) for x in got for y in x.get("roles", [])):  # Identify the axes programmatically because the AI may swap them.
             text = [x for x in (re.sub(AXIS, "", y).strip() for y in text) if x]
-        if box.set and (got or not changed):  # 不然下面重算的结果里会写
+        if box.set and (got or not changed):  # Otherwise the recalculated results below will include it.
             text += ["", L("问卷里写的和我认出来的一样", "The questionnaire agrees with what I recognised") if box.set[-1][1] else L("量表改成这样了", "The scales now look like this"), *(L(f"  {x['name']}：反向题 {'、'.join(x['reverse']) or '没有'}", f"  {x['name']}: reverse-scored {', '.join(x['reverse']) or 'none'}") for x in self.setup["scales"]), L(f"  依据：“{box.set[-1][0]}”", f"  Source: “{box.set[-1][0]}”"), *([] if self.sure else [L("  对的话回“对”", "  Reply “correct” if this is right")])]
         shown_counts = set()
         for x in got:
@@ -1939,7 +1940,7 @@ class Desk:
                 else:
                     text += short
             text += [f"  {y}" for y in x.get("roles", [])]
-            # 信度和描述统计会分别用量表名、得分名指同一个量表。仅合并人数和漏答均相同的说明。
+            # Reliability and descriptive statistics may refer to one scale by its scale and score names. Merge notes only when sample sizes and missing responses both match.
             names = tuple((re.sub(r"(?:总分|均分| total score| mean score)$", "", name), n) for name, n in x["people"].items())
             key = (names, tuple(sorted(x["not_answered"].items())))
             if key not in shown_counts:
@@ -1953,10 +1954,10 @@ class Desk:
             text += ["", L(f"改好了：{f.name}", f"Changed: {f.name}"), *(L(f"  {'删掉' if not b else '加上' if not a else '改成'}：{cut(b or a)}", f"  {'Removed' if not b else 'Added' if not a else 'Now reads'}: {cut(b or a)}") for a, b in changes[:6]),
                      *([L(f"  还有 {len(changes) - 6} 处", f"  and {len(changes) - 6} more")] if len(changes) > 6 else []), L("  “改回去”可撤销", "  “change it back” undoes this")]
         if box.wants and box.wants[0] in {"word", "edit", "pack", "process", "code", "ask"} and not got and not box.edited:
-            text = []  # 程序自己会问，AI 不用再说一遍
+            text = []  # The program will ask directly, so the AI can skip the question.
         if text or not box.wants:
             self.say(*(text or [L("做好了。", "Done.")]))
-        if changed and (earlier or not got):  # 计分变了，问过的都要重算
+        if changed and (earlier or not got):  # Scoring changed. Rerun all requested analyses.
             self.stage(L("正在重新算", "Recalculating"))
             self.say(*(self.redo() if earlier else self.overview(offer=False)))
         if box.wants and box.wants[0] == "ask":
@@ -1977,14 +1978,14 @@ class Desk:
             self.request(*box.wants, L(f"接着做用户刚才要的：{q}", f"Now go on with what the user asked: {q}"))
 
     def shown_syntax(self, title: str, steps: list[dict]) -> list[str]:
-        """AI 写的语法给用户看一眼。太长的只说怎么看全部。"""
+        """Preview AI-generated syntax. For long syntax, show only how to view it in full."""
         got = next((x["syntax"] for x in steps if x["method"] == plan.FREE and plan._flat(x.get("title") or "")[:80] == title), "").strip().split("\n")
         if len(got) > 16:
             return [L(f"  语法 {len(got)} 行 · “看语法”可展开", f"  {len(got)} lines of syntax · “show the syntax” to expand")]
         return [CODE + y.rstrip() for y in got] if got != [""] else []
 
     def syntax(self) -> None:
-        """最近一次分析的完整语法，从计分开始，能直接拿去跑。"""
+        """Return the complete runnable syntax for the latest analysis, starting with scoring."""
         if not self.chat["plans"]:
             return self.say(L("还没有做过分析。", "Nothing has been analysed yet."))
         q, steps = self.chat["plans"][-1]
@@ -1993,7 +1994,7 @@ class Desk:
         self.say(L("上一次分析的完整语法", "The full syntax of the last analysis"), *(CODE + x for x in (free.named(text, name) if name else text).strip().split("\n")))
 
     def _heads(self, x: dict) -> list[str]:
-        """少了几个人、为什么，由程序说。"""
+        """Report the number of excluded participants and the reasons programmatically."""
         rows, short = self.s.profile["rows"], {n for n in x["people"].values() if n < self.s.profile["rows"]}
         if not short:
             return []
@@ -2001,7 +2002,7 @@ class Desk:
         return [L(f"  一共 {rows} 份，", f"  {rows} responses in all; ") + L("，", ", ").join(L(f"{k}用了 {n} 份", f"{n} used for {k}") if k not in {"全部", "all"} else L(f"用了 {n} 份", f"{n} used") for k, n in x["people"].items()) + (L(f"。{lost}", f". {lost}") if lost else "")]
 
     def _continued_test(self, q: str, keep: set[str]) -> dict | None:
-        """只接当前数据和计分下最近的一次独立样本比较，不从旧问题猜变量。"""
+        """Use only the latest independent-samples comparison for the current data and scoring. Never infer variables from earlier questions."""
         if not self._last_test:
             return None
         ds, chat_id, stamp, rules, previous = self._last_test
@@ -2015,7 +2016,7 @@ class Desk:
                      r"|\b(?:(?:not|never|don't) (?:keep|use|run|rerun)|ignore|explain|paired|correlat\w*|regress\w*|anova)\b", q, re.I):
             return None
 
-        # 同时提及其他分组时，简单模式只取第一个，这里需要逐个核对。
+        # Simple mode takes only the first grouping when several are mentioned. Check each one here.
         names = ai._mentions(q, self.s.profile, self.setup)
         groups = [x["key"] for x in names if x["groups"]]
         targets = [x["key"] for x in names if not x["groups"]]
@@ -2030,8 +2031,8 @@ class Desk:
         elif not _only_test_options(q):
             return None
 
-        # resolve 会补默认组序或 auto，因此先核对本轮要改变的那一项确实有指定，
-        # 再仅带入要求保留的字段，让计划校验原话与历史是否冲突。
+        # Since resolve supplies a default group order or auto, first verify that the requested change is explicit.
+        # Carry over only fields the user asked to retain so the plan can check for conflicts between the request and history.
         base = {"method": "ttest", "group": group, "targets": scores}
         asked, = plan.retain_contrast(self.s.ds, self.setup, [base], q)
         if "row" not in keep and asked.get("row") not in {"welch", "pooled"}:
@@ -2070,7 +2071,7 @@ class Desk:
             if trouble:
                 raise ai.AIError(trouble)
             r = self.s.ask(d)
-        except ai.AIError as e:  # 没网或额度用完也要能用
+        except ai.AIError as e:  # Keep the assistant usable offline or after the quota runs out.
             online, self.s.config = self.s.config, ai.Config()
             try:
                 r = self.s.ask(d)
@@ -2079,7 +2080,7 @@ class Desk:
             off = L(f"（{str(e).rstrip('。')}，这次用的是简单模式，只听得懂常见问法。）", f"({str(e).rstrip('。.')}. This answer used the simple mode, which only understands common questions.)")
         text = [r["reply"]]
         nameless = self.nameless()
-        if not r["steps"] and nameless and not re.search("显著|signific", q, re.I):  # 没听懂多半是因为量表还没有名字
+        if not r["steps"] and nameless and not re.search("显著|signific", q, re.I):  # Unnamed scales are a common reason a request cannot be interpreted.
             text += ["", L("这份文件里没写每个量表叫什么，我对不上名字。", "This file does not say what each scale is called, so I cannot match the names."), L(f"告诉我名字就行，例如“{nameless[0]['name']}是焦虑”。", f"Tell me the names, for example “{nameless[0]['name']} is anxiety”.")]
         if r["steps"]:
             steps = self.s.plans[r["id"]]["steps"]
@@ -2088,10 +2089,10 @@ class Desk:
         self.say(*text, *([off] if off else []))
         self.history += [{"role": "user", "content": q}, {"role": "assistant", "content": r["reply"]}]
 
-    # ---------- Word 和复现包：会多出文件，先问一声 ----------
+    # ---------- Word and reproduction packages create files, so ask first ----------
 
     def ways(self, title: str, options: list[tuple], more: list[str] = ()) -> None:
-        """问用户怎么办。每个选项是（显示的字，要做的事）；“可以”等于第一个，“不用”等于最后一个。"""
+        """Ask the user to choose from pairs of display text and action. An affirmative selects the first option and a refusal selects the last."""
         def once(f):
             def go():
                 self.offer, self.asked = [], []
@@ -2108,7 +2109,7 @@ class Desk:
         return self.file.parent if self.data.get("path") else Path.home() / "Documents"
 
     def mine(self) -> Path | None:
-        """这次聊天写过的、还在的那份报告。"""
+        """Return the report written during this chat if it still exists."""
         f = Path(self.chat.get("report", {}).get("path") or "/")
         return f if f.is_file() else None
 
@@ -2117,7 +2118,7 @@ class Desk:
             raise DataError(L("还没有做过分析，没有东西可写。先问一个问题，比如：", "Nothing has been analysed yet, so there is nothing to write. Ask a question first, for example: ") + [*self._examples(), L("样本的基本情况", "Describe the sample")][0])
 
     def report(self, asked: bool = True) -> None:
-        """asked：用户亲口要的。已经有一份的话，问是更新还是另存，免得越攒越多。"""
+        """asked indicates an explicit request. If a report exists, offer to update it or save a copy to avoid accumulating files."""
         self.something()
         old, by = self.mine(), self.chat.get("report", {}).get("sha")
         if old:
@@ -2129,7 +2130,7 @@ class Desk:
         self.write()
 
     def write(self, target: Path | None = None) -> None:
-        """写成 Word，放在数据旁边。接着上次聊的，先把上次问过的分析补上。"""
+        """Save the Word report alongside the data. In a resumed chat, first run any outstanding analyses from the previous session."""
         self.stage(L("正在写 Word", "Writing the Word file"))
         self.something()
         self.catch_up()
@@ -2137,7 +2138,7 @@ class Desk:
         folder, k, new = self.folder(), 2, target
         if not new:
             new = folder / name
-            while new.exists():  # 不盖掉别的文件
+            while new.exists():  # Avoid overwriting unrelated files.
                 new, k = folder / f"{Path(name).stem}{k}.docx", k + 1
         if target:
             word.save(new, body, self.home / "word")
@@ -2151,7 +2152,7 @@ class Desk:
                  *([L("想改哪里，直接告诉我，比如：把标题改成……", "To change something in it, just tell me, for example: change the title to …")] if self.brain else []))
 
     def confirm_edit(self, f: Path, before: str, body: bytes, changes: list[tuple[str, str]]) -> None:
-        """阅读文档不代表可以改写。只有点头后才保存预览的版本。"""
+        """Permission to read a document does not authorize edits. Save the previewed version only after approval."""
         def apply():
             if (f.parent != self.folder().resolve() or f.resolve() != f
                     or not f.is_file() or word.sha(f) != before):
@@ -2173,7 +2174,7 @@ class Desk:
                   [(L("保存修改", "Save changes"), apply), (L("取消", "Cancel"), self.no)], preview)
 
     def put_back(self) -> None:
-        """Word 退回上次改之前。"""
+        """Restore the Word document to its state before the last edit."""
         f = Path(self.chat.get("edited") or (self.mine() or "/"))
         if not f.is_file() or not word.restore(f, self.home / "word"):
             return self.say(L("没有可以改回去的 Word。", "There is no Word file to change back."))
@@ -2182,7 +2183,7 @@ class Desk:
         self.say(L(f"{f.name} 改回去了。", f"{f.name} is back to how it was."))
 
     def catch_up(self) -> None:
-        """接着上次聊的：把以前问过、这次还没跑过的补上，报告和复现包才是全的。"""
+        """In a resumed chat, run previously requested analyses missing from this session to complete the report and reproduction package."""
         if warning := self._contrast_warning():
             raise plan.PlanError(warning)
         done = [[r["question"][:200], r["steps"]] for r in self.s._included(self.setup)]
@@ -2190,7 +2191,7 @@ class Desk:
             if [q, steps] not in done:
                 try:
                     self.s.run({"id": self.s.prepare(q, self.setup, steps, 99)["id"], "setup": self.setup})
-                except plan.PlanError:  # 量表改过，那一步做不了了
+                except plan.PlanError:  # Scale changes made this step infeasible.
                     pass
 
     def pack(self) -> None:
@@ -2211,7 +2212,7 @@ class Desk:
         self.confirm_code(mine, lambda: self.code(question, steps))
 
     def confirm_code(self, mine: list[dict], run) -> None:
-        """SPSS 没有现成的功能，AI 想自己写代码：说清楚为什么、写了什么，同意了才跑。"""
+        """When SPSS lacks a built-in operation, explain why custom AI-generated code is needed and what it does. Run it only after approval."""
         code = [y for s in mine for y in ["", *(CODE + z.rstrip() for z in s["syntax"].strip().split("\n"))]]
         self.ways(L("要运行 AI 自己写的代码吗？SPSS 没有现成的功能。", "Run code written by the AI? SPSS has no built-in feature for this."),
                   [(L("运行", "Yes"), run), (L("不用", "No"), lambda: self.say(L("好，不运行。", "OK, not running it.")))],
@@ -2220,7 +2221,7 @@ class Desk:
     def code(self, question: str, steps: list[dict]) -> None:
         self.think(L(f"同意用这段代码：{question}", f"I agree to this code: {question}"), (question, steps))
 
-    # ---------- PROCESS：用到才装 ----------
+    # ---------- Install PROCESS on demand ----------
 
     def get_process(self, then: str = "") -> None:
         if process.ready():
@@ -2247,7 +2248,7 @@ class Desk:
 
 
 class Brain:
-    """要用的时候才把 AI 叫起来；设置改了就换一个。"""
+    """Initialize the AI on demand and replace it when settings change."""
 
     def __init__(self, home: Path):
         self.home, self.live = home, None
@@ -2274,24 +2275,24 @@ class Brain:
             self.live = None
 
 
-# ---------- 连接 SPSS ----------
+# ---------- SPSS connection ----------
 
 class Window:
-    """只给我们自己的“AI Assistant”窗口发按键，不抢焦点，也不会落到别的窗口。
+    """Send keystrokes only to our AI Assistant window without stealing focus or typing into another window.
 
-    只有它在最前面时才送按键。最前面是 SPSS 的别的窗口时，送给它的按键会落到那个窗口里，数据可能被改掉；
-    最前面是别的程序时它不理按键。假装“你被点到了”它会收，但有时会真的跳到最前面，抢走用户的焦点。
+    Send keys only while this window is in the foreground. Another foreground SPSS window could receive them and change data.
+    SPSS ignores keys when another application is active. Simulating activation can make SPSS accept keys but may also bring it to the foreground and steal focus.
     """
     mouse = (0, 0)
     TITLE = re.compile(r"^\*?AI Assistant\.sps - IBM SPSS")
-    BORROW = False      # 最前面是 SPSS 的别的窗口时，借一下焦点把光标放进输入框再还回去。真机上试过没问题才能打开
+    BORROW = False      # Temporarily borrow focus from another SPSS window to position the caret, then restore it. Enable only after testing on a real machine.
     WAKE = ((6, 1, 0), (7, 0, 0))
-    SETTLE = 0.1        # 叫醒以后等多久才收按键
-    lines = 1           # 忙的时候窗口一共几行
-    touched = False     # 用户在这个窗口里点过或打过字
+    SETTLE = 0.1        # Delay after activation before the window accepts keys
+    lines = 1           # Total window line count while busy
+    touched = False     # User click or typing activity in this window
     unsure = False
-    sent = 0.0          # 上次送按键是什么时候
-    last = 0            # 上次看到的用户输入是什么时候
+    sent = 0.0          # Time of the last simulated keystroke
+    last = 0            # Time of the last observed user input
 
     def _find(self) -> int:
         targets = dock.find_windows(self.TITLE)
@@ -2311,17 +2312,17 @@ class Window:
         return [(0x100, vk, lp), *([(0x102, 8, lp)] if vk == 8 else []), (0x101, vk, lp | 3 << 30)]
 
     def _last(self, lines: int) -> list[tuple[int, int, int]]:
-        """SPSS 每次写完都把光标放回开头，所以要翻到最后一行。"""
+        """Scroll to the last line because SPSS resets the caret to the start after every write."""
         return self._key(0x22) * (lines // 8 + 2)
 
     def front(self) -> bool:
         h = self._find()
         return bool(h and dock.user32.GetForegroundWindow() == h)
 
-    # ---- 现在能不能送按键
+    # ---- Keystroke availability
 
     def _where(self) -> str:
-        """最前面是谁：ours 我们的窗口，spss SPSS 的别的窗口，box SPSS 开着对话框，away 别的程序，none 我们的窗口不在或缩小了。"""
+        """Classify foreground state. ours means our window, spss another SPSS window, box an open SPSS dialog, away another application, and none a missing or minimized assistant window."""
         h, top = self._find(), dock.user32.GetForegroundWindow()
         if not h or dock.user32.IsIconic(h):
             return "none"
@@ -2332,11 +2333,11 @@ class Window:
         return "spss" if top and owner(top) == owner(h) else "away"
 
     def ready(self) -> bool:
-        """能不能一个字一个字地打。"""
+        """Check whether character-by-character typing is available."""
         return self._where() == "ours"
 
     def rest(self) -> None:
-        """刚送的按键走完了再写窗口。"""
+        """Wait for pending keystrokes to finish before writing to the window."""
         left = self.sent + 0.12 - time.monotonic()
         if left > 0:
             time.sleep(left)
@@ -2345,7 +2346,7 @@ class Window:
         return time.monotonic() - self.sent < 1
 
     def _send(self, keys: list[tuple[int, int, int]]) -> bool:
-        """送一串按键。False 是没送成，过会儿再试。"""
+        """Send a sequence of keystrokes. False indicates failure and calls for a later retry."""
         if self._where() == "ours":
             self._post(*keys)
             return True
@@ -2354,16 +2355,16 @@ class Window:
         h, top, then = self._find(), dock.user32.GetForegroundWindow(), self._last_input()
         self._post(*self.WAKE, to=h)
         time.sleep(self.SETTLE)
-        fine = self._last_input() == then  # 等的时候用户动了就算了
+        fine = self._last_input() == then  # Abort if the user intervenes while waiting.
         if fine:
             self._post(*keys, to=h)
             time.sleep(0.05)
-        if dock.user32.GetForegroundWindow() in {top, h}:  # 用户自己换了窗口就别再换回去
+        if dock.user32.GetForegroundWindow() in {top, h}:  # Respect a window switch by the user and leave focus there.
             self._post(*self.WAKE, to=top)
         return fine
 
     def sink(self, lines: int) -> None:
-        """窗口在后面时滚到底。用的是滚轮：不抢焦点、不动光标，落到哪里都改不了数据。"""
+        """Scroll a background window to the bottom using the mouse wheel. This preserves focus and caret position and cannot edit data even if misdirected."""
         h = self._find()
         if not h or dock.user32.IsIconic(h):
             return
@@ -2373,28 +2374,29 @@ class Window:
             POST(h, 0x20A, (-120 * 100 & 0xFFFF) << 16, at)
 
     def rise(self) -> None:
-        """用户自己要换到这个窗口，把它放到前面。"""
+        """Bring this window forward at the user's request."""
         h = self._find()
         if h:
             dock.user32.SetForegroundWindow(h)
 
-    # ---- 光标
+    # ---- Caret
 
     def box(self, lines: int, below: int = 1) -> bool:
-        """光标放进输入框的末尾。下面还有一条线、below 行说明和一个空行。"""
+        """Move the caret to the end of the input field. A rule, below lines of help text, and a blank line follow it."""
         return self._send([*self._last(lines), *(self._key(0x26) * (below + 2)), *self._key(0x23)])
 
     def _busy_line(self, lines: int) -> list[tuple[int, int, int]]:
         return [*self._last(lines), *self._key(0x26), *self._key(0x24)]
 
     def home(self, lines: int) -> bool:
-        """光标放在“正在算”那行开头，加载符号在那里转。"""
+        """Position the caret at the start of the calculation status line for the spinner."""
         self.lines = lines
         return self._send(self._busy_line(lines))
 
     def spin(self, sign: str, again: bool) -> bool:
-        """只动这一行最前面那个符号，再回到行尾：用户趁忙打的字都接在行尾，不会被擦掉。
-        每次都从最底下重新数过去，用户点到哪里都不会写错行。返回符号写上了没有。"""
+        """Update only the leading spinner character and return to the line end to preserve input appended while busy.
+        Count from the bottom each time so clicks cannot redirect the write. Return whether the spinner was written.
+        """
         self._watch()
         if self.touched or self.unsure or self.typing() or not self.ready():
             return False
@@ -2402,8 +2404,9 @@ class Window:
         return True
 
     def pour(self, lines: int, up: int, todo: list[tuple[str | int, float]], stop, esc: bool, beat) -> tuple[int, str]:
-        """从倒数第 up 行（最后一行是 0）的末尾开始，把 todo 一个一个送进去。返回送了几个，以及为什么停：
-        done 送完了，stop 有别的事，hands 用户动手了，lost 窗口现在不收按键。"""
+        """Send todo one character at a time from the end of the line up lines above the bottom (zero-based). Return the count sent and the stop reason.
+        done means complete, stop means other work is pending, hands means user activity, and lost means the window no longer accepts keys.
+        """
         if not self.ready():
             return 0, "lost"
         self._post(*self._last(lines), *(self._key(0x26) * up), *self._key(0x23))
@@ -2416,7 +2419,7 @@ class Window:
             time.sleep(flow.STEP)
             beat()
             now = time.monotonic() - begun
-            self._watch(quiet=now < 0.25)  # 刚才那个回车键抬起来，不算又动手
+            self._watch(quiet=now < 0.25)  # Ignore the release of the preceding Enter key as new activity.
             if stop():
                 why = "stop"
             elif self.touched or esc and self.escaped():
@@ -2434,7 +2437,7 @@ class Window:
                 self._post(*batch)
         return n, why
 
-    # ---- 用户在做什么。只看有没有按，不看按了什么；唯一认得的键是 Esc
+    # ---- Detect key activity without identifying keys except Esc
 
     def _last_input(self) -> int:
         class Last(ctypes.Structure):
@@ -2449,14 +2452,14 @@ class Window:
         return at.x, at.y
 
     def _down(self, key: int) -> int:
-        """只用来问鼠标左键和 Esc。"""
+        """Query only the left mouse button and Esc."""
         return dock.user32.GetAsyncKeyState(key)
 
     def _idle(self) -> int:
         return (ctypes.windll.kernel32.GetTickCount() - self._last_input()) & 0xFFFFFFFF
 
     def _watch(self, quiet: bool = False) -> None:
-        """用户在我们的窗口里点了或打了字，就记下来。鼠标动了的话分不清有没有同时打字，记成 unsure，要看过窗口才知道。"""
+        """Record clicks or typing in our window. Mouse movement can mask simultaneous typing, so mark it unsure until the window is checked."""
         at, now = self._mouse(), self._last_input()
         moved, self.spot = at != getattr(self, "spot", at), at
         new, self.last = now != self.last, now
@@ -2468,7 +2471,7 @@ class Window:
             self.unsure = True
 
     def escaped(self) -> bool:
-        """上次问过以后，用户有没有在 SPSS 里按过 Esc。关对话框的那一下不算。"""
+        """Check for Esc in SPSS since the last poll, excluding presses that dismissed a dialog."""
         state = self._down(0x1B)
         held, self.held = bool(state & 0x8000), getattr(self, "held", False)
         hit = bool(state & 1) or held and not self.held
@@ -2476,21 +2479,21 @@ class Window:
         return hit and self._where() in {"ours", "spss"}
 
     def typing(self) -> bool:
-        """用户刚按过键（可能正在用输入法拼字），先别动光标。只看有没有按，不看按了什么。"""
+        """Defer caret movement after keyboard activity because the user may be composing text with an IME. Detect activity only, without identifying keys."""
         at = self._mouse()
         moved, self.mouse = at != self.mouse, at
         return self._idle() < 1500 and not moved and self.front()
 
 
 def owner(hwnd: int) -> int:
-    """这个窗口是哪个进程的。"""
+    """Identify the process that owns this window."""
     pid = wintypes.DWORD()
     ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
     return pid.value
 
 
 def dialogs(pid: int) -> list[int]:
-    """SPSS 现在开着哪些对话框。"""
+    """List currently open SPSS dialogs."""
     out, name = [], ctypes.create_unicode_buffer(32)
 
     @dock.ENUM
@@ -2504,16 +2507,16 @@ def dialogs(pid: int) -> list[int]:
     return out
 
 
-IME_CHAR = 0x286  # Java 界面只收输入法送来的字符
+IME_CHAR = 0x286  # The Java UI accepts only characters sent through the input method.
 POST = ctypes.WinDLL("user32").PostMessageW
 POST.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
 
 
 class Bridge:
-    """用 SPSS 自带的 Python 开一个常驻进程，一行请求一行回复。"""
+    """Start a persistent process with the Python bundled with SPSS. Each request and response occupies one line."""
 
-    one = threading.RLock()  # 流式输出、工具和加载符号在不同线程里，一次只许一个跟 SPSS 说话
-    wait: float | None = None  # 最多等几秒，None 是一直等
+    one = threading.RLock()  # Streaming, tools, and the spinner run on separate threads. Allow only one thread at a time to communicate with SPSS.
+    wait: float | None = None  # Timeout in seconds, or None to wait indefinitely
 
     def __init__(self, home: Path, sheet: Path):
         self.dir = tempfile.TemporaryDirectory(prefix="statside-", ignore_cleanup_errors=True)
@@ -2526,7 +2529,7 @@ class Bridge:
                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
         self.answers: queue.Queue = queue.Queue()
         threading.Thread(target=self._listen, daemon=True).start()
-        self.wait = 60  # 第一次连不上要说出来，不能让窗口看着像活的
+        self.wait = 60  # Report an initial connection failure so the window cannot appear operational.
         try:
             self(op="state", data=False)
         except ConnectionError:
@@ -2558,7 +2561,7 @@ class Bridge:
                 try:
                     out = self.answers.get(timeout=5)
                     break
-                except queue.Empty:  # 用户开着对话框，或者 SPSS 在忙，都要等；只有 SPSS 真的没了才算断
+                except queue.Empty:  # Wait while a dialog is open or SPSS is busy. Treat the connection as lost only when SPSS is gone.
                     if self.p.poll() is not None or not spss.home() or (self.wait and time.monotonic() - begun > self.wait):
                         out = None
                         break
@@ -2581,7 +2584,7 @@ class Bridge:
 
 
 class Inside(Bridge):
-    """SPSS 29 到 31.0.1 用的：由 SPSS 里的一行语法把 worker 叫起来，它反过来连我们。要用户按一次运行。"""
+    """For SPSS 29 through 31.0.1, the user runs one line of syntax once to start a worker that connects back to us."""
 
     def __init__(self, home: Path, sheet: Path):
         if not spss.launcher(home):
@@ -2636,7 +2639,7 @@ class Inside(Bridge):
 
 
 class _Line:
-    """让一条网络连接看起来像一个进程，上面的收发就不用写两遍。"""
+    """Wrap a network connection as a process to reuse the send and receive logic above."""
 
     def __init__(self, f):
         self.stdin = self.stdout = f
@@ -2651,7 +2654,7 @@ def connect_to(home: Path, sheet: Path) -> Bridge:
     try:
         return Bridge(home, sheet)
     except spss.Manual:
-        if home not in spss._manual:  # 不是“另开一个看不见的”那种毛病
+        if home not in spss._manual:  # This is a different issue from launching a separate hidden instance.
             raise
         return Inside(home, sheet)
 
@@ -2665,7 +2668,7 @@ def no_python(home: Path) -> str:
 
 
 def find_spss() -> Path | None:
-    """用户先打开 SPSS。助手只连接已经打开的会话。"""
+    """The user must open SPSS first. The assistant connects only to an existing session."""
     return spss.home()
 
 
@@ -2683,7 +2686,7 @@ def agent_near(folder: Path):
 
 
 def ask_for(home: Path, term: bool) -> None:
-    """只有明确指定界面的命令才切换已打开的会话。"""
+    """Switch interfaces in an open session only when a command explicitly specifies one."""
     home.mkdir(parents=True, exist_ok=True)
     (home / "view").write_text("terminal" if term else "editor", encoding="ascii")
 
@@ -2704,7 +2707,7 @@ def hand_over(home: Path, file: Path) -> None:
 
 
 def handed(home: Path) -> Path | None:
-    """又双击了一个数据文件时留的话。一分钟以前的不算。"""
+    """Read the request left by another double-click on a data file. Ignore requests older than one minute."""
     note = home / "open"
     try:
         fresh, file = time.time() - note.stat().st_mtime < 60, Path(note.read_text(encoding="utf-8"))
@@ -2715,7 +2718,7 @@ def handed(home: Path) -> Path | None:
 
 
 def as_sav(file: Path) -> Path:
-    """SPSS 双击打不开的表格先转成 .sav，放在程序自己的文件夹里，不往用户的文件夹塞东西。"""
+    """Convert spreadsheets that SPSS cannot open by double-clicking to .sav in the application's own folder to keep user folders clear."""
     if file.suffix.lower() in {".sav", ".zsav"}:
         return file
     file = file.resolve()
@@ -2731,7 +2734,7 @@ def as_sav(file: Path) -> Path:
 
 
 def origin(path) -> Path:
-    """由表格转成的，返回原来那个表格；别的就是它自己。"""
+    """Return the source spreadsheet for converted files or the file itself otherwise."""
     p = Path(path)
     if p.parent.parent == DEFAULT.parent / "data":
         try:
@@ -2746,14 +2749,14 @@ def tell(text: str) -> None:
 
 
 def remove_later(folder: Path, tries: int = 30) -> subprocess.Popen:
-    """每秒删一次，删掉为止：程序还没退完时删不掉。"""
-    system = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"  # 写全路径，免得找到别的同名程序
+    """Retry deletion every second until it succeeds. Files may remain locked until the program exits."""
+    system = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"  # Use the full path to avoid running a different program with the same name.
     return subprocess.Popen(f'"{system / "cmd.exe"}" /d /s /c "for /l %i in (1,1,{tries}) do @if exist "{folder}" ("{system / "PING.EXE"}" -n 2 127.0.0.1 >nul & rmdir /s /q "{folder}")"',
                             cwd=folder.parent, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
 
 
 def clear_history(home: Path) -> None:
-    """只清理会话、密钥和助手状态。保留数据、Word 备份和本机宏。"""
+    """Remove only sessions, keys, and assistant state. Preserve data, Word backups, and local macros."""
     for name in ("chats", "ai", "inside", "ai.json", "ai.json.tmp", "language", "open", "errors.txt",
                  "alive", "window", "font-size", "view", "remembered.json", "AI Assistant.sps"):
         f = home / name
@@ -2766,7 +2769,7 @@ def clear_history(home: Path) -> None:
 
 
 def uninstall() -> None:
-    """从“设置 > 应用”里点卸载会到这里。聊天和 Key 要不要一起删，问一句。"""
+    """Handle uninstallation from Settings > Apps. Ask whether to remove chats and the key as well."""
     import winreg
     from .find import places
     from .install_layout import replaceable
@@ -2801,7 +2804,7 @@ def uninstall() -> None:
     except OSError:
         pass
     tell(L("已经卸载。SPSS 的显示设置也还原了。", "Uninstalled. The SPSS display settings are back to how they were."))
-    remove_later(here)  # 等本进程退出后再移除已核对的安装目录。
+    remove_later(here)  # Wait for this process to exit before removing the verified installation directory.
 
 
 def main() -> None:
@@ -2828,7 +2831,7 @@ def main() -> None:
                      else L("下次打开 SPSS 即可运行 STATSIDE.", "Run STATSIDE. next time you open SPSS."))
     if sys.argv[1:] == ["--uninstall"]:
         return uninstall()
-    if sys.argv[1:] == ["--ready"]:  # 刚装好：告诉 SPSS 有这个命令了，不打开自己
+    if sys.argv[1:] == ["--ready"]:  # After installation, register the command with SPSS without launching the assistant.
         return sys.exit(0 if calling.tell_spss() else 3)
     if sys.argv[1:] == ["--style-editor"]:
         if spss.home():
@@ -2836,11 +2839,11 @@ def main() -> None:
         if not look.tidy():
             return tell(L("没有找到 SPSS 的偏好设置。请先启动一次 SPSS。", "No SPSS preferences found. Start SPSS once first."))
         return tell(L("已为当前用户设置语法编辑器，保留了已有的自定义项。用 statside --undo 可撤销。", "Set editor preferences, preserving your custom settings. Use statside --undo to restore."))
-    if sys.argv[1:] == ["--undo"]:  # 不用了：把 SPSS 的显示设置还原
+    if sys.argv[1:] == ["--undo"]:  # Restore SPSS display settings when the assistant is no longer in use.
         look.undo()
         return tell(L("已撤销助手设置的显示选项。重启 SPSS 后生效。", "Restored the editor settings managed by StatSide. Restart SPSS for changes to take effect."))
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    k32.SetDllDirectoryW(None)  # 打包后的 exe 会把自己的库路径传给 SPSS，先清掉
+    k32.SetDllDirectoryW(None)  # Clear the packaged executable's library path before SPSS inherits it.
     if getattr(sys, "frozen", False):
         calling.put()
     args = sys.argv[1:]
@@ -2858,7 +2861,7 @@ def main() -> None:
     running = not only.take(wait=0)
     if file:
         hand_over(DEFAULT.parent, file)
-    if running:  # 已经开着一个助手，它会接手
+    if running:  # The running assistant will handle the request.
         there = lambda: dock.find_windows(re.compile(rf"{Window.TITLE.pattern}|^{TERMINAL}$"))[:1]
         if not args and view != "choose":
             ask_for(DEFAULT.parent, view == "terminal")
@@ -2869,7 +2872,7 @@ def main() -> None:
                 return tell(L("已有助手暂未响应。请先检查原窗口，关闭助手后再试。",
                               "StatSide is not responding yet. Check the existing window and close the assistant before trying again."))
             return
-    wanted(DEFAULT.parent)  # 新会话只采用本次命令，忽略上次退出时未送达的切换请求
+    wanted(DEFAULT.parent)  # Use only the current command for a new session. Ignore undelivered switch requests from the previous shutdown.
     only.beat()
     desk, bridge, brain = None, None, Brain(DEFAULT.parent)
     try:
@@ -2896,11 +2899,11 @@ def main() -> None:
                 desk.oops(e)
                 if bad > 5:
                     return tell(L(f"出了点问题，助手先关了。记录在 {DEFAULT.parent / 'errors.txt'}", f"Something went wrong and the assistant has closed. Details are in {DEFAULT.parent / 'errors.txt'}"))
-            time.sleep(0.25 if desk.key == desk.seen else 0.5)  # 数据刚换，多等一下再动
+            time.sleep(0.25 if desk.key == desk.seen else 0.5)  # Allow extra time for a dataset switch to settle.
     except spss.Manual as e:
         tell(str(e))
     except ConnectionError:
-        pass  # 用户关了 SPSS，跟着退出
+        pass  # Exit when the user closes SPSS.
     finally:
         brain.close()
         if desk:

@@ -1,4 +1,4 @@
-"""同一程序用英语从头走一遍。会话内换语言见 test_language.py。"""
+"""Exercise the application end to end in English. See test_language.py for language changes within a session."""
 
 import io
 import os
@@ -35,7 +35,7 @@ else:
         d.tick(), d.tick()
         yield d, f
         left = {x[max(0, m.start() - 30):m.end() + 30] for x in f.seen for m in [ZH.search(re.sub(r"next to your data:[^─]*|\(中文也行\)", "", x))] if m}
-        assert not left  # 哪一屏都不能冒出中文
+        assert not left  # No screen should display Chinese text.
 
     @pytest.fixture
     def smart(me, tmp_path):
@@ -85,7 +85,7 @@ else:
         ask(d, f, "run everything")
         for q in ("make a replication package", "install PROCESS", "write the report", "write the report", "show the syntax"):
             out = ask(d, f, q).split("▌ You " + q)[-1]
-            out = re.sub(r"(It is next to your data:)(?:(?!\n\n)[\s\S])*", r"\1", out)  # 这台电脑的文件夹名可能是中文
+            out = re.sub(r"(It is next to your data:)(?:(?!\n\n)[\s\S])*", r"\1", out)  # Local directory names may contain Chinese characters.
             assert not ZH.search(out), out
             if q == "install PROCESS":
                 assert "Agree and download" in out and "4 MB" in out
@@ -123,7 +123,7 @@ else:
         d.brain.script = [reads]
         out = ask(d, f, "2")
         assert "▌ You yes" in out and "“Items 3 and 7 are reverse-scored.”" in out
-        assert "57" not in out and "That is all." in out  # 编出来的数字只删那一句
+        assert "57" not in out and "That is all." in out  # Remove only the sentence containing fabricated numbers.
         assert "Paste your background" in ask(d, f, "Let me describe my research")
 
         def plans(box):

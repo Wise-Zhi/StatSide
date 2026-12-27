@@ -1,4 +1,4 @@
-"""把清理、运行、报告串起来走一遍。SPSS 换成录好的真实输出。"""
+"""Test cleaning, analysis and reporting together using recorded output from a real SPSS run."""
 
 import io
 import re
@@ -18,7 +18,7 @@ ASK = "男生和女生的焦虑有差别吗"
 
 
 def dirty(tmp_path) -> bytes:
-    """在模拟问卷里混进 3 份全选 3 的，再加 1 个 3 岁。"""
+    """Add three simulated respondents who chose 3 for every item and one aged 3."""
     df, meta = pyreadstat.read_sav(str(make_sample.HERE / "焦虑问卷_模拟.sav"))
     df.loc[[10, 20, 30], [f"Q{i}" for i in range(1, 23)]] = 3
     df.loc[40, "age"] = 3
@@ -59,7 +59,7 @@ def test_report_only_claims_used_missing_codes(live, monkeypatch):
     s.run({"id": r["id"]})
     assert "MISSING VALUES age " not in ran[0]
     assert "年龄的 999" not in words(s.report({"setup": setup})[1])
-    # 同一份报告新增涉及年龄的分析后，说明和语法中都需要有这条记录。
+    # When an age analysis is added to the same report, include this record in both the explanation and the syntax.
     monkeypatch.setattr(spss, "run", lambda syntax, link: (ROOT / "tests/spss27/sav_descriptives.xml").read_bytes())
     r = s.prepare("描述统计", setup, [{"method": "descriptives", "targets": ["gender", "age", "S1"]}])
     s.run({"id": r["id"]})
@@ -83,7 +83,7 @@ def test_clean_run_report(live):
     assert name == "问卷 分析报告.docx"
     assert str(326 - n) in text and "看过结果" not in text
     t = re.search(r"t\(\d+\) = [−\d.]+", s.done[r["id"]]["result"]["steps"][0]["lines"][0]).group()
-    flat = lambda x: re.sub(r"\s", "", x)  # 报告里用的是不换行空格
+    flat = lambda x: re.sub(r"\s", "", x)  # The report uses nonbreaking spaces.
     assert flat(t) in flat(text)
 
 
@@ -94,10 +94,10 @@ def test_changing_rules_after_seeing_results_is_recorded(live, tmp_path):
     later = setup | {"clean": [{"id": "same", "value": None}]}
     b = s.ask({"question": ASK, "setup": later})
     assert s.audit({"setup": later})["report"] == {"count": 0, "skipped": 1}
-    assert s.run({"id": b["id"]})["report"] == {"count": 1, "skipped": 1}  # 旧标准算的不混进来
-    assert s.run({"id": a["id"], "setup": later})["report"] == {"count": 1, "skipped": 1}  # 旧问题再点运行，也不算新标准的
+    assert s.run({"id": b["id"]})["report"] == {"count": 1, "skipped": 1}  # Exclude results computed under the old criteria.
+    assert s.run({"id": a["id"], "setup": later})["report"] == {"count": 1, "skipped": 1}  # Rerunning an old question still does not count toward the new criteria.
     assert "看过结果" in words(s.report({"setup": later})[1])
-    # 重新读取同一份数据也不能把记录洗掉
+    # Reloading the same data must preserve the record.
     s.open("问卷.sav", dirty(tmp_path), {"path": "", "name": "数据集1", "cases": 326, "variables": 26})
     c = s.ask({"question": ASK, "setup": later})
     s.run({"id": c["id"]})
@@ -122,7 +122,7 @@ def test_model_never_sees_who_was_flagged(live):
 def test_stops_when_spss_ignored_the_exclusion(live, monkeypatch):
     s, setup, _ = live
     setup["clean"] = [{"id": "same", "value": None}]
-    monkeypatch.setattr(spss, "run", lambda *_: (ROOT / "tests/spss27/sav_chisq.xml").read_bytes())  # 这份输出是 326 人的
+    monkeypatch.setattr(spss, "run", lambda *_: (ROOT / "tests/spss27/sav_chisq.xml").read_bytes())  # This output covers 326 respondents.
     r = s.ask({"question": "性别和年级有关系吗", "setup": setup})
     with pytest.raises(DataError, match="剔除没有生效"):
         s.run({"id": r["id"], "setup": setup})

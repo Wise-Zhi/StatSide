@@ -1,4 +1,4 @@
-"""安装只注册命令，第一次交互始终由用户在 SPSS 内发起。"""
+"""Installation only registers the command. The user always initiates the first interaction inside SPSS."""
 import sys
 from types import SimpleNamespace
 import xml.etree.ElementTree as ET

@@ -1,4 +1,4 @@
-"""打包：python build_exe.py [文件夹]。先打成一个文件夹（启动快），再装进一个双击就装的安装程序。"""
+"""Run python build_exe.py [directory]. Build a single-folder distribution for fast startup, then wrap it in a double-click installer."""
 
 import hashlib
 import shutil
@@ -16,7 +16,7 @@ SKIP = ("webview", "clr", "matplotlib", "PIL", "pytest", "pyarrow", "IPython")
 
 
 def notices(folder: Path) -> None:
-    """随离线安装包保留解释器、运行时和依赖自带的版权与许可文本。"""
+    """Include the original copyright and license notices for the interpreter, runtime, and dependencies in the offline installer."""
     lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
     packages = {p["name"]: p for p in lock["package"]}
     pending, runtime = ["statside"], set()

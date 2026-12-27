@@ -52,7 +52,7 @@ def test_brings_running_one_front(menu, tmp_path):
 
 
 def test_window_title_matches_app():
-    """标题改了，菜单就会每次都开新的一个。"""
+    """A title mismatch causes the menu to open a new window every time."""
     app = (SCRIPT.parents[1] / "src" / "statside" / "app.py").read_text("utf-8")
     assert 'create_window("统计侧边栏"' in app and 'TITLE = "统计侧边栏"' in SCRIPT.read_text("utf-8")
 

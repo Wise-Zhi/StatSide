@@ -1,6 +1,6 @@
-"""在本机找数据文件：给路径、给文件夹名、给文件名都行，什么都不给就列最近的。
+"""Find local data files by path, folder name, or filename. With no criteria, list recent files.
 
-只看文件名和修改时间，不打开文件，也不联网。
+Check only names and modification times. Never open files or access the network.
 """
 
 from __future__ import annotations
@@ -24,12 +24,12 @@ SKIP = {"windows", "program files", "program files (x86)", "programdata", "appda
         "site-packages", "venv", "$recycle.bin", "system volume information"}
 CHAT = {"wechat files": "微信", "xwechat_files": "微信", "tencent files": "QQ", "wxwork": "企业微信"}
 DRIVE = re.compile(r"(?<![A-Za-z])[A-Za-z]\s*[:：]\s*[\\/、￥]|\\\\[^\\\s]|%\w+%[\\/]|~[\\/]")
-# 名字后面跟着的闲话，比如“……\论文 里的数据，帮我分析”
+# Trailing prose after a name, such as a request to analyze data in the named folder.
 TALK = re.compile(r"[\s，。,.!！?？;；、”’\"')）]*(?:$|(?:这个|那个)?(?:里|下|中|内|的|这|那|文件夹|目录|文件|数据|帮|请|麻烦|分析|打开|看|跑|算|有|吗|吧|谢谢)[^\\/]*$|(?<=[\s,.;])(?:and|please|files?|folder|then|for|to|is|has|in|can|could|analy[sz]e|help|thanks)\b[^\\/]*$)")
 
 
 def norm(s: str) -> str:
-    """比较名字用：不分大小写、全角半角、空格，也去掉从 Windows 复制路径时带上的看不见的字符。"""
+    """Normalize names for comparison by ignoring case, character width, spaces, and invisible characters copied with Windows paths."""
     s = unicodedata.normalize("NFKC", s).casefold()
     return "".join(c for c in s if not c.isspace() and unicodedata.category(c) != "Cf")
 
@@ -38,31 +38,31 @@ def usable(name: str) -> bool:
     return Path(name).suffix.lower() in EXT and not name.startswith(("~$", "."))
 
 
-# ---------- 给了路径 ----------
+# ---------- Path supplied ----------
 
 @dataclass
 class Found:
     files: list[Path] = field(default_factory=list)
-    folder: Path | None = None  # 走到了哪个文件夹
-    missing: str = ""           # 在 folder 里找不到的那一截
-    other: Path | None = None   # 文件在，但不是数据
-    done: bool = True           # 时间不够没翻完就是 False
+    folder: Path | None = None  # Last folder reached
+    missing: str = ""           # Portion of the path missing from folder
+    other: Path | None = None   # The file exists but is not a data file.
+    done: bool = True           # False if the search timed out before completion.
 
 
 def _step(folder: Path, part: str, last: bool) -> list[Path]:
-    """在文件夹里找叫 part 的东西。先找一模一样的，再放宽。"""
+    """Look for an entry named part in the folder. Try an exact match before relaxing the criteria."""
     try:
         names = os.listdir(folder)
-    except OSError:  # 不让看里面有什么，但知道名字也许能进去
+    except OSError:  # Directory listing may be denied even when a known name is accessible.
         return [folder / part] if (folder / part).exists() else []
     want = norm(part)
     same = [n for n in names if n == part] or [n for n in names if norm(n) == want]
     if same or not last:
         return [folder / n for n in same[:1]]
-    stem = [n for n in names if usable(n) and norm(Path(n).stem) == want]  # 没写 .xlsx
+    stem = [n for n in names if usable(n) and norm(Path(n).stem) == want]  # The user omitted .xlsx.
     if stem:
         return [folder / n for n in stem]
-    # 后面跟着闲话：取最长的那个名字
+    # If prose follows the name, take the longest matching name.
     text = "".join(c for c in unicodedata.normalize("NFKC", part).casefold() if unicodedata.category(c) != "Cf")
     best: dict[int, list[Path]] = {}
     for n in names:
@@ -78,7 +78,7 @@ def has_path(text: str) -> bool:
 
 
 def by_path(text: str) -> Found:
-    """路径可以带引号、可以夹在一句话里、可以是中文输入法打出来的“C：、”，也可以没写后缀。"""
+    """Accept quoted paths, paths embedded in prose, drive prefixes typed with a Chinese input method, and omitted extensions."""
     text = "".join(c for c in text if unicodedata.category(c) != "Cf")
     if re.search(r"file:///", text, re.I):
         from urllib.parse import unquote
@@ -86,11 +86,11 @@ def by_path(text: str) -> Found:
     m = DRIVE.search(text)
     raw = text[m.start():] if m else text
     before = text[m.start() - 1] if m and m.start() else ""
-    if before in "\"“'‘「《" and before:  # 有引号就只要引号里面的
+    if before in "\"“'‘「《" and before:  # If the path is quoted, use only the text inside the quotes.
         raw = re.split("[\"”'’」》“‘]", raw)[0]
     raw = os.path.expandvars(os.path.expanduser(raw.strip()))
     tries = [raw]
-    if re.search(r"[、￥]", raw):  # 中文输入法里按“\”出来的是“、”
+    if re.search(r"[、￥]", raw):  # A Chinese input method may produce an enumeration comma for the backslash key.
         tries.append(re.sub(r"[、￥]", r"\\", raw))
     best = Found()
     for x in tries:
@@ -127,7 +127,7 @@ def _walk(raw: str) -> Found:
 
 
 def inside(folder: Path, depth: int = 3) -> list[Path]:
-    """文件夹里的数据，新的在前。外面一层有就不往里找。"""
+    """List data files newest first. Search deeper only if the outer level has no matches."""
     level = [str(folder)]
     for _ in range(depth + 1):
         files, deeper = [], []
@@ -164,14 +164,14 @@ def _age(p: Path) -> float:
 
 
 def newest(files) -> list[Path]:
-    """新的在前。同名的 .xlsx 和 .sav 都列，让用户自己选。"""
+    """List newest first. Include both .xlsx and .sav files with the same stem so the user can choose."""
     return sorted(set(files), key=_age, reverse=True)
 
 
-# ---------- 常放文件的地方 ----------
+# ---------- Common locations ----------
 
 def _known(guid: str, fallback: str) -> Path:
-    """桌面、下载可能被挪到别的盘或 OneDrive，要问系统。"""
+    """Ask Windows for Desktop and Downloads locations because they may have moved to another drive or OneDrive."""
     p = ctypes.c_wchar_p()
     b = (ctypes.c_byte * 16).from_buffer_copy(uuid.UUID(guid).bytes_le)
     if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(b), 0, None, ctypes.byref(p)) == 0 and p.value:
@@ -179,7 +179,7 @@ def _known(guid: str, fallback: str) -> Path:
     return Path.home() / fallback
 
 
-# 内部统一用中文名，显示时再换
+# Use Chinese names internally and localize them for display.
 live(globals(), SAY=lambda: {"桌面": L("桌面", "Desktop"), "下载": L("下载", "Downloads"), "文档": L("文档", "Documents"),
        "微信": L("微信", "WeChat"), "企业微信": L("企业微信", "WeCom")})
 
@@ -191,7 +191,7 @@ def places() -> dict[str, Path]:
 
 
 def _chats(documents: Path) -> list[Path]:
-    """微信和 QQ 存收到的文件的文件夹。"""
+    """Locate folders where WeChat and QQ store received files."""
     out = []
     for pattern in ("WeChat Files/*/FileStorage/File", "xwechat_files/*/msg/file", "WXWork/*/Cache/File", "Tencent Files/*/FileRecv"):
         try:
@@ -202,7 +202,7 @@ def _chats(documents: Path) -> list[Path]:
 
 
 def nearby(at: dict[str, Path], depth: int = 3, limit: float = 6) -> list[Path]:
-    """桌面、下载、文档往里三层，加上微信和 QQ 收到的文件。"""
+    """Search three levels below Desktop, Downloads, and Documents, plus files received via WeChat and QQ."""
     end, files = time.monotonic() + limit, []
     chats = _chats(at["文档"]) if "文档" in at else []
     for root in [*at.values(), *chats]:
@@ -224,7 +224,7 @@ def recent(n: int = 6) -> list[Path]:
 
 
 def where(p: Path) -> str:
-    """告诉用户文件在哪，用他们认得的说法。"""
+    """Describe the file location in terms the user will recognize."""
     for part in p.parts:
         if part.lower() in CHAT:
             return SAY.get(CHAT[part.lower()], CHAT[part.lower()])
@@ -242,7 +242,7 @@ def when(p: Path) -> str:
     return L("今天", "today") if days <= 0 else L("昨天", "yesterday") if days <= 1 else L(f"{int(days) + 1} 天前", f"{int(days) + 1} days ago") if days < 30 else time.strftime("%Y-%m-%d", time.localtime(t))
 
 
-# ---------- 给了名字 ----------
+# ---------- Name supplied ----------
 
 INDEX = """[Console]::OutputEncoding=[Text.Encoding]::UTF8
 $c=New-Object System.Data.OleDb.OleDbConnection "Provider=Search.CollatorDSO;Extended Properties='Application=Windows'"
@@ -252,7 +252,7 @@ $r=$m.ExecuteReader();while($r.Read()){$r.GetValue(0)}"""
 
 
 def indexed(timeout: float = 12) -> list[Path]:
-    """问 Windows 自带的搜索索引，一秒左右。索引关掉了或没收录就是空的。"""
+    """Query the Windows search index in about a second. Return no matches if indexing is disabled or the item is unindexed."""
     try:
         r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", INDEX], capture_output=True, timeout=timeout,
                            stdin=subprocess.DEVNULL, creationflags=0x08000000)
@@ -263,7 +263,7 @@ def indexed(timeout: float = 12) -> list[Path]:
 
 
 def drives() -> list[str]:
-    """本机的硬盘和 U 盘。网盘装出来的盘是 FAT32 的“固定盘”，翻一遍要很久，不算。"""
+    """List local disks and USB drives. Skip fixed FAT32 drives because cloud mounts can appear this way and take too long to scan."""
     k, out = ctypes.windll.kernel32, []
     for c in "CDEFGHIJKLMNOPQRSTUVWXYZ":
         kind, fs, name = k.GetDriveTypeW(f"{c}:\\"), ctypes.create_unicode_buffer(32), ctypes.create_unicode_buffer(99)
@@ -274,7 +274,7 @@ def drives() -> list[str]:
 
 
 def whole(roots: list[str], name: str = "", limit: float = 40, threads: int = 6) -> tuple[list[Path], list[Path], bool]:
-    """把硬盘翻一遍，浅的先看。返回数据文件、正好叫 name 的文件夹，以及有没有翻完。"""
+    """Scan drives breadth first. Return data files, folders matching name exactly, and whether the scan finished."""
     folders: list[Path] = []
     todo, files, end = queue.PriorityQueue(), [], time.monotonic() + limit
     for r in roots:
@@ -312,7 +312,7 @@ HEAD = re.compile(r"^(?:(?:帮我|请|麻烦|你|再)*(?:打开|导入|找一下
 TAIL = re.compile(r"(?:(?:这个|那个)?(?:文件夹|目录)(?:里面|里|下面|中)?|里面|里|下面)?(?:的(?:那个|这个)?(?:文件|数据|问卷)|(?<=里)的|(?<=面)的|(?<=夹)的)?(?:吧|吗|呢|谢谢)?[。！？.!?\s]*$")
 
 
-# 英文的说法：my data is in the Thesis folder / open survey.xlsx on my desktop
+# English examples include "my data is in the Thesis folder" and "open survey.xlsx on my desktop".
 EN_PLACE = re.compile(r"\b(?:on|in|from)\s+(?:my\s+|the\s+)?(desktop|downloads?|documents?|wechat|qq)\b(?:\s+folder)?|\b(?:on\s+)?(?:the\s+)?([A-Z])\s*:?\s+drive\b", re.I)
 EN_HEAD = re.compile(r"^(?:please|can you|could you|help me|open|import|load|find|search for|look for|switch to|analy[sz]e|the|my|files?|folder|directory|dataset|data(?=\s+(?:is|are|in|from|file))|is|are|named|called|in|from)\s+", re.I)
 EN_TAIL = re.compile(r"(?:\s+(?:folder|directory|file|dataset|please|for me|thanks))+[.!?\s]*$", re.I)
@@ -321,7 +321,7 @@ EN_AT = {"desktop": "桌面", "download": "下载", "downloads": "下载", "docu
 
 
 def words(text: str) -> tuple[str, list[str], list[str]]:
-    """一句话里的整个名字、拆开的几段、说到的地方。"""
+    """Extract the full name, name fragments, and locations mentioned in the request."""
     spots = [a or f"{b.upper()}:\\" for a, b in PLACE.findall(text)]
     spots += [EN_AT.get(a.lower()) or f"{b.upper()}:\\" for a, b in EN_PLACE.findall(text)]
     rest = EN_PLACE.sub(" ", PLACE.sub(" ", text)) if spots else text
@@ -336,7 +336,7 @@ def words(text: str) -> tuple[str, list[str], list[str]]:
 
 
 def rank(files, full: str, bits: list[str], spots: list[str], at: dict[str, Path]) -> list[Path]:
-    """名字对得上的，越像越靠前。文件夹名对上，里面的数据都算。"""
+    """Rank matches by name similarity. Include all data files inside matching folders."""
     got: dict[int, list[Path]] = {}
     for f in files:
         if spots and not all(_in(f, s, at) for s in spots):
@@ -367,14 +367,14 @@ def _in(f: Path, spot: str, at: dict[str, Path]) -> bool:
 
 
 def by_name(text: str, wide: bool = False) -> Found:
-    """先看常放的地方和 Windows 索引，都没有再把硬盘翻一遍。wide：用户说都不是，直接翻硬盘。"""
+    """Try common locations and the Windows index before scanning drives. If wide is set, the user rejected earlier matches, so scan drives directly."""
     full, bits, spots = words(text)
     if not full and not spots:
         return Found()
     at = places()
     if not wide:
         hit = rank([*nearby(at), *indexed()], full, bits, spots, at)
-        hit = [f for f in hit if f.exists()]  # 索引可能还记着删掉的文件
+        hit = [f for f in hit if f.exists()]  # The index may still list deleted files.
         if hit or not full:
             return Found(files=hit)
     files, folders, done = whole(drives(), full)

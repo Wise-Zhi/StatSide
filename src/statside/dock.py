@@ -1,4 +1,4 @@
-"""让侧边栏贴着 SPSS 窗口走。只查询和移动窗口，不碰 SPSS 本身。"""
+"""Keep the sidebar beside the SPSS window using only window queries and moves."""
 
 from __future__ import annotations
 
@@ -9,11 +9,11 @@ import time
 from ctypes import wintypes
 from typing import NamedTuple
 
-DEFAULT_TARGET = r" - IBM SPSS Statistics"  # 数据和输出窗口都是“文件名 - IBM SPSS Statistics …”，提示框没有前半截
-MIN_SIZE = (340, 480)  # 侧边栏最小宽高，100% 缩放下的像素
+DEFAULT_TARGET = r" - IBM SPSS Statistics"  # Data and output titles start with "filename - IBM SPSS Statistics ...". Dialog titles omit the filename prefix.
+MIN_SIZE = (340, 480)  # Minimum sidebar width and height in pixels at 100% scaling
 
 SW_HIDE, SW_MAXIMIZE, SW_SHOWNOACTIVATE = 0, 3, 4
-SPSS_LEAST = 700  # SPSS 至少留这么宽，100% 缩放下的像素
+SPSS_LEAST = 700  # Minimum width reserved for SPSS in pixels at 100% scaling
 SWP_NOSIZE, SWP_NOMOVE, SWP_NOZORDER, SWP_NOACTIVATE, SWP_ASYNC = 0x1, 0x2, 0x4, 0x10, 0x4000
 GW_HWNDPREV = 3
 DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_CLOAKED = 9, 14
@@ -27,7 +27,7 @@ class Rect(NamedTuple):
 
 
 def place(target: Rect, work: Rect, width: int, min_height: int = MIN_SIZE[1]) -> Rect:
-    """右边放得下就贴右边，其次左边；都放不下（如 SPSS 最大化）就盖在右侧内缘。"""
+    """Dock on the right if possible, then try the left. If neither fits (e.g., SPSS is maximized), overlay the inside right edge."""
     if work.right - target.right >= width:
         left = max(target.right, work.left)
     elif target.left - work.left >= width:
@@ -41,8 +41,9 @@ def place(target: Rect, work: Rect, width: int, min_height: int = MIN_SIZE[1]) -
 
 
 def make_room(target: Rect, work: Rect, width: int, least: int, fill: bool = False) -> Rect | None:
-    """两边都放不下侧边栏时，SPSS 该缩成什么样：先挪，挪不开再变窄。fill 是最大化的情况，占满剩下的地方。
-    已经放得下，或屏幕太窄、缩了 SPSS 就没法用时，返回 None。"""
+    """Compute SPSS bounds when neither side fits the sidebar. Move first and narrow only if needed. For maximized windows, fill uses all remaining space.
+    Return None if the sidebar already fits or shrinking SPSS would make it unusable.
+    """
     free = work.right - work.left - width
     if free < least:
         return None
@@ -91,7 +92,7 @@ def outer_rect(hwnd: int) -> Rect:
 
 
 def visible_rect(hwnd: int) -> Rect:
-    """不含 Windows 那圈看不见的边框。"""
+    """Exclude the invisible Windows border."""
     r = wintypes.RECT()
     if dwmapi.DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, ctypes.byref(r), ctypes.sizeof(r)):
         return outer_rect(hwnd)
@@ -106,7 +107,7 @@ def work_area(hwnd: int) -> Rect:
 
 
 def move(hwnd: int, want: Rect, flags: int = 0) -> None:
-    """按看得见的边来摆，补上那圈看不见的边框。"""
+    """Position by visible edges, compensating for the invisible border."""
     now, outer = visible_rect(hwnd), outer_rect(hwnd)
     user32.SetWindowPos(
         hwnd, None, want.left - (now.left - outer.left), want.top - (now.top - outer.top),
@@ -126,7 +127,7 @@ def title(hwnd: int) -> str:
 
 
 def find_windows(pattern: re.Pattern, skip: int = 0) -> list[int]:
-    """从最上层往下找，所以第一个就是用户最近用的那个 SPSS 窗口。"""
+    """Search from the top of the Z-order so the most recently used SPSS window comes first."""
     found: list[int] = []
 
     def visit(hwnd, _):
@@ -149,8 +150,8 @@ class Dock:
         self._placed: Rect | None = None
         self._hidden = False
         self._last_scan = 0.0
-        self._before: dict[int, Rect | None] = {}  # 让位前的样子，None 表示原来是最大化
-        self._after: dict[int, Rect] = {}  # 让位后的样子；用户自己又动过就不再还原
+        self._before: dict[int, Rect | None] = {}  # Original bounds, or None if originally maximized
+        self._after: dict[int, Rect] = {}  # Adjusted bounds. Skip restoration if the user moved the window afterward.
         self._asked = None
         self._stop = threading.Event()
 
@@ -169,19 +170,19 @@ class Dock:
         self.give_back()
 
     def _squeeze(self, width: int) -> None:
-        """让 SPSS 空出侧边栏的位置，这样不会盖住表格。异步发出，SPSS 正忙时不会把侧边栏也卡住。"""
+        """Make room for the sidebar without covering tables. Send the request asynchronously so a busy SPSS cannot block the sidebar."""
         h = self.target
-        if user32.GetAsyncKeyState(1) < 0:  # 用户正在拖窗口
+        if user32.GetAsyncKeyState(1) < 0:  # The user is dragging the window.
             return
         zoomed, rect = bool(user32.IsZoomed(h)), visible_rect(h)
-        if self._asked == (h, zoomed, rect):  # 已经请求过，还没生效或 SPSS 不肯缩
+        if self._asked == (h, zoomed, rect):  # The previous request is still pending or SPSS refused to shrink.
             return
         fill = zoomed or (h in self._before and self._before[h] is None and h not in self._after)
         want = make_room(rect, work_area(h), width, SPSS_LEAST * (user32.GetDpiForWindow(h) or 96) // 96, fill)
         if not want:
             return
         self._asked = (h, zoomed, rect)
-        if zoomed:  # 最大化的窗口要先还原才能改大小，下一轮再摆
+        if zoomed:  # Restore maximized windows before resizing. Position them on the next pass.
             self._before[h] = None
             self._after.pop(h, None)
             user32.ShowWindowAsync(h, SW_SHOWNOACTIVATE)
@@ -191,7 +192,7 @@ class Dock:
         move(h, want, SWP_ASYNC)
 
     def give_back(self) -> None:
-        """侧边栏关掉或收起时，把 SPSS 恢复成让位前的样子。"""
+        """Restore the original SPSS window state when the sidebar closes or collapses."""
         for h, old in self._before.items():
             new = self._after.get(h)
             if not new or not user32.IsWindow(h) or user32.IsIconic(h) or user32.IsZoomed(h):
@@ -227,7 +228,7 @@ class Dock:
         if time.monotonic() - self._last_scan < 0.5:
             return alive
         self._last_scan = time.monotonic()
-        # SPSS 的数据和输出是两个窗口：贴着的那个最小化了，就换到还开着的那个
+        # SPSS has separate data and output windows. If the docked window is minimized, switch to the other visible window.
         windows = find_windows(self.pattern, self.side)
         return next((w for w in windows if not user32.IsIconic(w)), alive or (windows[0] if windows else None))
 
@@ -243,13 +244,13 @@ class Dock:
                 self._hidden = True
             return
         self._show()
-        if user32.IsIconic(self.side):  # 用户自己把侧边栏最小化了
+        if user32.IsIconic(self.side):  # The user minimized the sidebar.
             self._placed = None
             self.give_back()
             return
         now = visible_rect(self.side)
         if self._placed and max(abs(a - b) for a, b in zip(now[:2], self._placed[:2])) > 24:
-            self.enable(False)  # 用户把侧边栏拖走了，就不再抢回来
+            self.enable(False)  # Stop docking if the user dragged the sidebar away.
             return
         self._squeeze(now.right - now.left)
         want = place(visible_rect(self.target), work_area(self.target), now.right - now.left, min_height(self.side))

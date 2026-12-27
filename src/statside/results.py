@@ -1,4 +1,4 @@
-"""把 SPSS 的结果填进论文句式和三线表。所有数字都直接取自 SPSS 输出，这里不重新计算，也不经过 AI。"""
+"""Populate manuscript templates and three-line tables directly from SPSS output without recalculating values or using AI."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ COMMANDS = {
     "descriptives": {"Frequencies", "Descriptives"}, "reliability": {"Reliability"}, "correlation": {"Correlations", "Non Par Corr"},
     "ttest": {"T-Test"}, "paired": {"T-Test"}, "anova": {"Oneway"}, "chisq": {"Crosstabs"}, "regression": {"Regression"},
 }
-# 表头文字随输出语言变化，中英文都认
+# Headers vary by output language. Accept both Chinese and English.
 P = r"显著性|Sig"
 P2 = r"(双尾|双侧|2-tailed|2-sided|Two-Sided)"
 MEAN, SD, N, DF = r"^(平均值|均值|Mean)$", r"^(标准差|标准\s*偏差|Std\. ?Deviation)$", r"^(N|个案数)$", r"^(自由度|df)"
@@ -27,7 +27,7 @@ live(globals(), VAR=lambda: L("变量", "Variable"))
 
 @dataclass(frozen=True, slots=True)
 class _Level:
-    """组码按原值匹配，既不按显示精度舍入，也不把文字“1”当作数字 1。"""
+    """Match raw group codes without rounding to display precision or treating the string "1" as the number 1."""
     column: str
     value: float | str
 
@@ -60,7 +60,7 @@ class Table:
                 elif var and c.get("string") is not None:
                     key = _Level(var, c.get("string").rstrip())
                 elif var and tag == "group" and self.kind == "Crosstabulation":
-                    # 行列变量名已在组码中，不能再把同名的 Count、Total 等当成表头。
+                    # Group codes already include row and column variable names. Do not mistake names like Count or Total for headers.
                     yield from self._walk(c, path)
                     continue
                 yield from self._walk(c, (*path, key or c.get("text", "")))
@@ -68,11 +68,11 @@ class Table:
                 yield from self._walk(c, path)
 
     def get(self, *want: str | _Level, last: str = "") -> float:
-        """want 按原样出现在路径里；last 是最后一级表头的正则。"""
+        """Each item in want must occur verbatim in the path. last is a regex for the final header level."""
         matches = (c for c in self.cells if all(w in c.path for w in want)
                    and (not last or isinstance(c.path[-1], str) and re.search(last, c.path[-1])))
         if any(isinstance(w, _Level) for w in want):
-            cell, = matches  # 分组统计的坐标必须唯一，重复时不能随便抄第一格
+            cell, = matches  # Group statistics require unique coordinates. Never silently take the first of several matches.
             value = cell.value
         else:
             value = next((c.value for c in matches if c.value is not None), None)
@@ -89,7 +89,7 @@ def num(x: float, d: int = 2) -> str:
 
 
 def bare(x: float, d: int = 2) -> str:
-    """相关、β、p 这类不超过 1 的数，按 APA 去掉小数点前的 0。"""
+    """Follow APA style by omitting the leading zero for statistics bounded by 1 in magnitude, such as correlations, beta, and p."""
     return re.sub(r"^(−?)0\.", r"\1.", num(x, d))
 
 
@@ -106,7 +106,7 @@ def ms(t: Table, *want: str | _Level) -> str:
 
 
 def _p(t: Table, *want: str) -> float:
-    """新版 SPSS 同时给单侧和双侧，这里只取双侧。"""
+    """Use only two-tailed results when newer SPSS versions report both one- and two-tailed tests."""
     try:
         return t.get(*want, last=P2)
     except KeyError:
@@ -126,7 +126,7 @@ def _only_table(tabs: list[Table], *kinds: str) -> Table:
 
 
 def _level(ref, i: int) -> _Level:
-    if ref.is_string and ref.column_used == ref.column:  # 没转成数字编码，SPSS 按原文字分组
+    if ref.is_string and ref.column_used == ref.column:  # SPSS groups by the original text when no numeric codes were assigned.
         return _Level(ref.column, str(ref.levels[i]).rstrip())
     return _Level(ref.column_used, float(ref.codes_used[i]))
 
@@ -139,7 +139,7 @@ def _levels(ref) -> list[_Level]:
 
 
 def _title(text: str) -> str:
-    """问卷星的题干“1、您的性别”写进论文时只留“性别”。"""
+    """Strip numbering and introductory wording from Wenjuanxing prompts for publication, leaving just the subject, such as gender."""
     return re.sub(r"^\s*\d+\s*(?:[、．:：]|\.(?!\d))\s*(?=\S)", "", text).removeprefix("您的").removeprefix("你的").removeprefix("Your ").removeprefix("your ") or text
 
 
@@ -163,14 +163,14 @@ def _pcell(p: float) -> str:
 
 
 def make_table(title: str, head: list[str], rows: list[list[str]], *notes: str) -> dict:
-    """表注最后说明星号的意思，只写表里出现过的。"""
+    """End the table note with definitions for only the significance markers used in the table."""
     used = {re.search(r"\**$", c)[0] for r in rows for c in r}
     stars = L("，", ", ").join(f"{s} p < {v}" for s, v in (("*", ".05"), ("**", ".01"), ("***", ".001")) if s in used)
     return {"title": title, "head": head, "rows": rows, "note": L("", " ").join(x for x in [*notes, stars + L("。", ".") if stars else ""] if x)}
 
 
 def _maybe(f):
-    """附带的数字或表格读不到就空着，不影响主要结果。"""
+    """Leave unreadable supplementary values or tables blank so the main results remain available."""
     try:
         return f()
     except (KeyError, StopIteration, IndexError, TypeError, ValueError):
@@ -196,13 +196,13 @@ def _descriptives(tabs, refs, extra):
                   and any(x in levels for c in t.cells for x in c.path))
             valid = {x for c in t.cells if c.value is not None and re.search(PCT, c.path[-1])
                      for x in c.path if isinstance(x, _Level)}
-            if valid.difference(levels):  # 未知的有效组码不能解释为筛选导致的零频数
+            if valid.difference(levels):  # An unrecognized valid group code cannot be treated as a zero count caused by filtering.
                 raise ValueError(r.column)
             parts = []
             for i, (key, name) in enumerate(zip(levels, r.level_names)):
                 if any(key in c.path for c in t.cells):
                     n, pct = df(t.get(key, last=FREQ)), num(t.get(key, last=PCT), 1)
-                else:  # 用户的筛选把这一组全筛掉时，SPSS 不列出这一行
+                else:  # SPSS omits this row when the user's filter excludes the entire group.
                     n, pct = "0", num(0, 1)
                 parts.append(L(f"{name} {n} 人（{pct}%）", f"{name} {n} ({pct}%)"))
                 rows.append([r.title if i == 0 else "", name, n, pct, *(["", ""] if con else [])])
@@ -250,7 +250,7 @@ def _correlation(tabs, refs, extra):
     desc = _maybe(lambda: [[num(_table(tabs, "Descriptive Statistics").get(r.column, last=x)) for x in (MEAN, SD)] for r in refs])
     rows = [[f"{i}. {r.title}", *(desc[i - 1] if desc else []), *grid[i - 1]] for i, r in enumerate(refs, 1)]
     count = f"n = {df(ns[0])}" + L("。", ".") if len(set(ns)) == 1 else L(f"成对删除缺失值，各对 n = {df(min(ns))}–{df(max(ns))}。", f"Pairwise deletion of missing values; n = {df(min(ns))}–{df(max(ns))} per pair.")
-    # SPSS 按变量给出 M / SD，但按有效配对计算相关。两者不同时分别标明人数。
+    # SPSS reports M and SD per variable but computes correlations over valid pairs. Report both sample sizes if they differ.
     if desc:
         sizes = _maybe(lambda: [_table(tabs, "Descriptive Statistics").get(r.column, last=N) for r in refs])
         if sizes and len(set(ns + sizes)) > 1:
@@ -376,7 +376,7 @@ def _by(g, deps) -> str:
 
 
 def _group_rows(stats: Table, g, y, tail: list[str], names: list[str] | None = None, *, indices=None) -> list[list[str]]:
-    """每组一行，检验结果只写在第一行。"""
+    """Use one row per group and report test results only in the first row."""
     out = []
     labels = names or g.level_names
     for i, index in enumerate(indices or range(len(labels))):
@@ -387,7 +387,7 @@ def _group_rows(stats: Table, g, y, tail: list[str], names: list[str] | None = N
 
 
 def _full(table: dict) -> dict:
-    """去掉整列都空的列，例如旧版 SPSS 不给效应量。"""
+    """Drop entirely empty columns, such as effect sizes omitted by older SPSS versions."""
     keep = [i for i in range(len(table["head"])) if i == 0 or any(r[i] for r in table["rows"])]
     return table | {"head": [table["head"][i] for i in keep], "rows": [[r[i] for i in keep] for r in table["rows"]]}
 
@@ -423,7 +423,7 @@ def _paired(tabs, refs, extra):
 
 
 def _outcome(t: Table, column: str, *, allow_unnamed: bool = False) -> Table:
-    """只在没有因变量层的单因变量表上使用整张表。组别的 varName 不代表因变量。"""
+    """Use the whole table only for a single outcome with no outcome dimension. A grouping variable's varName does not identify the outcome."""
     if t.element.get("varName", column) != column:
         raise KeyError(column)
     variables = []
@@ -440,7 +440,7 @@ def _outcome(t: Table, column: str, *, allow_unnamed: bool = False) -> Table:
 
 
 def _anova_value(t: Table, row: str, metric: str) -> float:
-    """按检验行和指标唯一定位。只有一行的表可能省略行标题。"""
+    """Identify a unique cell by test row and statistic. A single-row table may omit its row heading."""
     value, = (c.value for c in t.cells if re.search(metric, c.path[-1], re.I)
               and (len(c.path) == 1 or any(re.fullmatch(row, x, re.I) for x in c.path[:-1])))
     if value is None or not isfinite(value):
@@ -502,11 +502,11 @@ def _anova(tabs, refs, extra):
 
 
 def _circled(i: int) -> str:
-    return L(chr(0x2460 + i), f"({i + 1})")  # ①②③，方差分析最多 12 组
+    return L(chr(0x2460 + i), f"({i + 1})")  # Use circled numbers for up to 12 ANOVA groups.
 
 
 def _posthoc(post: Table, levels: list[_Level], tukey: bool) -> list[tuple[int, int, float]]:
-    """差异显著的两两比较：(较高的组, 较低的组, p)。"""
+    """Return significant pairwise differences as (higher group, lower group, p)."""
     method = r"图基|Tukey" if tukey else r"盖姆斯|Games[\s–-]*Howell"
     index = {key: i for i, key in enumerate(levels)}
     diffs, ps = {}, {}
@@ -530,7 +530,7 @@ def _posthoc(post: Table, levels: list[_Level], tukey: bool) -> list[tuple[int, 
 
 
 def _crosstab(t: Table, a, b, n: float, stats: str) -> dict:
-    # 行、列各有一个明确的组码或总计标记。不能把读不懂的组码当作总计。
+    # Each axis needs one explicit group code or total marker. Never interpret an unknown code as a total.
     aa, bb = _levels(a), _levels(b)
     counts, shares = {}, {}
     for c in t.cells:
@@ -562,7 +562,7 @@ def _crosstab(t: Table, a, b, n: float, stats: str) -> dict:
         row = [name]
         for j in bb:
             pct = shares[i, j]
-            if not 0 <= pct <= 100 or abs(pct - 100 * counts[i, j] / total) > 0.05:  # 行百分比显示一位小数
+            if not 0 <= pct <= 100 or abs(pct - 100 * counts[i, j] / total) > 0.05:  # Show row percentages to one decimal place.
                 raise ValueError((i, j))
             row.append(f"{df(counts[i, j])}{L('（', ' (')}{num(pct, 1)}%{L('）', ')')}")
         rows.append([*row, df(total)])
@@ -630,7 +630,7 @@ def _regression(tabs, refs, extra):
 
 def _coef_row(coef: Table, title: str, key: str) -> list[str]:
     p = coef.get(key, last=P)
-    opt = lambda pat, f: _maybe(lambda: f(coef.get(key, last=pat))) or ""  # 常量没有 β 和 VIF
+    opt = lambda pat, f: _maybe(lambda: f(coef.get(key, last=pat))) or ""  # The intercept has no standardized beta or VIF.
     return [title, num(coef.get(key, last=r"^B$"), 3), num(coef.get(key, last=r"^(标准\s*错误|标准误差?|Std\. ?Error)$"), 3),
             opt(r"^(Beta|贝塔)$", bare), num(coef.get(key, last=r"^t$")) + star(p), _pcell(p), opt(r"VIF", num)]
 
@@ -641,11 +641,11 @@ READERS = {"descriptives": _descriptives, "reliability": _reliability, "correlat
 
 HEADS = re.compile(r"^(N|n|个案数|有效|有效个案数?|总计|频率|Valid|Total|Frequency|Valid N.*|Count|计数|Cases)$")
 STOPPED = re.compile(r"执行停止|執行停止|停止执行|Execution of this command stops|command (?:is|was|will) not (?:be )?executed", re.I)
-AT_MOST = 7000  # 给 AI 看的表最多这么多字
+AT_MOST = 7000  # Maximum character count for tables shown to the AI.
 
 
 def _grid(e: ET.Element) -> dict:
-    """AI 写的分析会出什么表事先不知道，所以照原样搬：行名、列名、格子里显示的字。"""
+    """AI-generated analyses can produce arbitrary tables. Copy row labels, column labels, and displayed cell text verbatim."""
     cells: dict[tuple, dict] = {}
     heads: list[str] = []
     people: set[int] = set()
@@ -673,12 +673,12 @@ def _grid(e: ET.Element) -> dict:
 
 
 def _tree(xml: bytes) -> ET.Element:
-    """只算了新变量、什么也没输出时，SPSS 交回来的文件里只有一个结尾标签。"""
+    """If SPSS only computes new variables and produces no output, the returned file contains just a closing tag."""
     return ET.fromstring(b"<outputTree/>" if xml.strip() in (b"", b"</outputTree>") else xml)
 
 
 def free(xml: bytes) -> dict:
-    """AI 自己写的语法跑出来的东西：表、图有几张、SPSS 说了什么错。"""
+    """Collect tables, the chart count, and SPSS errors from AI-generated syntax."""
     root = _tree(xml)
     stopped = False
     tables, said, charts = [], [], sum(1 for _ in root.iter(NS + "chartTitle")) or sum(1 for _ in root.iter(NS + "chart"))
@@ -690,19 +690,19 @@ def free(xml: bytes) -> dict:
             stopped = stopped or any(STOPPED.search(c) for c in told)
         elif t.get("subType") != "Notes" and g["rows"]:
             tables.append(g)
-    errors, texts = list(dict.fromkeys(said)) or [L("命令没有执行。", "The command was not executed.")] if stopped else [], []  # 真机上多数错误写在“警告”表里，不在日志里
-    for b in root.iter(NS + "textBlock"):  # 出错的话写在日志里，每行前面有个 >
+    errors, texts = list(dict.fromkeys(said)) or [L("命令没有执行。", "The command was not executed.")] if stopped else [], []  # In practice, SPSS reports most errors in the Warnings table rather than the log.
+    for b in root.iter(NS + "textBlock"):  # In the log, each line of an error message starts with >.
         block: list[str] = []
         for x in [*((y.text or "").strip() for y in b.iter(NS + "line")), ""]:
             if x.startswith(">"):
                 block.append(x.lstrip("> "))
                 continue
-            if any(re.search(r"^(?:Error|错误|錯誤)|错误号\s*\d|錯誤\s*\D{0,3}\d|Error # ?\d", y) or STOPPED.search(y) for y in block):  # 中文版写成“第 12 列中的 错误号 4023”
+            if any(re.search(r"^(?:Error|错误|錯誤)|错误号\s*\d|錯誤\s*\D{0,3}\d|Error # ?\d", y) or STOPPED.search(y) for y in block):  # Chinese SPSS may give the column number before the error number, as in column 12, error 4023.
                 errors += [y for y in block if not STOPPED.fullmatch(y.strip("。. "))]
             block = []
-        if not re.fullmatch(r"Log|日志|日誌", b.get("text", "")):  # 宏（比如 PROCESS）的结果是一整段字，不是表
+        if not re.fullmatch(r"Log|日志|日誌", b.get("text", "")):  # Macros such as PROCESS return a block of text instead of a table.
             words = "\n".join((x.text or "").rstrip() for x in b.iter(NS + "line") if not (x.text or "").lstrip().startswith(">")).strip("\n")
-            texts += [words] if words.strip() and not re.fullmatch(r"\s*\[[^\]\n]+\][^\n]*", words) else []  # “[数据集1] C:\\…”只是说用的哪份数据
+            texts += [words] if words.strip() and not re.fullmatch(r"\s*\[[^\]\n]+\][^\n]*", words) else []  # A bracketed dataset name followed by a path only identifies the active data.
     text = "\n\n".join("\n".join([t["title"], " | ".join(t["head"]), *(" | ".join(r) for r in t["rows"])]) for t in tables)
     text = "\n\n".join(x for x in (text, *texts) if x)
     people = {n for t in tables for n in t["people"]} | {int(n) for x in texts for n in re.findall(r"^\s*(?:Sample\s+size|Size|N)\s*[:=]\s*(\d+)", x, re.I | re.M)}
@@ -712,7 +712,7 @@ def free(xml: bytes) -> dict:
 
 
 def digest(xml: bytes) -> list[str]:
-    """逐表核对命令、坐标和格值。忽略附注中的时间和 SPSS 每次重排的模型号。"""
+    """Check commands, coordinates, and cell values table by table. Ignore timestamps in notes and model numbers reassigned by SPSS on each run."""
     root = _tree(xml)
     commands = {t: c.get("command", "") for c in root.iter(NS + "command") for t in c.iter(NS + "pivotTable")}
 
@@ -745,7 +745,7 @@ def _mine(xml: bytes, spec: dict) -> dict:
 
 
 def read(xml: bytes, specs: list[dict]) -> dict:
-    """specs 来自 plan.build：每一步的方法、变量和命令条数。"""
+    """specs comes from plan.build and lists the method, variables, and command count for each step."""
     root = _tree(xml)
     commands = [(c.get("command", ""), [Table(t) for t in c.iter(NS + "pivotTable")]) for c in root.iter(NS + "command")]
     problems, active = [], []
@@ -758,7 +758,7 @@ def read(xml: bytes, specs: list[dict]) -> dict:
                            if re.fullmatch(r"过滤器|权重|拆分文件|Filter|Weight|Split File", c.path[-1]) and c.text and not c.text.startswith("<")]
     out, k = [], 0
     for s in specs:
-        if s["method"] == "syntax":  # 每段 AI 写的都是单独跑的
+        if s["method"] == "syntax":  # Each block of AI-generated syntax runs separately.
             out.append(_mine(xml, s))
             continue
         mine: list[Table] = []
@@ -772,7 +772,7 @@ def read(xml: bytes, specs: list[dict]) -> dict:
         try:
             extra = s.get("contrast") if s["method"] == "ttest" else s.get("kind")
             verdict, lines, notes, table = READERS[s["method"]](mine, _tidy(s["refs"]), extra)
-            # 名称取自本次 SPSS 原表，和查看器语言一致。避免把多行表名当作界面控制字符。
+            # Use the original SPSS table names in the current Viewer language. Keep line breaks in titles from acting as UI controls.
             sources = list(dict.fromkeys(" ".join((t.element.get("text") or t.kind).split())
                                          for t in mine if t.kind and t.kind not in {"Notes", "Warnings"}))
             out.append({"verdict": verdict, "lines": lines, "notes": notes, "table": table, "sources": sources})

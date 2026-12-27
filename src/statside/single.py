@@ -1,4 +1,4 @@
-"""用 Windows 互斥量保证只开一个助手。等待旧窗口退出，保留未响应的进程。"""
+"""Use a Windows mutex to allow only one assistant instance. Wait for the old window to close and leave unresponsive processes running."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from ctypes import wintypes
 from pathlib import Path
 
 NAME = "statside-desk"
-WAIT, EVERY = 8.0, 5.0  # 最长等待时间和心跳间隔，单位为秒
+WAIT, EVERY = 8.0, 5.0  # Maximum wait and heartbeat interval in seconds
 K = ctypes.WinDLL("kernel32", use_last_error=True)
 K.CreateMutexW.restype = wintypes.HANDLE
 K.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
@@ -22,14 +22,14 @@ class Only:
         self.lock = K.CreateMutexW(None, False, name)
 
     def _mine(self, seconds: float) -> bool:
-        return K.WaitForSingleObject(self.lock, int(seconds * 1000)) in (0, 0x80)  # 0x80：旧的没打招呼就没了
+        return K.WaitForSingleObject(self.lock, int(seconds * 1000)) in (0, 0x80)  # 0x80 indicates that the previous owner exited without releasing the mutex.
 
     def take(self, wait: float = WAIT) -> bool:
-        """只有取得互斥量才能接手。心跳超时不能证明原进程已退出。"""
+        """Take over only after acquiring the mutex. A heartbeat timeout does not prove the previous process exited."""
         return self._mine(wait)
 
     def turn(self, there, wait: float = WAIT) -> bool:
-        """边等边看：旧的窗口好好地开着就马上算了，不然用户一关窗，等着的这个又冒出来。"""
+        """Check while waiting and exit immediately if the existing window is healthy. Otherwise the waiting instance would reopen it as soon as the user closed it."""
         end = time.monotonic() + wait
         while time.monotonic() < end:
             if self._mine(0.2):
@@ -39,12 +39,12 @@ class Only:
         return self.take(0)
 
     def well(self, within: float = 3 * EVERY) -> bool:
-        """旧的刚刚还报过平安。"""
+        """Check whether the previous instance sent a recent heartbeat."""
         b = self._beat()
         return bool(b) and time.time() - b[1] < within
 
     def beat(self) -> None:
-        """报个平安。写不了也不耽误用。"""
+        """Record a heartbeat. Continue operating if the write fails."""
         if time.monotonic() - self.last > EVERY:
             self.last = time.monotonic()
             try:

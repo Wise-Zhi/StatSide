@@ -1,4 +1,4 @@
-"""只用本轮独立计算值和固定显示规则重建中文表体，不调用产品格式化函数。"""
+"""Rebuild Chinese table bodies using only this run's independent calculations and fixed display rules. Do not call product formatting functions."""
 
 from itertools import zip_longest
 

@@ -1,4 +1,4 @@
-"""对话窗接上 AI：读文档先问、数字只来自 SPSS、聊天存得住也接得上。AI 用剧本代替，SPSS 用录好的输出。"""
+"""Test chat with a scripted AI and recorded SPSS output. Verify consent before reading documents, SPSS as the sole source of numbers, and chat persistence and resumption."""
 
 import re
 import json
@@ -15,7 +15,7 @@ DOC = "一、焦虑量表共10题，其中第3、7小题为反向计分题。二
 
 
 class FakeAgent:
-    """照剧本调工具。每个剧本是一个函数，收到工具箱，返回要说的话。"""
+    """Run scripted tool calls. Each script takes the toolbox and returns the reply text."""
 
     def __init__(self, d):
         self.box, self.live, self.script, self.heard = agent.Box(d), {}, [], []
@@ -78,7 +78,7 @@ def test_same_as_the_guess_still_shows_the_evidence(me, tmp_path):
         "evidence": "第3、7小题为反向计分题", "scales": [{k: x[k] for k in ("id", "name", "reverse")} for x in box.desk.setup["scales"]]}), "核对过了。")[-1]]
     out = ask(d, f, "可以")
     assert "和我认出来的一样" in out and "依据：“第3、7小题为反向计分题”" in out and "对的话回“对”" in out
-    d2, f2, _ = start(tmp_path, folder)  # 只答过“可以”的聊天也要存下来
+    d2, f2, _ = start(tmp_path, folder)  # Save chats even if the user's only reply was consent.
     assert d2.chat["id"] == d.chat["id"] and d2.chat["read"] == ["调查问卷.txt"]
 
 
@@ -164,7 +164,7 @@ def test_reliability_is_not_validity_and_repeated_totals_are_shown_once(me, monk
     from xml.etree import ElementTree as ET
     import test_desk
     d, f, folder = me
-    # 单独取出含两份量表的信度和描述统计，按提问的顺序回放。
+    # Extract reliability and descriptive statistics for both scales and replay them in question order.
     root = ET.parse(test_desk.REAL / "auto.xml").getroot()
     root[:] = [e for cmd in ("Reliability", "Descriptives") for e in root if e.get("command") == cmd]
     (folder / "two_scales.xml").write_bytes(ET.tostring(root, encoding="utf-8"))
@@ -369,7 +369,7 @@ def test_closing_and_opening_again_goes_on(me, tmp_path):
     d2.brain.script = [lambda box: "刚才说过。"]
     ask(d2, f2, "刚才的结论是什么")
     sid, text, before = d2.brain.heard[0]
-    assert sid == "s0" and "有没有关系" in before  # 用原来的会话接
+    assert sid == "s0" and "有没有关系" in before  # Resume the original session.
 
 
 def test_history_new_and_undo(me):
@@ -406,7 +406,7 @@ def test_only_the_usual_commands(me):
     d, f, _ = me
     assert "/undo" in ask(d, f, "/help") and "没有 /abc" in ask(d, f, "/abc")
     assert "没有可以撤回" in ask(d, f, "/rewind") and "● AI  新聊天。" in ask(d, f, "/clear")
-    assert not d.brain.heard  # 这些都不花钱
+    assert not d.brain.heard  # None of these actions incur charges.
     assert all(k.startswith("/") for k in desk.COMMANDS)
 
 
@@ -445,7 +445,7 @@ def test_messy_folders_keep_private_names(tmp_path, my_files):
     assert not data and [p.name for p in docs] == ["焦虑问卷.docx"]
 
 
-# ---------- 设置 ----------
+# ---------- Settings ----------
 
 def test_patch_turns_off_uploads_and_shells(tmp_path):
     p = agent.patch(agent.House("openai-completions", "https://a.b/v1", "m", "SECRET"), "http://127.0.0.1:1/mcp", "t", tmp_path)
@@ -476,15 +476,15 @@ def test_broken_chat_files_are_skipped(tmp_path):
     assert [x["id"] for x in chats.every(tmp_path, "c:/A/other.sav")] == [c["id"]]
 
 
-# ---------- 打 / 和 @ 出来的菜单 ----------
+# ---------- Menus triggered by / and @ ----------
 
 def press(d, f, text, enter=False):
-    """在输入框末尾打字。"""
+    """Type at the end of the input box."""
     at = f.text.rindex("\n> ") + 3
     end = f.text.index("\n", at)
     f.text = f.text[:end] + text + ("\n" if enter else "") + f.text[end:]
     d.tick()
-    enter or d.tick()  # 停下来才弹菜单
+    enter or d.tick()  # Wait for typing to stop before showing the menu.
     return f.text
 
 
@@ -493,10 +493,10 @@ def test_slash_shows_a_menu(me):
     for sign in "/、":
         out = press(d, f, sign)
         assert "/resume" in out and "/model" in out and "> /\n" in out
-        assert "没有可以撤回" in press(d, f, "u", enter=True) and "/resume" not in f.text  # 打开头几个字母就行
+        assert "没有可以撤回" in press(d, f, "u", enter=True) and "/resume" not in f.text  # The first few letters suffice.
     press(d, f, "/")
     n = len(d.log)
-    f.text = f.text.replace("> /", "> ")  # 又删掉了
+    f.text = f.text.replace("> /", "> ")  # The user deleted the text again.
     d.tick()
     assert "/resume" not in f.text and desk.HINT in f.text and len(d.log) == n
 
@@ -504,8 +504,8 @@ def test_slash_shows_a_menu(me):
 def test_letters_typed_while_the_menu_opens_are_not_lost(me):
     d, f, _ = me
     press(d, f, "/")
-    f.text = "r" + f.text  # 光标还没放好，落在最上面
-    assert "▌ 你  /" not in press(d, f, "es")  # 没按回车就不动
+    f.text = "r" + f.text  # The caret is still at the top.
+    assert "▌ 你  /" not in press(d, f, "es")  # Wait for Enter before acting.
     assert "▌ 你  /resume" in press(d, f, "ume", enter=True)
     f.sneak = "n"
     out = press(d, f, "/")
@@ -526,7 +526,7 @@ def test_at_lists_files_and_reads_the_one_picked(me):
     out = press(d, f, "@")
     assert "@1  调查问卷.txt" in out and "@2  焦虑问卷.sav" in out
     d.brain.script = [lambda box: box.call("read_document", {"name": "调查问卷.txt"})[0].get("text", "没读到")[2:6] + "。"]
-    assert "焦虑量表。" in press(d, f, "1 有几题", enter=True)  # 自己选的，不用再问一遍
+    assert "焦虑量表。" in press(d, f, "1 有几题", enter=True)  # The user chose this explicitly. Skip the second prompt.
     assert "@调查问卷.txt 有几题" in d.brain.heard[0][1]
     press(d, f, "@")
     assert "打开 焦虑问卷.sav" in press(d, f, "2", enter=True)
@@ -542,13 +542,13 @@ def test_cursor_goes_back_when_the_window_comes_forward(me):
     front[0] = True
     d.tick()
     d.tick()
-    assert len(put) == 2 and put[0] == put[1]  # 只补一次，不跟用户抢光标
-    f.text = "/" + f.text  # 打在了最上面
+    assert len(put) == 2 and put[0] == put[1]  # Correct the caret only once so the user stays in control.
+    f.text = "/" + f.text  # Text was entered at the top.
     d.tick(), d.tick()
     assert "/resume" in f.text and f.text.startswith("▌ 你  打开")
 
 
-# ---------- 选项和分析方案 ----------
+# ---------- Choices and analysis plans ----------
 
 def test_a_number_is_as_good_as_typing(me):
     d, f, _ = me
@@ -588,7 +588,7 @@ def test_background_becomes_a_plan_and_waits(me):
     d.brain.script = [planner, lambda box: "假设一得到支持。"]
     out = ask(d, f, BACK)
     assert "社会支持越高焦虑越低" in out and "方法：相关分析" in out and "假设二是中介作用" in out
-    assert not f.ran and d.chat["background"] == BACK  # 没同意之前什么都不做
+    assert not f.ran and d.chat["background"] == BACK  # Take no action until the user agrees.
     out = ask(d, f, "1")
     assert len(f.ran) == 1 and "r(321)" in out and "假设一得到支持" in out
 

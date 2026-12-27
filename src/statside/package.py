@@ -1,4 +1,4 @@
-"""复现包：别人只有这个压缩包和 SPSS，也能得到一模一样的结果。做好以后在 SPSS 里从头重跑一遍，逐格核对。"""
+"""Build a reproduction package containing everything needed besides SPSS to reproduce the results exactly. Rerun it from scratch in SPSS and compare every cell."""
 
 from __future__ import annotations
 
@@ -21,11 +21,11 @@ HANDLE = free.PROC.split("/")[0]
 class Package:
     file: Path
     said: list[str] = field(default_factory=list)
-    same: bool | None = None  # None 是没能重跑
+    same: bool | None = None  # None means the rerun could not be performed.
 
 
 def script(folder: str, body: str, title: str) -> str:
-    """一个能从头跑到尾的语法文件。换一台电脑只要改一行。"""
+    """Generate a single end-to-end syntax file. Only one line needs editing on another computer."""
     return "\n".join([
         L(f"* {title}：复现用的 SPSS 语法.", f"* {title}: SPSS syntax for replication."),
         L("* 用法：把下面引号里的文件夹改成你解压到的地方，然后按 Ctrl+A 全选，再按 Ctrl+R 运行.", "* How to run: change the folder in quotes below to where you unzipped this package, press Ctrl+A, then Ctrl+R."),
@@ -34,7 +34,7 @@ def script(folder: str, body: str, title: str) -> str:
 
 
 def personal(s) -> list[str]:
-    """可能认得出是谁的列。只是提醒，删不删由用户定。"""
+    """Flag columns that may identify respondents. Let the user decide whether to remove them."""
     out = []
     for v in s.profile["variables"]:
         if v["role"] == "id" or re.search(r"姓名|名字|学号|电话|手机|邮箱|微信|QQ|身份证|地址|\b(?:name|phone|mobile|e-?mail|address|IP|student ?(?:id|no|number))\b", f"{v['name']} {v['label']}", re.I) or (v["kind"] == "string" and v["unique"] > 20):
@@ -83,7 +83,7 @@ def _readme(title: str, s, use: list[dict], said: list[str], model: str, word: b
 
 
 def _check(s, text: str, want: list[str]) -> tuple[bool | None, str]:
-    """真的打开包里的数据，把包里的语法从头跑一遍，结果逐格对。"""
+    """Open the packaged data, run the bundled syntax from the beginning, and compare results cell by cell."""
     name = (s.link or {}).get("name") or ""
     if not re.match(r"^[^\W\d][\w.]*$", name):
         return None, L("没有重跑核对：现在开着的数据在 SPSS 里没有名字。请照说明自己跑一遍。", "Not rerun: the open data has no dataset name in SPSS. Please run it once yourself, following the readme.")
@@ -98,7 +98,7 @@ def _check(s, text: str, want: list[str]) -> tuple[bool | None, str]:
         return None, L("没有可核对的表格或文字，请直接检查 SPSS 查看器中的输出。", "No comparable tables or text. Check the original output in the SPSS Viewer.")
     if got == want:
         return True, L(f"SPSS 重跑后，{len(want)} 项可核对的输出一致。图形及统计方法需另行检查。", f"The SPSS rerun matched all {len(want)} comparable outputs. Check charts and method choices separately.")
-    s.differs = [(a, b) for a, b in zip(got, want) if a != b][:3]  # 查原因用
+    s.differs = [(a, b) for a, b in zip(got, want) if a != b][:3]  # For troubleshooting
     off = sum(a != b for a, b in zip(got, want)) + abs(len(got) - len(want))
     return False, L(f"重跑的结果和原来不一样（{off} 张表），先别交出去。多半是 SPSS 里开着筛选、加权或拆分文件，关掉以后打“重新分析”再做一次。",
                     f"The rerun does not match ({off} tables differ), so do not submit this yet. A filter, weight or split file is probably switched on in SPSS. Turn it off, type “rerun”, then make the package again.")

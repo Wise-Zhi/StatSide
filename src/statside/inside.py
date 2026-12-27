@@ -1,7 +1,7 @@
-"""在 SPSS 里面用的入口：没有侧边栏，问题从 SPSS 的对话框来，回答写进 SPSS 的查看器。
+"""Entry point for use inside SPSS without a sidebar. Questions come from an SPSS dialog and replies appear in the Viewer.
 
-由 spss_ext/STATSIDE_ASK.py 启动，一行 JSON 进、一行 JSON 出：
-先给数据和问题，返回要写的话和语法；SPSS 运行完再给结果，返回结论。
+Launched by spss_ext/STATSIDE_ASK.py. Exchange one JSON line in each direction per step.
+First receive data and a question and return text and syntax. Then receive the SPSS results and return a conclusion.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from .server import Session, _most_people
 
 
 def config() -> ai.Config:
-    """只有用户专门设了 STATSIDE_API_KEY 才联网；别的软件的 Key 不借用。"""
+    """Connect only if the user explicitly set STATSIDE_API_KEY. Never use keys from other applications."""
     e = os.environ
     return ai.Config(e.get("STATSIDE_API_KEY", ""), e.get("STATSIDE_API_URL") or ai.Config.base_url, e.get("STATSIDE_MODEL") or ai.Config.model)
 
@@ -54,7 +54,7 @@ class Inside:
         saved = p["saved"]
         setup = saved or {"scales": p["scales"], "missing": p["missing_codes"], "clean": []}
         setup = {k: setup[k] for k in ("scales", "missing", "clean")}
-        if d.get("reversed") is not None:  # 用户在对话框里自己指定了反向题
+        if d.get("reversed") is not None:  # The user specified reverse-scored items in the dialog.
             named = set(d["reversed"])
             stray = named - {n for s in setup["scales"] for n in s["items"]}
             if stray:
@@ -98,7 +98,7 @@ def main() -> None:
             out = {"ask": me.ask, "read": me.read}[d["op"]](d)
         except (DataError, plan.PlanError, ai.AIError) as e:
             out = _parts("没有完成", [str(e)])
-        except Exception as e:  # noqa: BLE001  SPSS 里看不到报错窗口，要把原因带回去
+        except Exception as e:  # noqa: BLE001  Return the cause because the error dialog is hidden inside SPSS.
             out = _parts("没有完成", [f"程序出错了（{type(e).__name__}）：{e}"])
         print(json.dumps(out, ensure_ascii=False), flush=True)
 

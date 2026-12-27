@@ -1,4 +1,4 @@
-"""让 AI 看题目给量表起名字：只发题目，答得不对就当没问过。"""
+"""Test AI-assisted scale naming. Send only questionnaire items and ignore invalid replies."""
 
 import io
 import json

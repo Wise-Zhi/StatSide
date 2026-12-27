@@ -1,9 +1,9 @@
-"""把 SPSS 做成 AI 能用的工具箱（MCP，标准输入输出，一行一个 JSON）。
+"""Expose SPSS tools to the AI over MCP using standard input and output, one JSON message per line.
 
-    python -m statside.tools <项目文件夹>
+python -m statside.tools <project_folder>
 
-AI 只能通过这几样干活：看项目里有什么、读问卷文档、打开数据、设量表、分析、写报告。
-它碰不到项目以外的文件，也不能自己写 SPSS 语法；所有数字都来自 SPSS 的输出。
+The AI can only inspect the project, read questionnaire documents, open data, configure scales, run analyses and write reports.
+It cannot access files outside the project or write SPSS syntax. All numbers come from SPSS output.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from .data import DataError
 from .lang import L, live
 
 DOCS = {".docx", ".txt", ".md"}
-LIMIT = 20000  # 一份文档最多给 AI 看这么多字
+LIMIT = 20000  # Maximum characters to show the AI per document
 S = {"type": "string"}
 
 
@@ -78,12 +78,12 @@ def read_text(file: Path) -> str:
 
 
 def columns(d) -> dict:
-    """量表得分和反向计分后的题，在 SPSS 里叫什么。"""
+    """Return SPSS variable names for scale scores and reverse-scored items."""
     return {k: {"score": s["column"], "reversed_items": s["reverse"]} for k, s in plan.Context(d.s.ds, d.setup).scales.items()}
 
 
 def people(step: dict) -> dict:
-    """这项分析里每个变量实际用了多少人。AI 会把自由度当成人数，所以单独给它。"""
+    """Report the actual sample size for each variable separately because the AI can mistake degrees of freedom for sample size."""
     t = step.get("table") or {"head": [], "rows": []}
     if pairs := t.get("pair_counts"):
         if len({n for a, b, n in pairs}) == 1:
@@ -97,7 +97,7 @@ def people(step: dict) -> dict:
             return {}
         noted = re.findall(r"\b[nN] = (\d+)", source)
         return {L("全部", "all"): int(noted[0])} if len(set(noted)) == 1 else {}
-    out, name, split = {}, "", "df" in head  # 有 df 的是比较各组，各组人数要加起来
+    out, name, split = {}, "", "df" in head  # Results with df compare groups. Sum the group sizes.
     for r in t["rows"]:
         name = r[0] or name
         if r[i].isdigit():
@@ -106,7 +106,7 @@ def people(step: dict) -> dict:
 
 
 def groups(step: dict) -> list[int]:
-    """每一组多少人。"""
+    """Return the sample size for each group."""
     if step.get("free"):
         return step["people"]
     t = step.get("table") or {"head": [], "rows": []}
@@ -120,7 +120,7 @@ class Box:
         self.root, self.bridge, self.desk = root.resolve(), bridge, None
 
     def _file(self, name: str, kinds: set[str]) -> Path:
-        """只给项目里的文件，“..”和别处的路径都不行。"""
+        """Allow only project files. Reject ".." and paths outside the project."""
         p = (self.root / name).resolve()
         if not p.is_relative_to(self.root) or not p.is_file():
             raise DataError(L(f"项目里没有“{name}”。先用 list_project 看有哪些文件。", f"There is no “{name}” in the project. Use list_project to see the files."))
@@ -188,12 +188,12 @@ class Box:
                 "problems": got["settings"] + got["problems"], "reverse_confirmed": d.sure}
 
     def _gaps(self, step: dict) -> dict:
-        """这项分析用到的题，各有几个人没答（含按缺失处理的编码）。"""
+        """Count missing responses for each item in the analysis, including codes treated as missing."""
         d, ctx = self.desk, plan.Context(self.desk.s.ds, self.desk.setup)
         used = [step.get("group"), step.get("outcome"), *(step.get("targets") or []), *(step.get("predictors") or [])]
         items = {x["id"]: x["items"] for x in d.setup["scales"]}
         items |= {s["column"]: items[k] for k, s in ctx.scales.items() if k in items}
-        names = [n for n in dict.fromkeys(n for u in used if u for n in items.get(u, [u])) if d.s.ds.has(n)]  # 语法里刚算出来的变量不在数据里
+        names = [n for n in dict.fromkeys(n for u in used if u for n in items.get(u, [u])) if d.s.ds.has(n)]  # Variables just computed in syntax are absent from the dataset.
         lost = {n: len(d.s.ds.frame) - len(ctx.valid(n).dropna()) for n in names}
         return {n: k for n, k in lost.items() if k}
 
@@ -222,7 +222,7 @@ class Box:
 
 
 def answer(box: Box, m: dict) -> dict | None:
-    """回一条 MCP 消息。通知不用回。"""
+    """Reply to one MCP message. Notifications require no response."""
     if "id" not in m:
         return None
     kind, p, r = m.get("method"), m.get("params") or {}, None
@@ -253,7 +253,7 @@ def serve(box: Box, lines, out) -> None:
 
 if __name__ == "__main__":
     out = open(sys.stdout.fileno(), "w", encoding="utf-8", newline="\n", closefd=False)
-    sys.stdout = sys.stderr  # 别的地方打印的东西不能混进来
+    sys.stdout = sys.stderr  # Keep unrelated print output out of the protocol stream.
     box = Box(Path(sys.argv[1]))
     try:
         serve(box, open(sys.stdin.fileno(), encoding="utf-8", closefd=False), out)

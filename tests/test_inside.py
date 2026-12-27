@@ -1,4 +1,4 @@
-"""SPSS 里面的入口：没有侧边栏，问题和回答都走 SPSS 自己的对话框和查看器。"""
+"""Test the entry point inside SPSS. Use SPSS dialogs and the Viewer for questions and answers without a sidebar."""
 
 import ast
 import importlib.util
@@ -50,7 +50,7 @@ def test_user_can_correct_reversed_items(me):
     assert "syntax" not in wrong and "Q7" not in "".join(x for x in wrong["parts"][0]["text"] if "反向题：" in x)
     fixed = me.ask(ASK | {"reversed": ["Q3"], "confirm": True})
     assert "Q3_R" in fixed["syntax"] and "Q7_R" not in fixed["syntax"]
-    assert me.ask(ASK)["syntax"] == fixed["syntax"]  # 改过的也记住
+    assert me.ask(ASK)["syntax"] == fixed["syntax"]  # Remember edits too.
     with pytest.raises(DataError, match="gender 不在"):
         me.ask(ASK | {"reversed": ["gender"]})
 
@@ -66,7 +66,7 @@ def test_talks_line_by_line_like_spss_does(tmp_path):
     say = lambda d: (p.stdin.write((json.dumps(d) + "\n").encode("ascii")), p.stdin.flush(), json.loads(p.stdout.readline().decode("utf-8")))[-1]
     assert "syntax" in say(ASK | {"op": "ask", "confirm": True})
     assert say({"op": "read", "file": str(OUT)})["parts"][0]["title"].startswith("答：")
-    assert say({"op": "read", "file": str(tmp_path / "没有.xml")})["parts"][0]["title"] == "没有完成"  # 出错也要有回话
+    assert say({"op": "read", "file": str(tmp_path / "没有.xml")})["parts"][0]["title"] == "没有完成"  # Return a response even on error.
     p.stdin.close()
     assert p.wait(20) == 0
 

@@ -1,4 +1,4 @@
-"""真实窗口测试：启动假 SPSS 和侧边栏，移动、最小化、最大化，检查侧边栏位置。运行约 20 秒，会在屏幕上弹窗。"""
+"""Test docking with real windows. Launch a mock SPSS window and the sidebar, then check sidebar placement after moving, minimizing, and maximizing the window. Opens visible windows for about 20 seconds."""
 
 import os
 import re
@@ -57,7 +57,7 @@ try:
     time.sleep(1.2)
     t, s, work = dock.visible_rect(f), dock.visible_rect(w), dock.work_area(f)
     check("SPSS 最大化时让出右边一栏", glued()[0] and abs(t.right - s.left) <= 2 and abs(s.right - work.right) <= 2 and abs(t.left - work.left) <= 2, f"{tuple(t)} {tuple(s)}")
-    u.PostMessageW(w, 0x10, 0, 0)  # 用户点侧边栏的关闭按钮
+    u.PostMessageW(w, 0x10, 0, 0)  # The user clicks the sidebar's close button.
     time.sleep(1)
     check("关掉侧边栏后 SPSS 恢复最大化", u.IsZoomed(f))
     side.wait(10)

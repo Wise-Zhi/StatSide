@@ -1,7 +1,7 @@
-"""在真 SPSS 里核对疑难情况，约一分钟。会打开一个 SPSS，结束后请正常关闭以归还授权。
+"""Check edge cases in a real SPSS instance in about a minute. Close it normally afterward to release the license.
 
-需要 SPSS 能正常启动（网络授权要连上学校网络），并且当前没有打开别的 SPSS。
-期望值由 SciPy 另外算出，不是抄 SPSS 的。
+SPSS must be able to start, with a campus network connection for network licenses. No other SPSS instance should be open.
+SciPy computes expected values independently of SPSS.
 """
 
 import subprocess
@@ -41,7 +41,7 @@ def make(path):
     return df
 
 
-BAD = {"same": [4, 14], "fast": [24, 34, 44], "blank": [54], "dup": [61]}  # 从 0 数的行号
+BAD = {"same": [4, 14], "fast": [24, 34, 44], "blank": [54], "dup": [61]}  # Zero-based row numbers
 
 
 def make_dirty(path):
@@ -57,7 +57,7 @@ def make_dirty(path):
     df.loc[BAD["fast"], "time"] = [5.0, 10.0, 20.0]
     df.loc[BAD["blank"], q[:4]] = np.nan
     df.loc[BAD["dup"], q + ["major", "time"]] = df.loc[60, q + ["major", "time"]].to_list()
-    df.loc[70, "time"] = np.nan  # 没记录用时的不能算太快
+    df.loc[70, "time"] = np.nan  # Missing completion times must not count as too fast.
     pyreadstat.write_sav(df, str(path), column_labels=dict(ID="编号", major="专业", time="答题用时（秒）"))
     return df
 
@@ -153,7 +153,7 @@ def subprocess_syntax(syntax, link):
     try:
         spss.run(syntax, link)
     except spss.SpssError:
-        pass  # 设置类命令没有输出表格，不算错
+        pass  # Settings commands produce no output tables. This is expected.
 
 
 if __name__ == "__main__":

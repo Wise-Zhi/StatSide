@@ -1,6 +1,6 @@
-"""用固定规则看懂一份问卷：哪些是基本信息，哪些题属于同一个量表，哪里可疑。
+"""Use fixed rules to identify demographic fields, group questionnaire items into scales, and flag potential issues.
 
-这里只给出“猜测”，反向题和缺失值都要由用户确认后才会进入语法。
+These are suggestions. Include reverse scoring and missing values in syntax only after user confirmation.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ def _num(x: float) -> float | int:
 
 
 def suspicious_codes(ds: Dataset, v: Variable) -> list[dict]:
-    """找出像 999 这样混在数据里的缺失编码。"""
+    """Detect possible missing-value codes such as 999 among the observations."""
     if v.kind != "numeric":
         return []
     s = ds.valid(v.name)
@@ -80,7 +80,7 @@ def _label_prefix(v: Variable) -> str:
 
 
 def _sustained_max(maxima: list[float], keep: int = 3) -> list[float]:
-    """没有值标签时按最大值分段；只有连续 keep 题以上都变了才算换了量表。"""
+    """Without value labels, split by maximum value. Start a new scale only if the change persists for at least keep consecutive items."""
     out = list(maxima)
     i = 0
     while i < len(out):
@@ -94,7 +94,7 @@ def _sustained_max(maxima: list[float], keep: int = 3) -> list[float]:
 
 
 def _reverse_candidates(ds: Dataset, items: list[str], drop: dict[str, list]) -> tuple[list[str], str]:
-    """第一主成分上方向与多数题相反的题。只能提示，不能证明。"""
+    """Flag items whose loadings on the first principal component have the opposite sign to most others. This is suggestive only."""
     x = ds.frame[items].copy()
     for n in items:
         x.loc[~x.index.isin(ds.valid(n).index), n] = np.nan

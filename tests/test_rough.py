@@ -1,4 +1,4 @@
-"""用着用着会碰到的坎：打岔、断线、说漏嘴。"""
+"""Test interruptions, lost connections and unintended disclosures during normal use."""
 
 import queue
 import time
@@ -106,7 +106,7 @@ def test_a_number_sent_while_busy_waits_for_the_user(me):  # noqa: F811
     f.during = type_more
     ask(d, f, "男生和女生的焦虑有没有差别")
     d.tick()
-    assert "\n> 1\n" in f.text  # 选项可能已经变了，不替他选
+    assert "\n> 1\n" in f.text  # The choices may have changed. Let the user choose.
 
 
 def test_long_chats_are_kept_whole(me):  # noqa: F811
@@ -172,7 +172,7 @@ def test_numbers_show_before_the_explanation(me):  # noqa: F811
 
 def test_typing_on_the_line_goes_back_into_the_box(me):  # noqa: F811
     d, f = me
-    for spot in ("─" * 9, desk.HINT.strip(), "● AI  焦虑问卷.sav"):  # 点到横线、说明、上面的旧话里再打字
+    for spot in ("─" * 9, desk.HINT.strip(), "● AI  焦虑问卷.sav"):  # Click the divider, instructions or earlier messages, then type.
         clean, i = f.text, f.text.rindex(spot) + 4
         f.text = f.text[:i] + "详细" + f.text[i:]
         d.tick(), d.tick()
@@ -216,7 +216,7 @@ def test_words_typed_while_busy_stay_visible(me):  # noqa: F811
 def test_fast_typing_is_never_redrawn(me):  # noqa: F811
     d, f = me
     n = len(f.seen)
-    for i in range(1, 5):  # 每看一眼都多了一个字
+    for i in range(1, 5):  # Each read reveals one more character.
         f.text = f.text.replace("\n> " + "/new"[:i - 1], "\n> " + "/new"[:i])
         d.tick()
         assert len(f.seen) == n

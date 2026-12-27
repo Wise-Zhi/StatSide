@@ -1,4 +1,4 @@
-"""假的 SPSS 窗口，用来手动试吸附。这台电脑没有 SPSS 时用它。"""
+"""Use this mock SPSS window to test docking manually on computers without SPSS."""
 
 import tkinter as tk
 

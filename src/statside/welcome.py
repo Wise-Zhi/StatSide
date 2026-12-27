@@ -1,6 +1,6 @@
-"""首次连接 AI 和 /model。界面沿用当前对话语言。
+"""Handle initial AI setup and /model in the current conversation language.
 
-每一步只问一件事，打数字就行。Key 粘贴进来马上从窗口里抹掉，不进聊天记录，也不发给别的地方。
+Ask one question per step and accept numeric choices. Immediately clear pasted keys from the window, exclude them from chat history, and never send them elsewhere.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from . import ai, connect, lang
 from .lang import L
 
 BACK = re.compile(r"(返回|上一步|取消|退出|算了|back|cancel|exit|quit)[。.!！]*", re.I)
-MOST = 6  # 模型最多列几个
+MOST = 6  # Maximum number of models to list
 
 
 class Guide:
@@ -22,10 +22,10 @@ class Guide:
         self.who, self.house, self.models = "", None, []
         self.step, self.rows = None, []
 
-    # ---------- 问和答 ----------
+    # ---------- Prompts and responses ----------
 
     def ask(self, step, title: str, options: list, *notes: str) -> None:
-        """列选项。每个是（显示的字，选了做什么）。"""
+        """List options as (display text, action) pairs."""
         self.step, self.rows = step, [f for _, f in options]
         self.desk.say(title, *([""] if options else []), *(f"  {i}  {a}" for i, (a, _) in enumerate(options, 1)), *(["", *notes] if notes else []))
 
@@ -51,22 +51,22 @@ class Guide:
 
     def leave(self) -> None:
         self.desk.guide = None
-        if self.first and not connect.known(self.home):  # 半路退出也算选过了，不然每次都来问
+        if self.first and not connect.known(self.home):  # Count early exit as a choice to avoid prompting on every launch.
             connect.off(self.home)
         h = connect.house(self.home)
         self.desk.say(L(f"{connect.name(h.who)} · {h.model}", f"{connect.name(h.who)} · {h.model}") if h else
                       L("未连接 AI · /model", "No AI connected · /model"))
         self.after()
 
-    # ---------- 第一次打开 ----------
+    # ---------- First launch ----------
 
     def start(self) -> None:
         self.firms()
 
-    # ---------- 选哪一家 ----------
+    # ---------- Provider selection ----------
 
     def current(self) -> None:
-        """/model：接着的时候先列这一家的模型。"""
+        """For /model, list the current provider's models first if connected."""
         h = connect.house(self.home)
         if not h:
             return self.firms()
@@ -115,7 +115,7 @@ class Guide:
     def pick(self, who: str) -> None:
         self.who = who
         old = connect.saved(self.home, who)
-        if old:  # 填过了，直接换过去
+        if old:  # Switch directly if a key has already been entered.
             return self.check(old)
         self.house = connect.House(connect.FIRMS[who][1], connect.url(who), "", "", who)
         if who == "other":
@@ -153,7 +153,7 @@ class Guide:
         self.check(replace(self.house, key=q))
 
     def got_key(self, key: str) -> None:
-        """误贴到聊天或其他设置步骤的 Key 绝不自动验证。"""
+        """Never automatically verify a key pasted into chat or an unrelated setup step."""
         provider = connect.whose(key)
         hint = connect.name(provider) + " · " if provider else ""
         self.desk.say(hint + L("疑似 API Key，没有发出去。选好服务后，在提示输入 Key 时再粘贴。",
@@ -197,6 +197,6 @@ class Guide:
         self.after()
 
     def after(self) -> None:
-        """第一次用的，接着去选数据。"""
+        """Continue to data selection for first-time users."""
         if self.first:
             self.desk.to_data()

@@ -1,4 +1,4 @@
-"""测量自动提示的稳定性。保留每次抽样的指标，不写逐人答卷。"""
+"""Measure the stability of automatic suggestions. Keep metrics for each sample without recording individual responses."""
 
 import numpy as np
 import pandas as pd
@@ -16,7 +16,7 @@ def assess(dataset, indices):
     sample = data.Dataset(dataset.filename, ext, frame, dataset.variables)
     profile = recognize.recognize(sample)
     groups = profile["scales"]
-    # 题号来自既定计分键，不用识别器返回的分组作为参考。
+    # Use item numbers from the established scoring key as the reference, independent of the detector's grouping.
     items = ITEMS[ext]
     truth = [items[:10], items[10:]]
     complete = int(frame[truth[0]].notna().all(axis=1).sum())
@@ -38,14 +38,14 @@ def subsamples(datasets):
     rng = np.random.default_rng(SEED)
     for n in (*SIZES, 326):
         for trial in range(TRIALS if n < 326 else 1):
-            # 同一次两种格式共用行索引。全样本仅查一次，保留原行序。
+            # Share row indices across formats within each draw. Check the full sample only once in original row order.
             ix = rng.choice(326, n, replace=False) if n < 326 else np.arange(n)
             for ext, ds in datasets.items():
                 yield dict(ext=ext, n=n, trial=trial, **assess(ds, ix))
 
 
 def generated():
-    """全为正向题。两种情境共用 U 和噪声，第二种把负相关的两个构念混在一起。"""
+    """All items are positively keyed. Both scenarios share U and noise. The second mixes two negatively correlated constructs."""
     rng = np.random.default_rng(SEED + 1)
     keys = [f"Q{i}" for i in range(1, 11)]
     labels = {i: str(i) for i in range(1, 6)}

@@ -1,4 +1,4 @@
-"""连接用户已经打开的 SPSS。只用 SPSS 自带的官方脚本接口，不改它的任何文件。"""
+"""Connect to an existing SPSS session through its official bundled scripting API without modifying any SPSS files."""
 
 from __future__ import annotations
 
@@ -27,21 +27,21 @@ _k32.CloseHandle.argtypes = [wintypes.HANDLE]
 dock.user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 
 
-# 数据窗口的标题像 “*问卷.sav [数据集1] - IBM SPSS Statistics 数据编辑器”，星号表示有未保存的修改
+# Example data window title: "*Survey.sav [DataSet1] - IBM SPSS Statistics Data Editor". The asterisk indicates unsaved changes.
 EDITOR = re.compile(r"^(\*?)(.*?) \[([^\[\]]+)\] - IBM SPSS Statistics.*(数据编辑器|資料編輯器|Data Editor)")
 BLANK = re.compile(r"^(无标题|未标题|無標題|未命名|Untitled)\s*\d*$", re.I)
 
 
 class SpssError(RuntimeError):
-    """能直接给用户看的 SPSS 连接问题。"""
+    """An SPSS connection error suitable for display to the user."""
 
 
 class Manual(SpssError):
-    """这个 SPSS 不能自动连，只能拖文件、复制语法。"""
+    """This SPSS installation requires manual file drag-and-drop and syntax copying because automatic connection is unavailable."""
 
 
 class DataChanged(SpssError):
-    """读取之后，用户在 SPSS 里增删了行或列。"""
+    """The user added or removed rows or columns in SPSS after the data was read."""
 
 
 class _Entry(ctypes.Structure):
@@ -56,7 +56,7 @@ _k32.Process32FirstW.argtypes = _k32.Process32NextW.argtypes = [wintypes.HANDLE,
 
 
 def _processes() -> dict[int, tuple[str, int]]:
-    """{进程号: (程序名, 父进程号)}"""
+    """{process_id: (program_name, parent_process_id)}"""
     out, e = {}, _Entry(size=ctypes.sizeof(_Entry))
     snap = _k32.CreateToolhelp32Snapshot(2, 0)
     try:
@@ -83,7 +83,7 @@ def _has_window(pid: int) -> bool:
 
 
 def version(home: Path) -> tuple[int, ...]:
-    """stats.exe 上写的版本号，读不到就是空的。"""
+    """Return the version from stats.exe or an empty string if unavailable."""
     v, exe, size = ctypes.WinDLL("version"), str(home / "stats.exe"), wintypes.DWORD()
     n = v.GetFileVersionInfoSizeW(exe, ctypes.byref(size))
     buf, at = ctypes.create_string_buffer(n or 1), ctypes.POINTER(wintypes.DWORD)()
@@ -93,17 +93,17 @@ def version(home: Path) -> tuple[int, ...]:
 
 
 def launcher(home: Path) -> Path | None:
-    """SPSS 自带的 Python 3。24 版起才有。"""
+    """Locate the Python 3 interpreter bundled with SPSS since version 24."""
     return next((x for x in (home / "statisticspython3.bat", home / "bin" / "statisticspython3.bat") if x.exists()), None)
 
 
 def shut_out(home: Path) -> bool:
-    """29 到 31.0.1：从外面连会另开一个看不见的 SPSS，只能从里面启动。"""
+    """SPSS 29 through 31.0.1 must launch the helper internally because external connections start a hidden SPSS instance."""
     return (29,) <= version(home) < (31, 0, 2)
 
 
 def installed() -> list[Path]:
-    """装过的 SPSS，新的在前。先问 Windows，再看每个盘常见的位置。"""
+    """List SPSS installations newest first. Query Windows, then check common locations on each drive."""
     import winreg
     out = []
     for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
@@ -124,7 +124,7 @@ def installed() -> list[Path]:
     return sorted({x for x in out if (x / "stats.exe").is_file()}, key=version, reverse=True)
 
 
-_manual: set[Path] = set()  # 试过、确定不能自动连的 SPSS，不再反复试
+_manual: set[Path] = set()  # Skip installations already confirmed to lack automatic connection support.
 
 
 def manual() -> bool:
@@ -145,19 +145,19 @@ def _exe(hwnd: int) -> Path | None:
 
 
 def active() -> dict | None:
-    """用户眼前的那份数据。只看窗口标题，不连接 SPSS，所以可以经常问。"""
+    """Identify the user's current dataset from window titles alone. This avoids connecting to SPSS on frequent checks."""
     if manual():
         return None
     for hwnd in dock.find_windows(EDITOR):
         star, file, name = EDITOR.search(dock.title(hwnd)).groups()[:3]
-        if not star and BLANK.match(file):  # 刚打开 SPSS 时的空表
+        if not star and BLANK.match(file):  # Empty sheet shown at SPSS startup
             continue
         return {"file": file, "name": name}
     return None
 
 
 def home() -> Path | None:
-    """正在运行的 SPSS 的安装目录；没有打开就是 None。"""
+    """Return the running SPSS installation directory or None if SPSS is closed."""
     for hwnd in dock.find_windows(re.compile(dock.DEFAULT_TARGET)):
         exe = _exe(hwnd)
         if exe and exe.name.lower() == "stats.exe":
@@ -171,7 +171,7 @@ def _manual_hint() -> str:
 
 
 def _guard_connection(where: Path, before: dict, folder: Path) -> None:
-    """只报告本次连接助手直接启动的隐藏副本。进程列表不能用来决定关闭哪个会话。"""
+    """Report only hidden instances launched directly by this connection helper. Never use the process list to decide which session to close."""
     try:
         worker = int((folder / "worker.pid").read_text(encoding="ascii"))
     except (OSError, ValueError):
@@ -183,7 +183,7 @@ def _guard_connection(where: Path, before: dict, folder: Path) -> None:
 
 
 def _stop_launcher(launcher: subprocess.Popen) -> None:
-    """超时后只通过创建时保存的句柄停止自己的 cmd，保留所有 SPSS 会话。"""
+    """On timeout, stop only our cmd process using the handle saved at creation. Leave all SPSS sessions running."""
     if launcher.poll() is None:
         launcher.terminate()
         launcher.wait(5)
@@ -200,8 +200,8 @@ def _call(req: dict, folder: Path) -> dict:
         _manual.add(where)
         raise Manual(L("这个 SPSS 没有装 Python 组件，连不上。", "This SPSS has no Python component, so I cannot connect. ") + _manual_hint())
     before = _processes()
-    # 脚本复制到临时文件夹，用短文件名启动：安装路径可能带空格或太长，
-    # 而且本目录的 spss.py 会顶替 SPSS 自带的 spss 模块
+    # Copy the script to a temporary directory and launch it by its short name. The install path may be long or contain spaces,
+    # and the local spss.py would shadow the spss module bundled with SPSS.
     shutil.copyfile(WORKER, folder / "worker.py")
     request, reply = folder / "request.json", folder / "reply.json"
     request.write_text(json.dumps(req, ensure_ascii=False), encoding="utf-8")
@@ -223,7 +223,7 @@ def _call(req: dict, folder: Path) -> dict:
 
 
 def read_active(name: str = "") -> tuple[dict, bytes]:
-    """返回当前（或指定的）数据的身份和一份 .sav 副本。副本读完就删。"""
+    """Return the identity of the active or specified dataset and a .sav copy. Delete the copy after reading it."""
     with _lock, tempfile.TemporaryDirectory(prefix="statside-", ignore_cleanup_errors=True) as d:
         f = Path(d) / "data.sav"
         out = _call({"op": "snapshot", "file": f.as_posix(), "name": name}, Path(d))
@@ -235,7 +235,7 @@ def read_active(name: str = "") -> tuple[dict, bytes]:
 
 
 def run(syntax: str, link: dict) -> bytes:
-    """在用户眼前的 SPSS 里运行，返回 OMS 结果。link 是读取时的数据身份，运行后更新行列数。"""
+    """Run in the user's visible SPSS session and return OMS output. link identifies the dataset at read time. Update its dimensions after execution."""
     with _lock, tempfile.TemporaryDirectory(prefix="statside-", ignore_cleanup_errors=True) as d:
         f = Path(d) / "result.xml"
         out = _call({"op": "run", "file": f.as_posix(), "syntax": syntax, **link}, Path(d))

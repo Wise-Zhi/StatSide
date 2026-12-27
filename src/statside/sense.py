@@ -1,6 +1,6 @@
-"""防低级错误：因变量和自变量搞反、谁高谁低说反、正负相关说反。
+"""Guard against swapped dependent and independent variables, reversed group comparisons, and incorrect correlation signs.
 
-都从真正运行的语法和 SPSS 的表里读，不听 AI 自己说。
+Read the executed syntax and SPSS tables directly, independently of the AI's account.
 """
 
 from __future__ import annotations
@@ -18,13 +18,13 @@ def _names(text: str) -> list[str]:
 
 
 def _split(text: str) -> tuple[list[str], list[str]]:
-    """y BY 分组 WITH 协变量。"""
+    """y BY grouping_variables WITH covariates."""
     head = re.split(r"\b(?:BY|WITH)\b", text, flags=re.I)
     return _names(head[0]), [n for x in head[1:] for n in _names(x)]
 
 
 def roles(commands: list[str]) -> list[tuple[list[str], list[str]]]:
-    """每条命令里谁是因变量、谁是自变量（分组也算自变量）。看不出来的命令就跳过。"""
+    """Identify dependent and independent variables in each command, counting grouping variables as independent. Skip commands with unclear roles."""
     out = []
     for c in commands:
         c = " ".join(re.sub(r"'(?:[^']|'')*'|\"[^\"]*\"", " ", c).split())
@@ -62,7 +62,7 @@ def say_roles(y: list[str], x: list[str]) -> str:
 
 
 def _axes(c: str) -> list[tuple[list[str], list[str]]]:
-    """GRAPH 画出来的（横轴，纵轴）。SPSS 规定散点图 A WITH B 的 A 是横轴，和 CURVEFIT 正好相反，AI 真机上弄反过。"""
+    """Return (x, y) for GRAPH. In SPSS scatterplots, A WITH B puts A on the x-axis, the reverse of CURVEFIT. The AI has swapped these in practice."""
     out = []
     for kind, body in re.findall(r"/\s*(SCATTERPLOT|BAR|LINE|AREA|ERRORBAR)\w*\s*(?:\([^)]*\))?\s*=\s*([^/]*)", c, re.I):
         if kind.upper().startswith("SCATTER"):
@@ -76,7 +76,7 @@ def _axes(c: str) -> list[tuple[list[str], list[str]]]:
 
 
 def drawn(code: str, commands: list[str]) -> list[tuple[list[str], list[str]]]:
-    """每张图的（横轴，纵轴）是哪个变量，从真正运行的语法里读。看不出来的就不说。"""
+    """Read each chart's (x, y) variables from the executed syntax. Omit charts whose axes cannot be identified."""
     out = []
     for c in commands:
         c = " ".join(c.split())
@@ -96,7 +96,7 @@ def say_axes(x: list[str], y: list[str]) -> str:
     return L(f"横轴：{'、'.join(x)}；纵轴：{'、'.join(y)}", f"Horizontal axis: {', '.join(x)}; vertical axis: {', '.join(y)}")
 
 
-# ---------- 谁高谁低 ----------
+# ---------- Group ordering ----------
 
 def _num(x: str) -> float | None:
     try:
@@ -106,7 +106,7 @@ def _num(x: str) -> float | None:
 
 
 def pairs(tables: list[dict]) -> list[tuple[str, str, str, float, float | None, str]]:
-    """事后检验表里的两两比较：（因变量和方法，高的组，低的组，差多少，p，p 原样）。方向只看差值的正负。"""
+    """Read post hoc comparisons as (outcome and method, higher group, lower group, difference, p, original p text). Use only the sign of the difference to determine direction."""
     out = []
     for t in tables:
         if not re.search(r"多重比较|成对比较|两两比较|Multiple Comparisons|Pairwise Comparisons", t["title"], re.I):
@@ -116,14 +116,14 @@ def pairs(tables: list[dict]) -> list[tuple[str, str, str, float, float | None, 
         for r in t["rows"]:
             path = re.split(r"，|, ", r[0])
             diff = _num(r[d]) if d is not None else None
-            if len(path) < 2 or not diff or diff < 0:  # 每一对出现两次，一正一负，只留正的：前面那组更高
+            if len(path) < 2 or not diff or diff < 0:  # Each pair appears with both signs. Keep the positive difference, where the first group is higher.
                 continue
             out.append(("，".join(path[:-2]), path[-2], path[-1], diff, _num(r[p]) if p is not None else None, r[p] if p is not None else ""))
     return out
 
 
 def say_pairs(got: list[tuple]) -> list[str]:
-    """能直接看的结论，程序写的，不经过 AI。"""
+    """Generate readable conclusions programmatically without AI."""
     out = []
     for kind in dict.fromkeys(x[0] for x in got):
         mine = [x for x in got if x[0] == kind]
@@ -134,7 +134,7 @@ def say_pairs(got: list[tuple]) -> list[str]:
 
 
 def order(lines: list[str]) -> set[tuple[str, str]]:
-    """从程序写的句子里读出各组平均值，得到（高的组，低的组）。"""
+    """Extract group means from program-generated sentences to obtain (higher group, lower group) pairs."""
     out = set()
     for x in lines:
         got = [(n.strip(), _num(m)) for n, m in re.findall(r"([^\s（(；;，,：:。]+)\s*[（(]M = ([\d.−-]+)", re.sub(r"(?<=[）)])[与和]|(?<=[）)]) and ", "；", x))]
@@ -156,13 +156,13 @@ def _reversed(part: str, hi: str, lo: str) -> bool:
 
 
 def directions(parts: list[str], known: set[tuple[str, str]]) -> list[str]:
-    """删掉把高低说反的句子。同一对在不同变量上方向不一样时分不清，不管。"""
+    """Remove sentences that reverse group rankings. Skip ambiguous pairs ranked differently across variables."""
     sure = {(a, b) for a, b in known if (b, a) not in known}
     return [x for x in parts if _NOT.search(x) or not any(_reversed(x, a, b) for a, b in sure)]
 
 
 def signs(parts: list[str], lines: list[str]) -> list[str]:
-    """相关和回归系数全是正的或全是负的时，删掉把正负说反的句子。"""
+    """When all correlations and regression coefficients have the same sign, remove sentences that report the opposite sign."""
     got = {x[0] in "−-" for y in lines for x in re.findall(r"(?:\br\([^)]*\)|\br|ρ|\brs\([^)]*\)|β) = ([−-]?\.?\d)", y)}
     if len(got) != 1:
         return parts

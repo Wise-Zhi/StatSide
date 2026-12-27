@@ -1,4 +1,4 @@
-"""终端窗口。窗口全开在另一个 Windows 桌面上（见 away.py），也不碰用户的剪贴板。"""
+"""Test terminal windows on a separate Windows desktop (see away.py) without touching the user's clipboard."""
 import queue
 import threading
 import time
@@ -16,7 +16,7 @@ ASK = ("AI", ["选哪个？", "", "  1  对", "  2  不对", "     重新选变�
 
 
 def on(t, f):
-    """在界面线程里做一件事，拿回结果。"""
+    """Run an action on the UI thread and return its result."""
     out = queue.Queue()
     def do(ui):
         try:
@@ -57,7 +57,7 @@ def window():
 
 @pytest.fixture
 def t(window):
-    """大家共用一个窗口（那个桌面上开窗口要两秒），用完清空。"""
+    """Share one window because opening it on that desktop takes two seconds. Clear it after each use."""
     if not window.alive():
         window.open(AT, focus=False)
     window.on_menu(None)
@@ -80,7 +80,7 @@ def fast(monkeypatch):
     monkeypatch.setattr(term, "SPEED", 5000.0)
 
 
-# ---------- 不开窗口 ----------
+# ---------- Without a window ----------
 
 W = lambda s: sum(2 if term.wide(c) else 1 for c in s)
 
@@ -95,7 +95,7 @@ def test_fold_keeps_words_and_punctuation():
 
 @pytest.mark.parametrize("room", range(12, 60, 7))
 def test_quotes_next_to_chinese_are_counted_wide(room):
-    """中文旁边的引号画出来是两格宽，断行时也得按两格算，不然右边会被切掉。"""
+    """Quotes next to Chinese text render two cells wide. Count both cells when wrapping to avoid clipping the right edge."""
     real = lambda s: sum(2 if zh else 1 for zh in term.chinese(s))
     text = "最低的是“我感到心跳加快”，最高的是“我感到坐立不安”。因为只抽出一个因子，写一句“单维结构”即可…"
     drawn = term.Para("text", "● ", text).draw(room, real, 1)
@@ -130,7 +130,7 @@ def test_log_is_joined():
     a, b, c, d = (("AI", (x,)) for x in "abcd")
     assert joined([], [a, b]) == ([a, b], True) and joined([], [a]) == ([a], False)
     assert joined([a, b], [a, b, c]) == ([a, b, c], False)
-    assert joined([a, b, c], [b, c, d]) == ([a, b, c, d], False)  # 前面太旧的去掉了，屏幕上还留着
+    assert joined([a, b, c], [b, c, d]) == ([a, b, c, d], False)  # Older entries trimmed from history remain on screen.
     assert joined([a, b], [c, d]) == ([c, d], True)
     assert joined([a, b], []) == ([], True)
 
@@ -171,7 +171,7 @@ def test_pace():
     assert took(120) == pytest.approx(2, abs=0.1) and took(6000) == pytest.approx(term.CAP, abs=0.5)
 
 
-# ---------- 开窗口 ----------
+# ---------- With a window ----------
 
 def test_types_out_and_only_adds(t):
     log = [DATA, ("我", ["有关系吗"])]
@@ -181,7 +181,7 @@ def test_types_out_and_only_adds(t):
     start = time.monotonic()
     t.show([*log, ("AI", [new])], busy="想")
     assert not t.wait_shown(0.3) and 0 < len(text(t).split("● AI  ")[-1]) < len(new)
-    t.show([*log, ("AI", [new])], busy="想")  # 重复调用不重来
+    t.show([*log, ("AI", [new])], busy="想")  # Repeated calls do not restart output.
     assert t.wait_shown(5) and 0.6 < time.monotonic() - start < 2
     assert text(t).replace("\n      ", "").count(new) == 1
 
@@ -272,7 +272,7 @@ def test_pick_an_option(t, fast):
     t.show([DATA, ASK])
     t.wait_shown(3)
     on(t, lambda ui: ui.enter())
-    assert t.take() is None  # 没选就不算
+    assert t.take() is None  # Ignore the choice if none is selected.
     on(t, lambda ui: (ui.updown(1), ui.updown(1)))
     assert "❯ 2  不对\n" in text(t) and text(t).count("❯") == 1
     on(t, lambda ui: ui.root.geometry("500x700+0+0") or ui.enter())
@@ -382,12 +382,12 @@ def test_called_from_many_threads(t, fast):
 
 
 def test_opens_in_the_middle_and_remembers_where_it_was():
-    """普通窗口：不贴边，用户挪过以后记得位置。"""
+    """A regular window stays undocked and remembers where the user moved it."""
     t = Terminal()
     try:
         t.open()
         x, y, w, h = t.rect()
-        a = on(t, lambda ui: dock.work_area(t.hwnd))  # 在界面线程里量，高分屏上才是真的像素
+        a = on(t, lambda ui: dock.work_area(t.hwnd))  # Measure on the UI thread to get physical pixels on high-DPI displays.
         assert abs((x + w / 2) - (a.left + a.right) / 2) <= 1 and abs((y + h / 2) - (a.top + a.bottom) / 2) <= 1 and w < a.right - a.left
         on(t, lambda ui: ui.root.geometry("700x500+300+200"))
         assert until(lambda: t.rect()[:2] == (300, 200))

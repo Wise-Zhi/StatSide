@@ -1,10 +1,11 @@
-"""自己画的终端：样子和手感照着 Claude Code 的终端，是一个普通的独立窗口，位置大小由用户定。
+"""Custom terminal with Claude Code's look and feel in a standalone window the user can move and resize.
 
-只管显示和打字，不懂 SPSS，也不懂 AI。界面整个跑在自己的线程里，别的线程随时可以调下面这些方法，不会被卡住。
+Handles display and input only, with no SPSS or AI logic. The UI runs on its own thread.
+Other threads can call these methods at any time without blocking.
 
-    t = Terminal(); t.on_menu(f); t.open(rect)
-    t.show(log, busy="正在想")          # 每次都给整份聊天，自己算出哪些是新的
-    q = t.take()                        # 用户按了回车的话，没有就是 None
+t = Terminal(); t.on_menu(f); t.open(rect)
+t.show(log, busy="Thinking")  # Pass the full chat each time. The terminal detects changes.
+q = t.take()                  # Get the submission on Enter, or None if none is pending.
 """
 
 from __future__ import annotations
@@ -24,15 +25,15 @@ from . import connect, dock
 from .display import prompt, units
 from .lang import L
 
-SPEED, CAP = 60.0, 8.0          # 每秒出几个字；再长的话也大约这么多秒出完，越往后越快
-CODE = "\x01"                   # 以它开头的一行是 SPSS 语法
-GLYPHS = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"          # 转圈的符号
-LONG = 800                      # 粘贴的字比这多，输入框里只放一个占位，发送时换回来
-MOST = 8                        # 输入框最多长到几行，菜单最多列几条
-KEEP = 400                      # 屏幕上最多留多少条
+SPEED, CAP = 60.0, 8.0          # Characters per second and approximate time limit in seconds. Longer replies speed up as they render.
+CODE = "\x01"                   # Lines starting with this prefix contain SPSS syntax.
+GLYPHS = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"          # Spinner frames
+LONG = 800                      # Replace longer pastes with a placeholder in the input box and restore the text on send.
+MOST = 8                        # Maximum input lines and menu items
+KEEP = 400                      # Maximum entries to keep on screen
 LATIN, CHINESE = ("Cascadia Mono", "Consolas", "Courier New"), ("Microsoft YaHei", "DengXian", "NSimSun")
-START = (820, 600)              # 没给位置时开多大（100% 缩放下的像素），放在屏幕中间
-SIZE = 14                       # 100% 缩放下英文字的像素
+START = (820, 600)              # Default window size in pixels at 100% scaling. Center it if no position is given.
+SIZE = 14                       # Latin font size in pixels at 100% scaling
 
 THEMES = {
     "dark": dict(bg="#191B1F", fg="#E6E9ED", dim="#A6AFBA", rule="#636E7C", band="#233449", said="#F4F8FF", accent="#90C5FF", pick="#BBC6FF", select="#244F75", thumb="#535E6C",
@@ -52,17 +53,17 @@ imm.ImmSetCompositionFontW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
 
 
 class Gone(RuntimeError):
-    """窗口已经没了。"""
+    """The window no longer exists."""
 
 
-# ---------- 一行字怎么断、怎么上色（不碰界面，好测） ----------
+# ---------- Line wrapping and coloring (independent of the UI for testing) ----------
 
 def wide(c: str) -> bool:
     return unicodedata.east_asian_width(c) in "WF"
 
 
 def chinese(text: str) -> list[bool]:
-    """每个字用不用中文字体。引号、省略号跟着旁边的字走。"""
+    """Determine which characters use the Chinese font. Quotes and ellipses follow adjacent text."""
     out = [wide(c) for c in text]
     for i, c in enumerate(text):
         if c in "“”‘’…—·":
@@ -70,20 +71,20 @@ def chinese(text: str) -> list[bool]:
     return out
 
 
-NO_START = set("，。、；：？！）】》”’…,.;:?!)]}%")  # 不能在一行开头
-NO_END = set("（【《“‘([{")                            # 不能在一行末尾
+NO_START = set("，。、；：？！）】》”’…,.;:?!)]}%")  # Cannot start a line
+NO_END = set("（【《“‘([{")                            # Cannot end a line
 
 
 def sizes(text: str, width) -> list[int]:
-    """每个字占多宽。引号跟着旁边的字变宽，单独拿出来量会量窄。"""
+    """Measure each character. Quotes widen with adjacent text, so measuring them alone underestimates their width."""
     han = width("中")
     return [width("中" + c) - han if zh and not wide(c) else width(c) for c, zh in zip(text, chinese(text))]
 
 
 def fold(text: str, room: int, first: int, rest: int, width) -> list[str]:
-    """按像素断行。中文随处可断，英文在空格处断；标点不落在行首。first、rest 是第一行和后面各行已经占掉的宽。"""
+    """Wrap by pixel width. Break Chinese between characters and English at spaces. Keep punctuation off the start of a line. first and rest are the widths already taken on the first and subsequent lines."""
     size = sizes(text, width)
-    lines, line, used = [], [], first  # line 里是（字，宽）
+    lines, line, used = [], [], first  # line holds (character, width) pairs.
     text_of = lambda some: "".join(x for x, _ in some)
     for m in re.finditer(units(text) + r"|\s+|[^\s\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]+|.", text):
         word, w = m[0], sum(size[m.start():m.end()])
@@ -91,7 +92,7 @@ def fold(text: str, room: int, first: int, rest: int, width) -> list[str]:
             line.append((word, w))
             used += w
             continue
-        if word.isspace():  # 行末的空格不带到下一行
+        if word.isspace():  # Drop trailing spaces instead of carrying them to the next line.
             if line:
                 lines.append(text_of(line))
                 line, used = [], rest
@@ -106,7 +107,7 @@ def fold(text: str, room: int, first: int, rest: int, width) -> list[str]:
             line.append((word, w))
             used += w
             continue
-        for c, n in zip(word, size[m.start():m.end()]):  # 比一整行还长的网址、路径：硬断
+        for c, n in zip(word, size[m.start():m.end()]):  # Force a break in URLs and paths longer than a full line.
             if used + n > room and line:
                 lines.append(text_of(line))
                 line, used = [], rest
@@ -120,7 +121,7 @@ TOKEN = re.compile(r"(?P<text>'[^']*'?|\"[^\"]*\"?)|(?P<note>/\*.*?(?:\*/|$))|(?
 
 
 def colours(line: str, start: bool) -> list[str]:
-    """SPSS 语法一行里每个字的颜色。start：这一行是不是一条命令的开头。"""
+    """Color each character in a line of SPSS syntax. start indicates whether the line begins a command."""
     out = ["fg"] * len(line)
     if start and line.lstrip().startswith("*"):
         return ["note"] * len(line)
@@ -138,15 +139,15 @@ HANG = re.compile(r"\s*(?:(?:\d{1,2}[.、)]?|[·•⎿❯-])\s+)?")
 
 
 class Para(NamedTuple):
-    """屏幕上的一段。kind：said 用户的话，text AI 的话，code 语法，gap 空行。"""
+    """A display paragraph. kind is said for user input, text for AI replies, code for syntax, or gap for a blank line."""
     kind: str
-    lead: str       # 第一行前面的符号
+    lead: str       # First-line prefix
     text: str
     start: bool = False
-    end: str = ""   # 语法块的第一行 a、最后一行 z，上下多留一点
+    end: str = ""   # Mark the first (a) and last (z) lines of a syntax block for extra vertical spacing.
 
     def draw(self, room: int, width, cell: int) -> list[tuple[str, tuple]]:
-        """拆成（字，标签）。自动换的行打上 soft，复制时去掉。"""
+        """Split into (character, tag) pairs. Mark automatic breaks as soft so copying can omit them."""
         base = {"said": ("band", "said"), "code": ("block",)}.get(self.kind, ())
         mark = {"text": "answer", "said": "ask"}.get(self.kind, "dim")
         out = [(c, (*base, mark, *(("zh",) if wide(c) else ()))) for c in self.lead]
@@ -163,12 +164,12 @@ class Para(NamedTuple):
         pad = " " * (min(lead_cells + head, max(2, room // cell // 2)))
         i, zh = 0, chinese(text)
         first = lead_cells * cell
-        # 开头的缩进不参与断行
+        # Exclude leading indentation from wrapping.
         lines = fold(text[head:] if self.kind != "code" else text.lstrip(), room, first + width(text[:head] if self.kind != "code" else text[:len(text) - len(text.lstrip())]), len(pad) * cell, width)
         lines[0] = (text[:head] if self.kind != "code" else text[:len(text) - len(text.lstrip())]) + lines[0]
         for n, line in enumerate(lines):
             if n:
-                while i < len(text) and text[i].isspace() and not line.startswith(text[i]):  # 断行时去掉的空格
+                while i < len(text) and text[i].isspace() and not line.startswith(text[i]):  # Spaces removed during wrapping
                     out.append((text[i], (*base, "hid")))
                     i += 1
                 out += [("\n", (*base, "zh", "soft")), *((" ", (*base, "soft")) for _ in pad)]
@@ -184,7 +185,7 @@ HINT = re.compile(r"\besc\b|\b1\s*[-–]\s*\d", re.I)
 
 
 def choices(all_: list[Para]) -> list[tuple[int, str]]:
-    """最后一段话是不是以带编号的选项结尾：每个选项在第几段、编号是什么。"""
+    """Check whether the last message ends in numbered choices. Return each choice's paragraph index and number."""
     out: list[tuple[int, str]] = []
     for i in range(len(all_) - 1, -1, -1):
         p = all_[i]
@@ -194,7 +195,7 @@ def choices(all_: list[Para]) -> list[tuple[int, str]]:
         if m:
             out.insert(0, (i, m[1]))
         elif p.kind != "text" or not (p.text.startswith("  ") or (not out and HINT.search(p.text))):
-            break  # 选项下面缩进的是说明，最后可以有一行按键提示
+            break  # Indented lines explain the choice above. An optional final line lists keyboard shortcuts.
     return out if len(out) > 1 and [int(n) for _, n in out] == list(range(1, len(out) + 1)) else []
 
 
@@ -229,8 +230,8 @@ def paras(entries) -> list[Para]:
                     if out and out[-1].kind != "gap" and not first:
                         out.append(Para("gap", "", ""))
                     continue
-                y = y.lstrip() if y.lstrip().startswith("⎿") else y[2:] if y.startswith("  ") else y  # 左边两格我们自己留
-                # 统计量与结论左边对齐，分支线仍留在提示符一侧。
+                y = y.lstrip() if y.lstrip().startswith("⎿") else y[2:] if y.startswith("  ") else y  # Reserve two columns on the left here.
+                # Left-align statistics and conclusions while keeping branch lines on the prompt side.
                 lead = "    " if y.startswith("└ ") else "      " if re.match(r"(?:已做 \d+ 项检验|\d+ tests so far) ·", y) else "  "
                 out.append(Para("text", prompt(False) if first else lead, y.rstrip()))
                 first = False
@@ -240,7 +241,7 @@ def paras(entries) -> list[Para]:
 
 
 def joined(old: list, new: list) -> tuple[list, bool]:
-    """新的一份聊天接在屏幕上已有的后面。返回（现在该显示的，是不是换了一份聊天）。前面太旧被去掉的，屏幕上还留着。"""
+    """Append new chat content to the current display. Return (content to display, whether the chat changed). Keep older entries on screen even if trimmed from the incoming history."""
     if not old or new[:1] == old[:1]:
         return new, not old and len(new) > 1
     for k in range(1, len(old)):
@@ -251,7 +252,7 @@ def joined(old: list, new: list) -> tuple[list, bool]:
 
 
 class Pace:
-    """出字的快慢：先匀速，字多就慢慢加快。"""
+    """Start at a steady typing rate and gradually speed up for longer text."""
 
     def __init__(self):
         self.v0, self.v1, self.at, self.owed = SPEED, SPEED, 0.0, 0.0
@@ -272,17 +273,17 @@ class Pace:
         return n
 
 
-# ---------- 窗口 ----------
+# ---------- Window ----------
 
 class Terminal:
     def __init__(self, title: str = "AI Assistant", theme: str = "dark", size: int = SIZE):
         self.title, self.theme, self.size = title, theme, size
         self.jobs: queue.SimpleQueue = queue.SimpleQueue()
         self.lock = threading.Lock()
-        self.sent: deque = deque()      # 用户发了、还没被取走的
-        self.taken: list[str] = []      # 取走了、还没出现在聊天里的
+        self.sent: deque = deque()      # Submitted but not yet collected
+        self.taken: list[str] = []      # Collected but not yet in the chat
         self.box, self.busy, self.esc = "", "", False
-        self.sensitive = False  # 正在输入密钥，连格式不正确的输入也不能记到历史
+        self.sensitive = False  # Never save key input to history, even if the format is invalid.
         self.error: BaseException | None = None
         self.thread: threading.Thread | None = None
         self.ready, self.still = threading.Event(), threading.Event()
@@ -293,10 +294,10 @@ class Terminal:
         self.label = ""
         self.place: tuple | None = None
 
-    # ---------- 给别的线程调的 ----------
+    # ---------- Methods for other threads ----------
 
     def open(self, rect: tuple | None = None, focus: bool = True) -> None:
-        """rect：左、上、宽、高，屏幕上的真实像素，连边框；None 就开在屏幕中间。focus=False 是测试用的：不抢焦点，没有标题栏，不进任务栏。"""
+        """rect gives left, top, width and height in physical screen pixels, including borders. None centers the window. Tests use focus=False to avoid taking focus and hide the title bar and taskbar entry."""
         if self.alive():
             return self.front()
         self.closed, self.error = False, None
@@ -317,7 +318,7 @@ class Terminal:
         return bool(self.thread and self.thread.is_alive() and self.ready.is_set() and not self.closed)
 
     def rect(self) -> tuple | None:
-        """现在的位置（最小化、最大化时是之前的），关了以后也还问得到。"""
+        """Return the window bounds, using the previous bounds while minimized or maximized. Available even after closing."""
         return self.place
 
     def front(self) -> None:
@@ -373,12 +374,12 @@ class Terminal:
         self._check()
         self.jobs.put(f)
 
-    # ---------- 界面线程 ----------
+    # ---------- UI thread ----------
 
     def _life(self, rect, focus) -> None:
         ui = None
         try:
-            u32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))  # 只管这个线程，高分屏上字才清楚
+            u32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))  # Set DPI awareness for this thread alone to keep text sharp on high-DPI displays.
         except AttributeError:
             pass
         try:
@@ -388,18 +389,18 @@ class Terminal:
             self.ready.set()
             ui.root.mainloop()
         except BaseException as e:
-            self.error = e.with_traceback(None)  # 带着现场的话，Tk 的东西会被别的线程收走
+            self.error = e.with_traceback(None)  # Retaining the traceback could let another thread collect Tk objects.
         finally:
             self.closed = True
             if ui:
                 ui.drop()
             ui = None
-            gc.collect()  # Tk 的东西必须在自己的线程里收走，不然退出时会崩
+            gc.collect()  # Collect Tk objects on their own thread to prevent a crash on exit.
             self.still.set()
             self.ready.set()
 
 class _Window:
-    """只在界面线程里用。"""
+    """For use on the UI thread only."""
 
     def __init__(self, t: Terminal, rect, focus):
         import tkinter as tk
@@ -408,7 +409,7 @@ class _Window:
         self.root = r = tk.Tk(className="statside")
         r.withdraw()
         r.title(t.title)
-        self.icon = tk.PhotoImage(master=r, width=32, height=32)  # 深色方块里一个 ❯
+        self.icon = tk.PhotoImage(master=r, width=32, height=32)  # Prompt chevron on a dark square
         self.icon.put("#1e1e1e", to=(0, 0, 32, 32))
         for i in range(8):
             self.icon.put("#7cb7ff", to=(10 + i, 8 + i, 15 + i, 9 + i))
@@ -418,28 +419,28 @@ class _Window:
         self.dpi, self.scale = 0, 1.0
         self.c = THEMES[t.theme]
         r.configure(bg=self.c["bg"])
-        self.entries: list = []         # 已经定下来的聊天
-        self.all: list[Para] = []       # 该显示的全部段落
-        self.flat: list[list] = []      # 每段拆好的字
-        self.rows: list[int] = []       # 每段几行
+        self.entries: list = []         # Finalized chat history
+        self.all: list[Para] = []       # All paragraphs to display
+        self.flat: list[list] = []      # Characters grouped by paragraph
+        self.rows: list[int] = []       # Line count per paragraph
         self.at_para, self.at_char = 0, 0
-        self.slow: set[int] = set()     # 要一个字一个字出的段
+        self.slow: set[int] = set()     # Paragraphs to reveal one character at a time
         self.stick, self.pace, self.then = True, Pace(), time.monotonic()
         self.busy, self.since = "", 0.0
         self.status, self.under = "", ()
         self.menu: list[tuple[str, str]] = []
         self.chosen, self.shut, self.asked = 0, "", ""
         self.past: list[str] = []
-        self.pasted: dict[str, str] = {}  # 占位 → 原文
+        self.pasted: dict[str, str] = {}  # Map placeholders to original text.
         self.back, self.draft = 0, ""
         self.room, self.sized, self.last = 0, None, None
         self.high, self.overflow = 1, False
-        self.options: list[tuple[int, str]] = []  # 最后一段话里带编号的选项：（第几段，编号）
+        self.options: list[tuple[int, str]] = []  # Numbered choices in the last message as (paragraph index, number) pairs
         self.picked = -1
         self.widths: dict = {}
         self.answers: queue.SimpleQueue = queue.SimpleQueue()
 
-        self.clip = tk.Frame(r, bd=0)  # 聊天最后总有一个空行，用它遮掉
+        self.clip = tk.Frame(r, bd=0)  # Mask the blank line that always ends the chat.
         self.view = tk.Text(self.clip, bd=0, highlightthickness=0, padx=0, pady=0, wrap="none", cursor="arrow", takefocus=0, exportselection=False, undo=False, state="disabled")
         self.inp = tk.Text(r, bd=0, highlightthickness=0, padx=0, pady=0, wrap="char", exportselection=False, undo=True, maxundo=200, height=1)
         self.mark = tk.Label(r, text="❯", bd=0, padx=0, pady=0, anchor="nw")
@@ -452,7 +453,7 @@ class _Window:
         self.bar = tk.Frame(r, bd=0, cursor="arrow")
         self.keys()
         if rect and focus and not u32.MonitorFromRect(ctypes.byref(wintypes.RECT(rect[0], rect[1], rect[0] + rect[2], rect[1] + rect[3])), 0):
-            rect = None  # 上次在另一块屏幕上，现在拔掉了
+            rect = None  # The previous monitor has been disconnected.
         if not rect:
             a = dock.work_area(dock.user32.GetForegroundWindow() or 0)
             k = u32.GetDpiForSystem() / 96
@@ -463,9 +464,9 @@ class _Window:
         r.geometry(f"{w}x{h}+{x}+{y}")
         r.update_idletasks()
         t.hwnd = int(r.wm_frame(), 16)
-        if not focus:  # 工具窗口，不激活
+        if not focus:  # Tool window without activation
             u32.SetWindowLongW(wintypes.HWND(t.hwnd), -20, u32.GetWindowLongW(wintypes.HWND(t.hwnd), -20) | 0x08000080)
-        dock.dwmapi.DwmSetWindowAttribute(wintypes.HWND(t.hwnd), 20, ctypes.byref(ctypes.c_int(t.theme == "dark")), 4)  # 标题栏也用深色
+        dock.dwmapi.DwmSetWindowAttribute(wintypes.HWND(t.hwnd), 20, ctypes.byref(ctypes.c_int(t.theme == "dark")), 4)  # Use a dark title bar too.
         self.dress(u32.GetDpiForWindow(wintypes.HWND(t.hwnd)))
         r.minsize(round(300 * self.scale), round(220 * self.scale))
         r.protocol("WM_DELETE_WINDOW", self.quit)
@@ -474,16 +475,16 @@ class _Window:
         dock.user32.SetWindowPos(t.hwnd, None, x, y, w, h, dock.SWP_NOZORDER | dock.SWP_NOACTIVATE)
         r.update_idletasks()
         self.look()
-        if t.box:  # 关掉再打开，没发的话还在
+        if t.box:  # Preserve unsent input when reopening the window.
             self.fill(t.box)
         if focus:
             self.front()
         self.beat()
 
-    # ---------- 样子 ----------
+    # ---------- Appearance ----------
 
     def dress(self, dpi: int) -> None:
-        """按屏幕缩放定字号。中文字正好是英文的两倍宽，才能上下对齐。"""
+        """Scale fonts for the display. Chinese characters must be twice as wide as Latin characters for columns to align."""
         self.dpi, self.scale = dpi or 96, (dpi or 96) / 96
         have = set(self.fonts.families(self.root))
         first = lambda names: next((n for n in names if n in have), names[-1])
@@ -515,7 +516,7 @@ class _Window:
         self.sized = None
 
     def width(self, text: str) -> int:
-        """一串字有多宽（像素）。"""
+        """Measure the text width in pixels."""
         n = 0
         for c, zh in zip(text, chinese(text)):
             if (c, zh) not in self.widths:
@@ -524,10 +525,10 @@ class _Window:
         return n
 
     def count(self, w, what: str, end: str) -> int:
-        return int(self.root.tk.call(w._w, "count", "-update", f"-{what}", "1.0", end) or 0)  # 不加 -update 是估的
+        return int(self.root.tk.call(w._w, "count", "-update", f"-{what}", "1.0", end) or 0)  # Without -update, the count is an estimate.
 
     def layout(self) -> None:
-        """从下往上摆：状态、输入框、等着的话、转圈；剩下的给聊天。聊天短的时候输入框紧跟在后面，和终端一样。"""
+        """Lay out the status, input, queued messages and spinner from the bottom up. Give the remaining space to the chat. For short chats, place the input directly after the messages as in a terminal."""
         W, H = self.root.winfo_width(), self.root.winfo_height()
         if W < 50 or H < 50:
             return
@@ -580,11 +581,11 @@ class _Window:
         else:
             self.link.place_forget()
         self.overflow = full > tall + 1
-        self.root.update_idletasks()  # 新的大小先生效，不然下面会按旧的高度滚
+        self.root.update_idletasks()  # Apply the new size before scrolling to avoid using the old height.
         self.grown()
 
     def grown(self) -> None:
-        """聊天变长以后滚到底。"""
+        """Scroll to the bottom after the chat grows."""
         if self.stick or not self.overflow:
             self.view.yview_moveto(1.0 if self.overflow else 0.0)
         self.thumb()
@@ -600,7 +601,7 @@ class _Window:
         self.bar.place(x=self.root.winfo_width() - w - round(2 * self.scale), y=round(5 * self.scale) + top, width=w, height=size)
 
     def put(self, w, runs, clear: bool = True) -> None:
-        """往小块文字里写。runs 是（字，标签…）。"""
+        """Write to a small text widget. Each item in runs is a (text, tags...) tuple."""
         w.configure(state="normal")
         if clear:
             w.delete("1.0", "end")
@@ -619,7 +620,7 @@ class _Window:
     def short(self, text: str, room: int) -> str:
         if room < self.width("…"):
             return ""
-        if self.width(text[:room]) <= room:  # 每个字至少一个像素
+        if self.width(text[:room]) <= room:  # Allow at least one pixel per character.
             return text[:room]
         used, n = self.width("…"), 0
         while used + (w := self.width(text[n])) <= room:
@@ -642,7 +643,7 @@ class _Window:
         rows = [self.short(x.strip(), room) for x in self.under] or [self.short(self.status.strip(), room - (self.width(self.t.label) + 2 * self.cell if self.t.label else 0))]
         self.put(self.foot, [x for i, q in enumerate(rows) for x in (("\n" if i else "", "zh"), ("  " + q, "dim"))])
 
-    # ---------- 聊天内容 ----------
+    # ---------- Chat content ----------
 
     def show(self, entries, busy, early, menu, status, typing) -> None:
         with self.t.lock:
@@ -669,7 +670,7 @@ class _Window:
         self.layout()
 
     def pick(self, k: int) -> None:
-        """在第 k 个选项前面画上 ❯。-1 是都不选。"""
+        """Draw the prompt chevron before choice k. Use -1 for no selection."""
         v = self.view
         if k == self.picked or (k >= 0 and self.at_para < len(self.all)):
             return
@@ -689,7 +690,7 @@ class _Window:
         self.picked = k
 
     def change(self, want: list[Para], same: int, slow: set[int]) -> None:
-        """从第 same 段起换成新的。还没出完的接着出；正在写的那段变长了，已经出来的字留着。"""
+        """Replace paragraphs starting at index same. Resume unfinished output and keep visible characters when the current paragraph grows."""
         if want == self.all and len(self.flat) == len(want):
             if self.at_para >= len(self.flat) and self.t.jobs.empty():
                 self.t.still.set()
@@ -734,7 +735,7 @@ class _Window:
         self.at_para, self.at_char = para, 0
 
     def emit(self, some: list) -> None:
-        """写到最后。同样标签的连成一串写，快。"""
+        """Append at the end, batching adjacent characters with matching tags for speed."""
         self.view.configure(state="normal")
         i = 0
         while i < len(some):
@@ -746,7 +747,7 @@ class _Window:
         self.view.configure(state="disabled")
 
     def step(self, n: int) -> bool:
-        """出 n 个字；不用慢慢出的整段放出来，语法一行一行出。"""
+        """Reveal n characters. Show unpaced paragraphs in full and syntax one line at a time."""
         some, moved = [], False
         while self.at_para < len(self.flat):
             f, i = self.flat[self.at_para], self.at_para
@@ -755,7 +756,7 @@ class _Window:
                     break
                 k = min(n, len(f) - self.at_char)
                 while self.at_char + k < len(f) and (f[self.at_char + k][1] and ("soft" in f[self.at_char + k][1] or "hid" in f[self.at_char + k][1]) or f[self.at_char + k][0] == "\n"):
-                    k += 1  # 换行和缩进不算字
+                    k += 1  # Exclude line breaks and indentation from the character count.
             elif i in self.slow and self.all[i].kind == "code":
                 if n < 1:
                     break
@@ -765,7 +766,7 @@ class _Window:
             some += f[self.at_char:self.at_char + k]
             n -= k if i in self.slow else 0
             if self.all[i].kind == "code" and i in self.slow and n < 0:
-                self.pace.owed += n  # 一行整个出来，后面要等一等
+                self.pace.owed += n  # Show the full line, then pause.
                 n = 0
             self.at_char += k
             if self.at_char >= len(f):
@@ -780,13 +781,13 @@ class _Window:
         return moved
 
     def rush(self) -> None:
-        """剩下的一次放出来。"""
+        """Reveal all remaining text at once."""
         self.slow.clear()
         if self.step(0):
             self.layout()
 
     def again(self) -> None:
-        """宽度变了，整个重排。"""
+        """Reflow all text after a width change."""
         if not self.all:
             return
         top = self.view.yview()[0]
@@ -811,7 +812,7 @@ class _Window:
         if not self.stick:
             self.view.yview_moveto(top)
 
-    # ---------- 一直在跑的 ----------
+    # ---------- Main loop ----------
 
     def beat(self) -> None:
         if self.t.closed:
@@ -853,7 +854,7 @@ class _Window:
             self.put(self.work, [(self.short(text, self.room - 2 * self.cell), "dim")])
 
     def look(self) -> None:
-        """窗口大小、所在屏幕的缩放变了就重排。"""
+        """Reflow when the window size or monitor scaling changes."""
         h = self.t.hwnd
         if dock.user32.IsIconic(h):
             return
@@ -889,11 +890,11 @@ class _Window:
         self.__dict__.clear()
 
     def broke(self, kind, e, trace) -> None:
-        """界面自己出错：说出来，不要变成一个不会动的窗口。"""
+        """Report UI errors so the window does not silently freeze."""
         self.t.error = e.with_traceback(None)
         self.quit()
 
-    # ---------- 打字 ----------
+    # ---------- Input ----------
 
     def keys(self) -> None:
         i, v, r = self.inp, self.view, self.root
@@ -928,7 +929,7 @@ class _Window:
         self.bar.bind("<Button-1>", lambda e: setattr(self, "grab", e.y))
 
     def composing(self) -> bool:
-        """输入法还在拼：这时的回车是选字，不是发送。"""
+        """Check for active IME composition. Enter selects a candidate during composition instead of submitting."""
         h = u32.GetFocus()
         c = imm.ImmGetContext(h) if h else None
         if not c:
@@ -939,7 +940,7 @@ class _Window:
             imm.ImmReleaseContext(h, c)
 
     def ime(self) -> None:
-        """拼音串用和正文一样大的字，显示在光标那里。"""
+        """Show the pinyin composition at the caret in the same font size as the main text."""
         class LOGFONTW(ctypes.Structure):
             _fields_ = [("height", ctypes.c_long), *((n, ctypes.c_long) for n in ("width", "esc", "orient", "weight")), ("flags", ctypes.c_byte * 8), ("face", ctypes.c_wchar * 32)]
         h = u32.GetFocus()
@@ -950,7 +951,7 @@ class _Window:
             imm.ImmReleaseContext(h, c)
 
     def text(self) -> str:
-        """输入框里的话，占位换回原文。"""
+        """Return the input with placeholders expanded to the original text."""
         s = self.inp.get("1.0", "end-1c")
         for sign, full in self.pasted.items():
             s = s.replace(sign, full)
@@ -1026,7 +1027,7 @@ class _Window:
         if not s:
             return "break"
         self.pick(-1)
-        self.options = []  # 答过了，等新的问题
+        self.options = []  # Already answered. Wait for the next question.
         self.back, self.draft, self.stick = 0, "", True
         with self.t.lock:
             self.t.sent.append(s)
@@ -1059,7 +1060,7 @@ class _Window:
             return "break"
         edge = "1.0" if by < 0 else "end-1c"
         if self.inp.compare("insert display linestart", "!=", f"{edge} display linestart"):
-            return None  # 在多行里正常上下移动
+            return None  # Allow normal vertical navigation in multiline input.
         if self.t.sensitive or connect.contains_key(self.text()):
             return "break"
         mine = self.past or ["\n".join(x) for who, x in self.entries if who == "我"]
@@ -1074,7 +1075,7 @@ class _Window:
         self.fill(mine[-self.back] if self.back else self.draft)
         return "break"
 
-    # ---------- / 和 @ ----------
+    # ---------- / and @ ----------
 
     def ask_menu(self, s: str) -> None:
         if not self.t.menu_of or not s or s[0] not in "/@／＠" or "\n" in s or s == self.shut:
@@ -1083,7 +1084,7 @@ class _Window:
         self.asked = s
         out, ask = self.answers, self.t.menu_of
 
-        def run() -> None:  # 找文件可能慢，不能卡住打字
+        def run() -> None:  # File searches can be slow. Keep input responsive.
             try:
                 out.put((s, [(str(a), str(b)) for a, b in ask({"／": "/", "＠": "@"}.get(s[0], s[0]) + s[1:])]))
             except Exception:
@@ -1102,10 +1103,10 @@ class _Window:
         self.fill(self.shut)
         return self.send() if go and pick.startswith("/") else "break"
 
-    # ---------- 看上面的 ----------
+    # ---------- Scrollback ----------
 
     def zoom(self, by: int) -> str:
-        """只重排这一扇终端，不改 SPSS 的全局字体。"""
+        """Reflow only this terminal and leave the global SPSS font unchanged."""
         size = max(11, min(28, self.t.size + by)) if by else SIZE
         if size != self.t.size:
             self.t.size = size
@@ -1134,7 +1135,7 @@ class _Window:
         self.looked()
 
     def looked(self) -> str:
-        """往上翻了就别再拽回来，翻到底又接着跟。"""
+        """Suspend auto-scroll when the user scrolls up and resume at the bottom."""
         self.stick = self.view.yview()[1] >= 0.9999
         self.thumb()
         return "break"
@@ -1152,7 +1153,7 @@ class _Window:
 
 
 def _units(s: str) -> int:
-    return len(s) + sum(c > "\uffff" for c in s)  # Tk 把表情符号算成两个字
+    return len(s) + sum(c > "\uffff" for c in s)  # Tk counts an emoji as two characters.
 
 
 def _runs(text: str) -> list[tuple[str, bool]]:
@@ -1166,7 +1167,7 @@ def _runs(text: str) -> list[tuple[str, bool]]:
 
 
 def _hard(w, a: str, b: str) -> str:
-    """选中的字，去掉自动换行和它带的缩进。"""
+    """Return the selection without automatic line breaks or the indentation they add."""
     out, on = [], "soft" in w.tag_names(a)
     for kind, value, _ in w.dump(a, b, text=True, tag=True):
         if value == "soft":

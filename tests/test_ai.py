@@ -146,7 +146,7 @@ def test_names_of_people_are_not_sent(sav):
 
 
 class FakeModel:
-    """代替 DeepSeek 的本机假接口。"""
+    """A local mock endpoint for DeepSeek."""
 
     def __init__(self, replies, status=200):
         self.replies, self.seen = list(replies), []

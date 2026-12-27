@@ -1,4 +1,4 @@
-"""自测数值比较器。仅改变 SAV 数值索引的内存副本，原表及产品输入不变。"""
+"""Test the numeric comparator by modifying only an in-memory copy of the SAV numeric index. Leave original tables and product inputs unchanged."""
 
 import numpy as np
 

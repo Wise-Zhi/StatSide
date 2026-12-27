@@ -1,4 +1,4 @@
-"""Word 报告：内容是否照搬、文件是否完整。版面另外用 Word 打开看过。"""
+"""Check Word reports for faithful content and file integrity. Layout was inspected separately in Word."""
 
 import io
 import xml.etree.ElementTree as ET
@@ -103,7 +103,7 @@ def test_three_lines_only():
     assert [len(list(r.iter(W + "tcBorders"))) for r in rows] == [2, 0, 0]
     assert {(e.tag.removeprefix(W), e.get(W + "sz")) for b in rows[0].iter(W + "tcBorders") for e in b} == {("bottom", "6")}
     assert [len(list(r.iter(W + "tblHeader"))) for r in rows] == [1, 0, 0] and all(list(r.iter(W + "cantSplit")) for r in rows)
-    assert len({t.get(W + "pos") for r in rows[1:] for t in r.iter(W + "tab")}) == 1  # 两行小数点在同一位置
+    assert len({t.get(W + "pos") for r in rows[1:] for t in r.iter(W + "tab")}) == 1  # Align decimal points across both rows.
     flat = list(body.iter())
     title, note = (next(i for i, e in enumerate(flat) if e.tag == W + "p" and text(e).startswith(x)) for x in ("表 1", "注：说明"))
     assert title < flat.index(tbl) < note

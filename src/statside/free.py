@@ -1,7 +1,8 @@
-"""AI 自己写的 SPSS 语法：先检查，再放到数据的副本上跑。
+"""Check AI-generated SPSS syntax, then run it on a copy of the data.
 
-分析方法不设限，SPSS 能做的都行。拦住的只有三类：会碰到文件或别的程序的、会编出数据的、会改掉 SPSS 设置的。
-在副本上跑，所以 AI 就算删了行、改了变量，用户的数据也不会变。
+Allow any analysis SPSS supports. Block only commands that access files or other programs,
+fabricate data, or change SPSS settings. Running on a copy protects the user's data even
+if the assistant deletes rows or modifies variables.
 """
 
 from __future__ import annotations
@@ -12,13 +13,13 @@ from pathlib import Path
 from . import process
 from .lang import L
 
-DATA, COPY = "statside_data", "statside_copy"  # DATA 是占位的，运行前换成用户那份数据的名字
-PROC = "statside_files/process.sps"  # 运行前换成这台电脑上的位置；复现包里就是压缩包旁边那个
-STYLE = "SET CTEMPLATE='statside_files/APA_Styles.sgt'."  # SPSS 自带的图表模板，运行前换成真正的位置
+DATA, COPY = "statside_data", "statside_copy"  # Replace the DATA placeholder with the user's dataset name before execution.
+PROC = "statside_files/process.sps"  # Resolve the local path before execution. For reproduction, use the file beside the archive.
+STYLE = "SET CTEMPLATE='statside_files/APA_Styles.sgt'."  # Resolve the path to the built-in SPSS chart template before execution.
 SEED = 20240101
 LONGEST = 12000
 
-# SPSS 的命令能缩写成前三个字母，所以按前三个字母拦，再把正当的放回来
+# SPSS accepts three-letter command abbreviations. Block by prefix, then allow legitimate exceptions.
 _FILES = "HOST ERASE SAVE XSAVE XEXPORT EXPORT IMPORT GET INSERT INCLUDE WRITE UPDATE DATASET CD PERMISSIONS APPLY SYSFILE".split()
 _CODE = "SCRIPT EXTENSION DEFINE SPSSINC STATS".split()
 _STATE = "SET PRESERVE RESTORE OMS OMSEND OMSINFO OMSLOG OUTPUT NEW FINISH UNNUMBERED NUMBERED CLEAR".split()
@@ -28,7 +29,7 @@ _KNOWN = re.compile(r"(?:STATS\s+(?:REGRESS\s+PLOT|SUBGROUP\s+PLOTS|CANCORR|CATE
 _BLOCKS = ((r"MATRIX(?!\s*=)", r"END\s+MATRIX"), (r"BEGIN\s+GPL", r"END\s+GPL"), (r"DO\s+IF", r"END\s+IF"), (r"DO\s+REPEAT", r"END\s+REPEAT"), (r"LOOP", r"END\s+LOOP"), (r"BEGIN\s+EXPR", r"END\s+EXPR"))
 
 
-# SPSS 菜单里就有的功能。用到别的就算“自己写的代码”，要用户先同意
+# Anything outside the SPSS menu counts as custom code and requires prior approval.
 _MENU = """FREQUENCIES DESCRIPTIVES EXAMINE CROSSTABS MEANS T-TEST ONEWAY UNIANOVA GLM MIXED GENLIN GENLINMIXED VARCOMP MANOVA CORRELATIONS PARTIAL NONPAR
 REGRESSION CURVEFIT LOGISTIC NOMREG PLUM PROBIT WLS 2SLS PLS GENLOG HILOGLINEAR LOGLINEAR FACTOR RELIABILITY ALSCAL PROXSCAL PROXIMITIES CORRESPONDENCE ANACOR CATPCA CATREG OVERALS
 MULTIPLE MULT QUICK CLUSTER TWOSTEP DISCRIMINANT TREE KNN NAIVEBAYES MLP RBF NPAR NPTESTS ROC SURVIVAL KM COXREG MVA SUMMARIZE REPORT LIST CTABLES OLAP RATIO POWER META WEIGHTED BAYES CODEBOOK BOOTSTRAP
@@ -38,16 +39,16 @@ OPTIMAL ADP DELETE VARSTOCASES CASESTOVARS FLIP RENAME ALTER DISPLAY SHOW ADD CR
 
 
 class Refused(ValueError):
-    """这段语法不能跑。话是说给 AI 听的，它会改。"""
+    """Reject unrunnable syntax and explain the problem to the assistant so it can revise it."""
 
 
 def _bare(text: str) -> str:
-    """去掉注释和引号里的字，只留下命令本身。引号里的字换成 ''。"""
+    """Strip comments and replace quoted text with '' to isolate commands."""
     text = re.sub(r"/\*.*?(?:\*/|$)", " ", text, flags=re.M)
     out, new = [], True
     for line in text.split("\n"):
         x = line.strip()
-        if new and x.startswith("*"):  # 注释里的撇号不算引号
+        if new and x.startswith("*"):  # Apostrophes in comments do not delimit strings.
             line = "*." if x.endswith(".") else "*"
         new = (not x or x.endswith(".")) if new or x.endswith(".") or not x else False
         line = re.sub(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"", "''", line)
@@ -58,7 +59,7 @@ def _bare(text: str) -> str:
 
 
 def commands(text: str) -> list[str]:
-    """按 SPSS 的规矩切成一条条命令：行末的句点或空行结束一条。GPL 画图代码算在一条里。"""
+    """Split SPSS commands at line-ending periods or blank lines. Keep GPL chart code together as one command."""
     out, cur, gpl = [], [], False
     for line in _bare(text).split("\n"):
         x = line.strip()
@@ -100,7 +101,7 @@ def _refuse(first: str) -> str | None:
 
 
 def check(text: str) -> str:
-    """不行就说为什么；行就交回整理过的语法，每条命令都有结尾的句点。"""
+    """Explain any rejection. Otherwise return normalized syntax with a final period on each command."""
     text = str(text).replace("\r\n", "\n").replace("\r", "\n").replace("\t", "  ").strip()
     if not text:
         raise Refused(L("语法是空的。", "The syntax is empty."))
@@ -109,9 +110,9 @@ def check(text: str) -> str:
     got = commands(text)
     for c in got:
         lines = [c.split("\n")[0]] if re.search(r"BEGIN\s+GPL", c, re.I) else c.split("\n")
-        if c.startswith("*") or re.match(r"COMMENT\b", c, re.I):  # 注释里写什么都行，但它要是没有句点，会把后面的命令也吞掉
+        if c.startswith("*") or re.match(r"COMMENT\b", c, re.I):  # Comments can contain anything, but a missing period can cause them to swallow subsequent commands.
             continue
-        for i, line in enumerate(lines):  # 续行也看：句点漏写时 SPSS 有时照样当成新命令
+        for i, line in enumerate(lines):  # Check continuation lines too. SPSS can recognize a new command even after a missing period.
             why = _refuse(line)
             if why and (i == 0 or re.match(r"(?:HOST|ERASE|INSERT|INCLUDE|SCRIPT|XSAVE|BEGIN\s+PROGRAM)\b", line, re.I)):
                 raise Refused(L(f"不能用 {line.split()[0].upper()}：它{why}。", f"{line.split()[0].upper()} is not allowed: it {why}."))
@@ -145,7 +146,7 @@ def macro(text: str) -> bool:
 
 
 def own(text: str) -> bool:
-    """有没有哪一段不是 SPSS 自带的功能，而是自己写的代码（画图代码、矩阵、循环……）。拿不准的都算。"""
+    """Check for custom code such as chart code, matrices, or loops. Treat uncertain cases as custom code."""
     for c in commands(text):
         w = re.match(r"[+\-. ]*(\d?[A-Za-z][\w-]*)\s*([A-Za-z]*)", c)
         if c.startswith("*") or not w:
@@ -162,7 +163,7 @@ _PREPARE = "COMPUTE RECODE AUTORECODE IF COUNT VECTOR LOOP DO END BREAK SELECT F
 
 
 def only_prepares(text: str) -> bool:
-    """只整理数据、没有任何分析：单独成一步不会有结果，算出来的变量也带不到下一步。"""
+    """Detect steps that only prepare data. They produce no analysis output, and computed variables do not carry over to the next step."""
     words = [m[1].upper() for c in commands(text) if not c.startswith("*") and (m := re.match(r"[+\-. ]*([A-Za-z][\w-]*)", c))]
     return bool(words) and all(any(w == n or len(w) >= 3 and n.startswith(w) for n in _PREPARE) for w in words)
 
@@ -175,12 +176,12 @@ def asks_first(steps: list[dict]) -> list[dict]:
         try:
             return s.get("method") == "syntax" and own(s.get("syntax") or "")
         except Refused:
-            return False  # 语法本身就不对，后面检查时会把原因告诉 AI，不拿去问用户
+            return False  # Later validation will explain invalid syntax to the assistant. Skip the user approval prompt.
     return [s for s in steps if mine(s)]
 
 
 def axes(text: str, names: dict[str, list[str]]) -> None:
-    """画图代码里每条轴写的名字，要和它真正画的变量对得上。names：变量名 → 它的叫法。写反了图就全错，人还看不出来。"""
+    """Check each axis label against the variable actually plotted. names maps variables to labels. Swapped labels can silently misrepresent the chart."""
     for g in re.findall(r"BEGIN\s+GPL(.*?)END\s+GPL", text, re.I | re.S):
         real = lambda v: max((n for n in names if n.upper() in v.upper()), key=len, default="")
         cols = {a: real(v) for a, v in re.findall(r"DATA\s*:\s*(\w+)\s*=\s*col\s*\(.*?name\s*\(\s*[\"']([^\"']+)[\"']", g, re.I)}
@@ -199,9 +200,10 @@ def draws(text: str) -> bool:
 
 
 def wrap(text: str, keep: str = "", scores: tuple = (), color: bool = False) -> str:
-    """放到副本上跑，跑完回到原来的数据，SPSS 的设置也还原。随机数固定，重跑结果才会一样。
+    """Run on a copy, then restore the original dataset and SPSS settings. Fix the random seed for reproducibility.
 
-    图默认套 SPSS 自带的 APA 模板，适合论文；scores 是整数得分的列，坐标轴上就不写多余的 .00。只改样子，不改数据。
+    Use the built-in SPSS APA template by default for publication charts. For integer score columns
+    in scores, omit redundant .00 suffixes on axes. This affects presentation only, leaving data unchanged.
     """
     chart = draws(text)
     return "\n".join([f"DATASET COPY {COPY} WINDOW=HIDDEN.", f"DATASET ACTIVATE {COPY}.", "PRESERVE.", f"SET RNG=MT MTINDEX={SEED}.", *([f"SELECT IF ({keep} = 1)."] if keep else []), *([f"INSERT FILE='{PROC}'."] if macro(text) else []),
@@ -216,7 +218,7 @@ def _apa() -> Path | None:
 
 
 def named(text: str, name: str) -> str:
-    """换成这台电脑上真正的数据集名和文件位置。"""
+    """Substitute the actual dataset name and file paths on this computer."""
     text = re.sub(rf"(?<=DATASET ACTIVATE ){DATA}(?=\.)", lambda _: name, text)
     q = lambda f: f.as_posix().replace("'", "''")
     if STYLE in text:
@@ -226,7 +228,7 @@ def named(text: str, name: str) -> str:
 
 
 def unstyled(text: str) -> str:
-    """复现包里不写死模板的位置：每台电脑的 SPSS 装在不同地方。"""
+    """Avoid hard-coding the template path in the reproduction package because SPSS installation paths vary."""
     return text.replace(STYLE + "\n", "")
 
 

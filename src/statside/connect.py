@@ -1,6 +1,6 @@
-"""用哪家的 AI：认得哪几家、Key 存在哪、能用哪些模型。
+"""Manage supported AI providers, API key storage, and available models.
 
-Key 用 Windows 自带的加密（DPAPI）存，换一台电脑或换一个用户都解不开。每家各存各的，换来换去不用重填。
+Windows DPAPI binds stored keys to the current user and computer. Store keys separately for each provider so users can switch without reentering them.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ class House:
     who: str = ""
 
 
-# 编号: 名字, 接口格式, 地址(中文, 英文), 拿 Key 的网页(中文, 英文), 环境变量, 默认模型
+# ID: name, API format, endpoints (Chinese, English), key pages (Chinese, English), environment variables, default model
 FIRMS = {
     "deepseek": ("DeepSeek", "deepseek", ("https://api.deepseek.com",) * 2, ("https://platform.deepseek.com/api_keys",) * 2, ("DEEPSEEK_API_KEY",), "deepseek-flash"),
     "qwen": (("通义千问", "Qwen"), "openai-completions", ("https://dashscope.aliyuncs.com/compatible-mode/v1", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"),
@@ -60,11 +60,11 @@ def page(who: str) -> str:
 
 
 def found(who: str, env=os.environ) -> str:
-    """电脑里已经设好的 Key 叫什么名字。没有就是空的。"""
+    """Return the name of the environment variable holding the API key, or an empty string if unset."""
     return next((k for k in FIRMS[who][4] if env.get(k)), "")
 
 
-# ---------- 存 ----------
+# ---------- Storage ----------
 
 class _Blob(ctypes.Structure):
     _fields_ = [("size", wintypes.DWORD), ("data", ctypes.POINTER(ctypes.c_char))]
@@ -87,12 +87,12 @@ def lock(key: str) -> str:
 def unlock(text: str) -> str:
     try:
         return _dpapi(ctypes.windll.crypt32.CryptUnprotectData, base64.b64decode(text)).decode() if text else ""
-    except (OSError, ValueError):  # 从别的电脑拷来的
+    except (OSError, ValueError):  # Copied from another computer
         return ""
 
 
 def known(home: Path, env=os.environ) -> bool:
-    """选过没有（选了“先不用”也算）。没选过就要带他走一遍。"""
+    """Check whether the user has made a choice, including opting out for now. Otherwise, walk them through setup."""
     return (home / FILE).exists() or bool(env.get("STATSIDE_API_KEY"))
 
 
@@ -127,12 +127,12 @@ def save(home: Path, h: House) -> None:
 
 
 def off(home: Path) -> None:
-    """先不用 AI。填过的 Key 还留着。"""
+    """Disable AI for now and retain saved keys."""
     _write(home, read(home) | {"use": "none"})
 
 
 def house(home: Path, env=os.environ) -> House | None:
-    """现在用哪家。在窗口里选过的优先，其次是环境变量。"""
+    """Get the current provider. A selection in the UI takes precedence over environment variables."""
     use = read(home)["use"]
     if use in FIRMS:
         return saved(home, use)
@@ -143,14 +143,14 @@ def house(home: Path, env=os.environ) -> House | None:
     return None
 
 
-# ---------- 问那一家有哪些模型，顺便验 Key ----------
+# ---------- List provider models and verify the key ----------
 
 NOT_CHAT = re.compile(r"embed|tts|whisper|image|audio|realtime|moderation|rerank|dall|sora|ocr|asr|transcri|speech|video|cogview|cogvideo|veo|imagen|-live|instruct|babbage|davinci|"
                       r"translat|-mt-|wan\d|computer-use|robotics|livetranslate|omni|codex|search|guard|charglm|emohaa", re.I)
 
 
 def ask_models(h: House, timeout: float = 15) -> list[str]:
-    """能聊天的模型，新的在前。Key 不对、没网都说清楚。"""
+    """List chat models newest first. Explain invalid keys and network failures separately."""
     ai.Config(h.key, h.url, "x").check()
     at, heads = h.url.rstrip("/") + "/models", {"Authorization": f"Bearer {h.key}"} if h.key else {}
     if h.api == "anthropic-messages":
@@ -166,7 +166,7 @@ def ask_models(h: House, timeout: float = 15) -> list[str]:
             raise ai.AIError(L("这个 Key 不对，或者已经失效了。", "That key is wrong or no longer valid.")) from None
         if e.code == 402:
             raise ai.AIError(L("Key 是对的，但账户里没有余额，要先去那家网站充值。", "The key is fine, but the account has no credit. Top it up on the provider's website.")) from None
-        if e.code == 404:  # 有的服务不列模型，只能自己填名字
+        if e.code == 404:  # Some providers do not list models, so users must enter the model name.
             return []
         raise ai.AIError(L(f"那一家的服务出错了（{e.code}），过一会儿再试。", f"The service returned an error ({e.code}). Try again in a while.")) from None
     except (urllib.error.URLError, TimeoutError, OSError):
@@ -195,12 +195,12 @@ _PASTED = re.compile(
 
 
 def contains_key(text: str) -> bool:
-    """在保存提问、猜语言或连接服务前拦下疑似误贴的凭据。"""
+    """Block suspected accidentally pasted credentials before saving questions, detecting language, or contacting a provider."""
     return looks_like_key(text) or bool(_PASTED.search(text))
 
 
 def whose(key: str) -> str:
-    """看开头能认出是哪家的，就不用再问。"""
+    """Infer the provider from the key prefix when possible to avoid asking."""
     for pattern, who in ((r"sk-ant-", "claude"), (r"AIza|AQ\.", "gemini"), (r"sk-(proj|svcacct|admin)-", "openai"), (r"[0-9a-f]{32}\.\w{16}$", "zhipu")):
         if re.match(pattern, key):
             return who
