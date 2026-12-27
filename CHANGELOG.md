@@ -1,0 +1,21 @@
+# StatSide 0.1.2 · Source preview
+
+[中文安装说明](README.md#从源码运行) · [English setup](README.md#from-source) · [使用指南](docs/usage.md)
+
+## 本次预览
+
+- 先打开 SPSS，运行 `STATSIDE.`。在语法编辑器里提问，或选择独立终端。两种视图共用会话，同一份程序支持中文和英文。
+- 用模拟数据练习反向计分、相关、分组比较和 Word 导出。选择跳过模型设置后，常用分析仍可在本机 SPSS 运行。
+- 独立样本 t 检验可以明确指定检验行和相减顺序。输入 `/check` 查看采用的组别和行，输入 `看语法` 回看命令。请在输出查看器中核对。
+- [数值核验](validation/README.md)可以在没有 SPSS 或模型密钥的环境中运行。它使用模拟数据和保存的 SPSS 27 原表。
+
+本版面向 Windows x64，实机验收以 SPSS 27 为主。其他版本仍需验证。分发内容为源码和模拟示例。请保留解压目录和虚拟环境。移除前回到原目录运行 `uv run --locked statside --unregister`。
+
+## In this preview
+
+- Start in SPSS with `STATSIDE.` and use the Syntax Editor or the optional terminal. Both share a conversation and support English and Chinese.
+- Try scoring, correlations, group comparisons and Word export with the practice data. Common templates work offline with a licensed local SPSS installation.
+- Specify a test row and subtraction order for independent-samples t tests. Use `/check` and `show syntax`, then verify the results in the SPSS Viewer.
+- The [numerical checks](validation/README.md) use synthetic data and recorded SPSS 27 tables. They need neither a model key nor an SPSS license.
+
+Windows x64. Live checks focused on SPSS 27. Other versions need verification. This release provides source and synthetic examples. Keep the extracted folder and virtual environment. Run `uv run --locked statside --unregister` there before removal.

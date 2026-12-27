@@ -1,0 +1,29 @@
+name: Windows tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+      STATSIDE_LANG: zh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: "0.11.29"
+      - run: uv sync --locked --python 3.12 --dev
+      - run: uv run --locked statside --self-test
+      - run: uv run --locked python -m pytest -q
+      - run: uv run --locked --with scipy==1.17.1 python validation/run.py all
+      - run: uv build --wheel

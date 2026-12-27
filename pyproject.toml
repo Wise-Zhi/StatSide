@@ -1,0 +1,33 @@
+[project]
+name = "statside"
+version = "0.1.2"
+description = "AI assistant that runs SPSS for you, inside SPSS"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "pandas>=2.2,<3",
+    "pyreadstat>=1.2.8",
+    "openpyxl>=3.1",
+    "deepseek-harness-sdk==0.3.0rc2",
+]
+
+[project.scripts]
+statside = "statside.desk:main"
+
+[project.optional-dependencies]
+sidebar = ["pywebview>=5.3"]
+
+[dependency-groups]
+dev = [
+    "pyinstaller>=6.22.3",
+    "pytest>=8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/statside"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

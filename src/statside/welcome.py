@@ -1,0 +1,202 @@
+"""首次连接 AI 和 /model。界面沿用当前对话语言。
+
+每一步只问一件事，打数字就行。Key 粘贴进来马上从窗口里抹掉，不进聊天记录，也不发给别的地方。
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import replace
+
+from . import ai, connect, lang
+from .lang import L
+
+BACK = re.compile(r"(返回|上一步|取消|退出|算了|back|cancel|exit|quit)[。.!！]*", re.I)
+MOST = 6  # 模型最多列几个
+
+
+class Guide:
+    def __init__(self, desk, first: bool = False):
+        self.desk, self.home, self.first = desk, desk.home, first
+        self.who, self.house, self.models = "", None, []
+        self.step, self.rows = None, []
+
+    # ---------- 问和答 ----------
+
+    def ask(self, step, title: str, options: list, *notes: str) -> None:
+        """列选项。每个是（显示的字，选了做什么）。"""
+        self.step, self.rows = step, [f for _, f in options]
+        self.desk.say(title, *([""] if options else []), *(f"  {i}  {a}" for i, (a, _) in enumerate(options, 1)), *(["", *notes] if notes else []))
+
+    def hear(self, q: str) -> None:
+        entering = self.step == self.key_typed
+        if not entering and connect.contains_key(q):
+            return self.desk.work(L("稍等", "One moment"), lambda: self.got_key(q), "[API Key]")
+        shown = q
+        if entering and not (re.fullmatch(r"[1-9]\s*[.。、]?", q) or BACK.fullmatch(q)):
+            shown = connect.mask(q.strip()) if connect.looks_like_key(q) else "[API Key]"
+        self.desk.work(L("正在验 Key", "Checking the key") if entering else L("稍等", "One moment"), lambda: self.take(q.strip()), shown)
+
+    def take(self, q: str) -> None:
+        n = re.fullmatch(r"([1-9])\s*[.。、]?", q)
+        if n and self.rows:
+            return self.rows[int(n[1]) - 1]() if int(n[1]) <= len(self.rows) else self.desk.say(L(f"只有 1 到 {len(self.rows)}，再选一次。", f"Pick a number from 1 to {len(self.rows)}."))
+        if BACK.fullmatch(q):
+            return self.leave() if self.step in {self.now, self.firm} else self.firms()
+        if self.step in {self.firm, self.now} and (requested := lang.preference(q)):
+            self.desk.speak(requested)
+            return self.firms() if self.step == self.firm else self.now_list()
+        self.step(q)
+
+    def leave(self) -> None:
+        self.desk.guide = None
+        if self.first and not connect.known(self.home):  # 半路退出也算选过了，不然每次都来问
+            connect.off(self.home)
+        h = connect.house(self.home)
+        self.desk.say(L(f"{connect.name(h.who)} · {h.model}", f"{connect.name(h.who)} · {h.model}") if h else
+                      L("未连接 AI · /model", "No AI connected · /model"))
+        self.after()
+
+    # ---------- 第一次打开 ----------
+
+    def start(self) -> None:
+        self.firms()
+
+    # ---------- 选哪一家 ----------
+
+    def current(self) -> None:
+        """/model：接着的时候先列这一家的模型。"""
+        h = connect.house(self.home)
+        if not h:
+            return self.firms()
+        self.house, self.who = h, h.who
+        try:
+            self.models = connect.ask_models(h)
+        except ai.AIError as e:
+            self.models = []
+            self.desk.say(str(e))
+        self.now_list()
+
+    def now_list(self) -> None:
+        h, some = self.house, self.models[:MOST]
+        if h.model and h.model not in some:
+            some = [h.model, *some][:MOST]
+        self.ask(self.now, L(f"选择模型 · {connect.name(h.who)}", f"Select model · {connect.name(h.who)}"),
+                 [*((m + (" ✔" if m == h.model else ""), lambda m=m: self.use(m)) for m in some),
+                  (L("换服务商", "Another provider"), self.firms), (L("换 API Key", "Change API key"), self.key)])
+
+    def now(self, q: str) -> None:
+        self.model_typed(q)
+
+    def firms(self) -> None:
+        have = lambda w: L("  已保存 Key", "  key saved") if connect.saved(self.home, w) else L("  检测到 Key", "  key detected") if connect.found(w) else ""
+        about = {"deepseek": L("  推荐", "  recommended")}
+        rows = [(connect.name(w) + about.get(w, "") + have(w), lambda w=w: self.pick(w)) for w in connect.FIRMS]
+        self.ask(self.firm, L("选择 AI 服务", "Select an AI provider"),
+                 [*rows, (L("跳过", "Skip"), self.none)])
+
+    def firm(self, q: str) -> None:
+        x = q.lower()
+        if x in {"跳过", "先不用", "skip", "offline"}:
+            return self.none()
+        hit = [w for w in connect.FIRMS if w in x or any(n.lower().split()[0] in x for n in ([connect.FIRMS[w][0]] if isinstance(connect.FIRMS[w][0], str) else connect.FIRMS[w][0]))]
+        if len(hit) == 1:
+            return self.pick(hit[0])
+        self.desk.say(L("没有这个选项。", "Not one of the options."))
+
+    def none(self) -> None:
+        connect.off(self.home)
+        self.desk.guide = None
+        self.desk.brain_changed()
+        self.desk.say(L("未连接 AI，只能回答常见问法 · /model", "No AI connected; only common questions work · /model"))
+        self.after()
+
+    def pick(self, who: str) -> None:
+        self.who = who
+        old = connect.saved(self.home, who)
+        if old:  # 填过了，直接换过去
+            return self.check(old)
+        self.house = connect.House(connect.FIRMS[who][1], connect.url(who), "", "", who)
+        if who == "other":
+            return self.ask(self.address, L("粘贴服务地址（兼容 OpenAI 格式）", "Paste the base URL (OpenAI-compatible)"), [],
+                            L("  例：https://…/v1 · Ollama：http://localhost:11434/v1", "  e.g. https://…/v1 · Ollama: http://localhost:11434/v1"))
+        self.key()
+
+    def address(self, q: str) -> None:
+        at = q.strip().rstrip("/").removesuffix("/chat/completions")
+        try:
+            ai.Config("", at, "x").check()
+        except ai.AIError as e:
+            return self.desk.say(str(e))
+        self.house = replace(self.house, url=at)
+        self.check(self.house) if ai.Config("", at).local else self.key()
+
+    # ---------- Key ----------
+
+    def key(self) -> None:
+        who, name = self.who, connect.name(self.who)
+        env, web = connect.found(who), connect.page(who)
+        rows = [(L(f"使用检测到的 Key（{env}）", f"Use the detected key ({env})"), lambda: self.check(replace(self.house, key=os.environ[env].strip())))] if env else []
+        rows += [(L("打开网页获取 Key", "Get a key in the browser"), self.open)] if web else []
+        self.ask(self.key_typed, L(f"粘贴 {name} API Key", f"Paste your {name} API key"), rows,
+                 L("  加密保存在本机，不进聊天记录。", "  Stored encrypted on this computer, never in the chat."))
+
+    def open(self) -> None:
+        os.startfile(connect.page(self.who))
+        self.desk.say(L("网页已打开。创建 API Key，复制后粘贴到这里。", "Opened in your browser. Create an API key, copy it and paste it here."), L("多数服务要先充值。", "Most providers need a top-up first."))
+        self.step, self.rows = self.key_typed, []
+
+    def key_typed(self, q: str) -> None:
+        if not connect.looks_like_key(q):
+            return self.desk.say(L("这不是 API Key，请完整复制后再粘贴。", "Not an API key. Copy the whole key and paste it again."))
+        self.check(replace(self.house, key=q))
+
+    def got_key(self, key: str) -> None:
+        """误贴到聊天或其他设置步骤的 Key 绝不自动验证。"""
+        provider = connect.whose(key)
+        hint = connect.name(provider) + " · " if provider else ""
+        self.desk.say(hint + L("疑似 API Key，没有发出去。选好服务后，在提示输入 Key 时再粘贴。",
+                               "Possible API key detected. It was not sent. Select a provider, then paste the key when asked."))
+        self.firms()
+
+    def check(self, h: connect.House) -> None:
+        try:
+            self.models = connect.ask_models(h)
+        except ai.AIError as e:
+            self.house = replace(h, key="")
+            self.desk.say(str(e))
+            return self.key() if "other" != h.who or h.key else self.pick("other")
+        self.house = h
+        want = h.model or connect.FIRMS[h.who][5]
+        if want and (want in self.models or not self.models):
+            return self.use(want)
+        if not self.models:
+            return self.ask(self.model_typed, L("输入模型名", "Enter a model name"), [])
+        self.ask(self.model_typed, L("选择模型", "Select model"), [(m, lambda m=m: self.use(m)) for m in self.models[:MOST]])
+
+    def model_typed(self, q: str) -> None:
+        if self.models and q not in self.models:
+            near = [m for m in self.models if q.lower() in m.lower()]
+            if len(near) != 1:
+                return self.desk.say(L(f"没有模型“{q[:40]}”。", f"No model called “{q[:40]}”.") + (L("是不是：", " Did you mean: ") + L("、", ", ").join(near[:5]) if near else ""))
+            q = near[0]
+        if not re.fullmatch(r"[\w.:/\-]{2,100}", q):
+            return self.desk.say(L("模型名不对。", "Not a valid model name."))
+        self.use(q)
+
+    def use(self, model: str) -> None:
+        h = replace(self.house, model=model)
+        connect.save(self.home, h)
+        self.desk.guide = None
+        self.desk.brain_changed()
+        self.desk.say(L(f"已连接 {connect.name(h.who)} · {model}", f"Connected to {connect.name(h.who)} · {model}"),
+                      *([] if ai.Config("", h.url).local else [L(
+                          f"数据文件留在本机。问题、部分聊天记录、变量和类别、题目、统计输出和获准读取的文档内容可能发送给 {connect.name(h.who)}。请先去掉身份信息。",
+                          f"Data files stay here. Questions, chat context, variables, categories, item labels, statistical output and approved document text may go to {connect.name(h.who)}. Remove identifying details first.")]))
+        self.after()
+
+    def after(self) -> None:
+        """第一次用的，接着去选数据。"""
+        if self.first:
+            self.desk.to_data()

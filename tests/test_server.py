@@ -1,0 +1,131 @@
+"""把清理、运行、报告串起来走一遍。SPSS 换成录好的真实输出。"""
+
+import io
+import re
+import zipfile
+
+import numpy as np
+import pandas as pd
+import pyreadstat
+import pytest
+
+from conftest import ROOT, make_sample
+from statside import ai, spss
+from statside.data import DataError
+from statside.server import Session
+
+ASK = "男生和女生的焦虑有差别吗"
+
+
+def dirty(tmp_path) -> bytes:
+    """在模拟问卷里混进 3 份全选 3 的，再加 1 个 3 岁。"""
+    df, meta = pyreadstat.read_sav(str(make_sample.HERE / "焦虑问卷_模拟.sav"))
+    df.loc[[10, 20, 30], [f"Q{i}" for i in range(1, 23)]] = 3
+    df.loc[40, "age"] = 3
+    path = tmp_path / "d.sav"
+    pyreadstat.write_sav(df, str(path), column_labels=meta.column_names_to_labels, variable_value_labels=meta.variable_value_labels)
+    return path.read_bytes()
+
+
+@pytest.fixture
+def live(tmp_path, monkeypatch):
+    ran = []
+    monkeypatch.setattr(spss, "run", lambda syntax, link: ran.append(syntax) or (ROOT / "tests/spss27/sav_ttest.xml").read_bytes())
+    s = Session()
+    p = s.open("问卷.sav", dirty(tmp_path), {"path": "", "name": "数据集1", "cases": 326, "variables": 26})
+    setup = {"clean": [], "scales": p["scales"], "missing": [{"variable": m["variable"], "value": m["value"]} for m in p["missing_codes"]]}
+    return s, setup, ran
+
+
+def words(docx: bytes) -> str:
+    z = zipfile.ZipFile(io.BytesIO(docx))
+    assert z.testzip() is None
+    return re.sub(r"<[^>]+>", "", z.read("word/document.xml").decode("utf-8"))
+
+
+def test_audit_finds_what_was_planted(live):
+    s, setup, _ = live
+    a = s.audit({"setup": setup})
+    same = next(c for c in a["checks"] if c["id"] == "same")
+    assert {11, 21, 31} <= {c["row"] for c in same["cases"]}
+    assert [(v["variable"], v["value"], v["count"]) for v in a["values"]] == [("age", 3, 1)]
+    assert a["applied"]["removed"] == 0 and a["report"] == {"count": 0, "skipped": 0}
+
+
+def test_report_only_claims_used_missing_codes(live, monkeypatch):
+    s, setup, ran = live
+    assert {"variable": "age", "value": 999} in setup["missing"]
+    r = s.ask({"question": ASK, "setup": setup})
+    s.run({"id": r["id"]})
+    assert "MISSING VALUES age " not in ran[0]
+    assert "年龄的 999" not in words(s.report({"setup": setup})[1])
+    # 同一份报告新增涉及年龄的分析后，说明和语法中都需要有这条记录。
+    monkeypatch.setattr(spss, "run", lambda syntax, link: (ROOT / "tests/spss27/sav_descriptives.xml").read_bytes())
+    r = s.prepare("描述统计", setup, [{"method": "descriptives", "targets": ["gender", "age", "S1"]}])
+    s.run({"id": r["id"]})
+    body = words(s.report({"setup": setup})[1])
+    assert "年龄的 999" in body and "MISSING VALUES age (999)." in body
+
+
+def test_clean_run_report(live):
+    s, setup, ran = live
+    with pytest.raises(DataError, match="还没有按现在的设置运行"):
+        s.report({"setup": setup})
+    setup["clean"] = [{"id": "same", "value": None}]
+    r = s.ask({"question": ASK, "setup": setup})
+    n = r["sample"]["removed"]
+    assert n >= 3 and r["sample"]["kept"] == 326 - n
+    assert "FILTER" not in r["syntax"] and "TEMPORARY." in r["syntax"]
+    assert s.run({"id": r["id"]})["report"] == {"count": 1, "skipped": 0}
+    assert ran == [r["syntax"]]
+    name, docx = s.report({"setup": setup})
+    text = words(docx)
+    assert name == "问卷 分析报告.docx"
+    assert str(326 - n) in text and "看过结果" not in text
+    t = re.search(r"t\(\d+\) = [−\d.]+", s.done[r["id"]]["result"]["steps"][0]["lines"][0]).group()
+    flat = lambda x: re.sub(r"\s", "", x)  # 报告里用的是不换行空格
+    assert flat(t) in flat(text)
+
+
+def test_changing_rules_after_seeing_results_is_recorded(live, tmp_path):
+    s, setup, _ = live
+    a = s.ask({"question": ASK, "setup": setup})
+    s.run({"id": a["id"]})
+    later = setup | {"clean": [{"id": "same", "value": None}]}
+    b = s.ask({"question": ASK, "setup": later})
+    assert s.audit({"setup": later})["report"] == {"count": 0, "skipped": 1}
+    assert s.run({"id": b["id"]})["report"] == {"count": 1, "skipped": 1}  # 旧标准算的不混进来
+    assert s.run({"id": a["id"], "setup": later})["report"] == {"count": 1, "skipped": 1}  # 旧问题再点运行，也不算新标准的
+    assert "看过结果" in words(s.report({"setup": later})[1])
+    # 重新读取同一份数据也不能把记录洗掉
+    s.open("问卷.sav", dirty(tmp_path), {"path": "", "name": "数据集1", "cases": 326, "variables": 26})
+    c = s.ask({"question": ASK, "setup": later})
+    s.run({"id": c["id"]})
+    assert "看过结果" in words(s.report({"setup": later})[1])
+
+
+def test_renaming_a_scale_is_not_a_rule_change(live):
+    s, setup, _ = live
+    s.run({"id": s.ask({"question": ASK, "setup": setup})["id"]})
+    renamed = setup | {"scales": [setup["scales"][0] | {"name": "焦虑水平"}, setup["scales"][1]]}
+    r = s.run({"id": s.ask({"question": "男生和女生的焦虑水平有差别吗", "setup": renamed})["id"]})
+    assert r["report"] == {"count": 2, "skipped": 0}
+    assert "看过结果" not in words(s.report({"setup": renamed})[1])
+
+
+def test_model_never_sees_who_was_flagged(live):
+    s, setup, _ = live
+    sent = str(ai.describe(s.profile, setup | {"clean": [{"id": "same", "value": None}]}))
+    assert "row" not in sent.replace("'rows'", "") and "who" not in sent
+
+
+def test_stops_when_spss_ignored_the_exclusion(live, monkeypatch):
+    s, setup, _ = live
+    setup["clean"] = [{"id": "same", "value": None}]
+    monkeypatch.setattr(spss, "run", lambda *_: (ROOT / "tests/spss27/sav_chisq.xml").read_bytes())  # 这份输出是 326 人的
+    r = s.ask({"question": "性别和年级有关系吗", "setup": setup})
+    with pytest.raises(DataError, match="剔除没有生效"):
+        s.run({"id": r["id"], "setup": setup})
+    assert not s.done
+    setup["clean"] = []
+    assert s.run({"id": s.ask({"question": "性别和年级有关系吗", "setup": setup})["id"], "setup": setup})["report"]["count"] == 1

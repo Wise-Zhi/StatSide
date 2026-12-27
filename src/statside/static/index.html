@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>统计侧边栏</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--soft:#f3f4f6;--text:#1c1f24;--sub:#5d6571;--line:#e1e4e8;--main:#1f5fbf;--on-main:#fff;--link:#1f5fbf;--warn:#8a4b00;--warn-bg:#fdf3e1;--err:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#1c1e22;--soft:#292c32;--text:#e8eaed;--sub:#a3abb7;--line:#383c44;--main:#8ab4f8;--on-main:#10233f;--link:#8ab4f8;--warn:#f0bd68;--warn-bg:#35291a;--err:#f2938c}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--text);font:14px/1.65 "Microsoft YaHei UI","Segoe UI",sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--main);outline-offset:1px}
+p{margin:0 0 8px}
+svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.sub{color:var(--sub);font-size:13px}
+.err{color:var(--err)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+
+button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:4px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);cursor:pointer}
+button:hover{background:var(--soft)}
+button:disabled{opacity:.6;cursor:default}
+button.main{background:var(--main);border-color:var(--main);color:var(--on-main)}
+button.main:hover{filter:brightness(1.08)}
+button.icon{border:0;background:none;width:32px;padding:0;color:var(--sub)}
+button.icon:hover{background:var(--soft);color:var(--text)}
+button.icon[aria-pressed=true]{color:var(--main)}
+button.link{border:0;background:none;padding:0;min-height:24px;color:var(--link)}
+button.link:hover{text-decoration:underline}
+input,select{border:1px solid var(--line);background:var(--bg);border-radius:6px;padding:4px 8px;min-height:32px;min-width:0}
+
+header{display:flex;align-items:center;gap:4px;padding:4px 8px;border-bottom:1px solid var(--line)}
+header span{margin-right:auto}
+main{flex:1;overflow-y:auto;padding:16px;scroll-padding:16px}
+#log>*{margin-bottom:20px}
+
+.me{width:fit-content;max-width:85%;margin-left:auto;padding:8px 12px;border-radius:8px;background:var(--soft);white-space:pre-wrap;overflow-wrap:anywhere}
+.busy{display:flex;align-items:center;gap:8px;color:var(--sub)}
+.busy::before{content:"";width:12px;height:12px;border:2px solid var(--line);border-top-color:var(--main);border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(1turn)}}
+@media (prefers-reduced-motion:reduce){.busy::before{animation-duration:4s}}
+
+#hello{min-height:100%;display:flex;flex-direction:column;justify-content:center;gap:8px}
+#hello h1{font-size:20px;line-height:1.4;font-weight:600;margin:0}
+#hello .row{margin-top:8px}
+
+.note{color:var(--warn);background:var(--warn-bg);border-radius:6px;padding:8px 12px;margin:0 0 8px;font-size:13px}
+.scale{padding:8px 0;border-top:1px solid var(--line)}
+.scale .head{display:flex;align-items:baseline;gap:8px}
+.scale .head strong{font-weight:600}
+.scale .head .link{margin-left:auto}
+.edit{display:grid;gap:8px;margin-top:8px}
+.edit .name{flex:1 1 120px}
+.edit input[type=number]{width:60px}
+.items{display:flex;flex-wrap:wrap;gap:4px}
+.items button{min-height:28px;padding:0 8px;font-size:13px}
+.items button[aria-pressed=true]{background:var(--warn-bg);color:var(--warn);border-color:currentColor}
+.check{display:flex;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.check input{min-height:0;width:16px;height:16px;accent-color:var(--main)}
+.done{margin-top:8px}
+.case{padding:8px 0;border-top:1px solid var(--line)}
+.case .check{border:0;padding:0;align-items:flex-start}
+.case .check input{margin-top:4px;flex:none}
+.case .more{padding-left:24px}
+.case input[type=number]{width:64px}
+.case details{margin:4px 0 0;font-size:13px}
+
+.plan{border-left:2px solid var(--line);padding-left:12px;margin:12px 0}
+.plan h2{font-size:14px;font-weight:600;margin:0}
+dl{display:grid;grid-template-columns:auto 1fr;gap:0 12px;margin:0 0 4px}
+dt{color:var(--sub)}dd{margin:0;overflow-wrap:anywhere}
+.result{margin:16px 0}
+.result h2{font-size:16px;font-weight:600;margin:0 0 4px}
+.result h2 small{display:block;font-size:13px;font-weight:400;color:var(--sub)}
+.result .paper{line-height:1.8}
+.tabs{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px}
+.tabs button{border:0;background:none;padding:0;min-height:28px;font-size:13px;color:var(--sub);border-radius:0;border-bottom:2px solid transparent}
+.tabs button:hover{color:var(--text)}
+.tabs button[aria-expanded=true]{color:var(--text);border-color:var(--main)}
+.panel{padding-top:8px}
+.panel ol{margin:0 0 8px;padding-left:20px}
+pre{margin:0;padding:8px 12px;background:var(--soft);border-radius:6px;overflow:auto;max-height:260px;font:12px/1.5 Consolas,"Microsoft YaHei UI",monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+
+.next{display:grid;gap:4px;justify-items:start}
+.next button{border:0;background:none;padding:2px 0;min-height:28px;text-align:left;justify-content:start;color:var(--link)}
+.next button:hover{text-decoration:underline}
+
+footer{padding:0 12px 12px}
+#switch{padding:0 4px 8px}
+#form{border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--bg)}
+#form:focus-within{border-color:var(--main)}
+#q{display:block;width:100%;border:0;outline:0;resize:none;background:none;padding:4px;height:32px;max-height:160px;line-height:24px}
+#form .row{gap:4px;flex-wrap:nowrap;margin-top:4px}
+.tool{border:0;background:none;min-height:28px;padding:0 6px;font-size:13px;color:var(--sub);min-width:0}
+.tool span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#data{flex:0 1 auto}
+#ai{margin-left:auto;flex:none}
+#send{width:32px;padding:0;flex:none}
+
+#menu{position:fixed;inset:auto;margin:0;padding:4px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);box-shadow:0 4px 16px #0002;width:min(300px,calc(100vw - 24px))}
+#menu button{display:flex;width:100%;justify-content:start;border:0;text-align:left;min-height:36px;overflow-wrap:anywhere}
+#over{position:fixed;inset:8px;display:grid;place-items:center;border:2px dashed var(--main);border-radius:8px;background:var(--bg);opacity:.95;font-weight:600;pointer-events:none}
+
+#settings h1{font-size:16px;font-weight:600;margin:0 0 8px}
+.field{display:block;margin:12px 0}.field input{display:block;width:100%;margin-top:4px}
+details{margin:12px 0}summary{cursor:pointer}
+</style>
+</head>
+<body>
+<header>
+  <button class="icon" id="new" aria-label="新对话" title="新对话"></button>
+  <span></span>
+  <button id="report" hidden></button>
+  <button class="icon" id="dock" hidden></button>
+  <button class="icon" id="gear" aria-label="设置" title="设置" aria-expanded="false"></button>
+</header>
+<main id="main">
+  <section id="settings" hidden>
+    <h1>连接 AI</h1>
+    <p class="sub">不连接也能用，但只听得懂几种常见问法。Key 只保存在内存里，关掉窗口就没了。</p>
+    <form id="cfg">
+      <label class="field">DeepSeek API Key<input id="key" type="password" autocomplete="off" spellcheck="false"></label>
+      <details><summary>用别的模型</summary>
+        <label class="field">接口地址<input id="base" spellcheck="false"></label>
+        <label class="field">模型名<input id="model" spellcheck="false"></label>
+        <p class="sub">支持 OpenAI 兼容接口。本机 Ollama 填 http://localhost:11434/v1。</p>
+      </details>
+      <div class="row"><button class="main">保存</button><button type="button" id="clear">清除 Key</button><button type="button" class="link" id="back">返回</button></div>
+      <p id="cfgmsg" class="sub" role="status"></p>
+    </form>
+    <p id="mem" class="sub" hidden></p>
+  </section>
+  <section id="hello">
+    <h1>用一句话做统计</h1>
+    <p class="sub" id="hellotext"></p>
+    <div class="row" id="hellobtns"></div>
+    <p id="loadmsg" role="alert" class="err"></p>
+  </section>
+  <div id="log" aria-live="polite"></div>
+</main>
+<footer id="foot">
+  <div id="switch" class="row sub" role="status" hidden></div>
+  <form id="form">
+    <textarea id="q" rows="1" aria-label="想分析什么" placeholder="想分析什么？"></textarea>
+    <div class="row">
+      <button type="button" class="tool" id="data" aria-haspopup="menu"></button>
+      <button type="button" class="tool" id="ai" title="连接 AI"></button>
+      <button class="main" id="send" aria-label="发送" title="发送"></button>
+    </div>
+  </form>
+</footer>
+<div id="menu" popover role="menu"></div>
+<div id="over" hidden>松手就能读取</div>
+<input type="file" id="file" accept=".sav,.zsav,.xlsx,.csv" hidden>
+<script>
+const TOKEN="__TOKEN__", $=id=>document.getElementById(id);
+let profile=null, setup=null, confirmed=false, pending="", history=[], asked=new Set(), busy=false, state={}, applied=null, ran=false, size={count:0,skipped:0};
+
+const PATHS={
+  plus:"M8 3v10M3 8h10", gear:"M2 5h7M13 5h1M2 11h1M7 11h7M9 5a2 2 0 1 0 4 0a2 2 0 1 0-4 0M3 11a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
+  dock:"M2 3h12v10H2zM10 3v10", up:"M8 13V3M4 7l4-4 4 4", table:"M2 3h12v10H2zM2 7h12M7 3v10",
+  play:"M5 3l8 5-8 5z", copy:"M6 6h7v7H6zM3 10V3h7", next:"M3 4v4h9M9 5l3 3-3 3", doc:"M4 2h5l3 3v9H4zM9 2v3h3M6 8h4M6 11h4"};
+function icon(name){
+  const ns="http://www.w3.org/2000/svg", s=document.createElementNS(ns,"svg"), p=document.createElementNS(ns,"path");
+  s.setAttribute("viewBox","0 0 16 16"); s.setAttribute("aria-hidden","true"); p.setAttribute("d",PATHS[name]); s.append(p); return s;
+}
+function h(tag, props={}, ...kids){
+  const e=document.createElement(tag);
+  for(const [k,v] of Object.entries(props)){ if(k==="class")e.className=v; else if(k.startsWith("on"))e.addEventListener(k.slice(2),v); else if(k in e)e[k]=v; else e.setAttribute(k,v); }
+  e.append(...kids.flat(Infinity).filter(x=>x!=null&&x!==false&&x!=="")); return e;
+}
+const btn=(label,onclick,cls="",ic)=>h("button",{type:"button",class:cls,onclick},ic?icon(ic):"",label);
+
+async function api(path, body, headers={}){
+  let r;
+  try{ r=await fetch(path,{method:"POST",headers:{"X-Token":TOKEN,...headers},body:body instanceof Blob?body:JSON.stringify(body??{})}); }
+  catch{ throw new Error("侧边栏的后台没有响应，请关掉重开。"); }
+  if(!r.ok){ const j=await r.json().catch(()=>({})); throw Object.assign(new Error(j.error||"出错了，请再试一次。"),{changed:j.changed}); }
+  return r;
+}
+const post=async(p,b,hd)=>(await api(p,b,hd)).json();
+
+function copyBtn(label, text, cls=""){
+  const b=btn(label,async()=>{
+    try{ await navigator.clipboard.writeText(text); }
+    catch{ const t=h("textarea",{value:text}); document.body.append(t); t.select(); document.execCommand("copy"); t.remove(); }
+    b.lastChild.textContent="已复制"; setTimeout(()=>b.lastChild.textContent=label,1500);
+  },cls,"copy");
+  return b;
+}
+function say(...kids){ const m=h("div",{},kids); $("log").append(m); return m; }
+const show=e=>e.scrollIntoView({block:"start"});
+
+/* ---------- 数据 ---------- */
+async function open(run){
+  if(reading) return; reading=true;
+  $("menu").hidePopover(); closeSettings(); $("loadmsg").textContent="";
+  const wait=h("div",{class:"busy",role:"status"},"正在读取数据…"); (profile?$("log"):$("hello")).append(wait); wait.scrollIntoView({block:"end"});
+  try{
+    profile=await run();
+    applied=null; ran=false; $("report").hidden=true;
+    const was=profile.saved;
+    setup=was?{clean:was.clean,scales:was.scales,missing:was.missing}:{clean:[],scales:profile.scales.map(s=>({...s,name:short(s),score:"sum"})),missing:profile.missing_codes.map(m=>({variable:m.variable,value:m.value}))};
+    history=[]; asked.clear(); confirmed=false; $("log").replaceChildren(); $("hello").hidden=true;
+    review(); drawTools();
+  }catch(e){ if(profile) say(h("p",{class:"err",role:"alert"},e.message)); else $("loadmsg").textContent=e.message; }
+  wait.remove(); reading=false;
+}
+const openFile=f=>f&&open(()=>post("/api/load",f,{"X-Filename":encodeURIComponent(f.name)}));
+const fromSpss=(d={})=>open(()=>post("/api/from-spss",d));
+const pick=()=>{ $("menu").hidePopover(); $("file").click(); };
+const sample=()=>open(()=>post("/api/sample"));
+const labelOf=n=>{const v=profile.variables.find(v=>v.name===n);return v&&v.label||n;};
+const short=v=>(v.label||v.name).replace(/^\s*\d+\s*[、.．:：]\s*|您的|你的/g,"");
+
+function scaleRow(s){
+  const box=h("div",{class:"scale"});
+  const close=()=>`${s.items.length} 题 · ${s.min}–${s.max} 分 · ${s.score==="mean"?"均分":"总分"}`;
+  const draw=editing=>{
+    const head=h("div",{class:"head"},h("strong",{},s.name),h("span",{class:"sub"},close()),btn(editing?"收起":"修改",()=>draw(!editing),"link"));
+    const guess=profile.saved?`反向题：${s.reverse.join("、")||"无"}`:s.reverse.length?`${s.reverse.join("、")} 可能是反向题`:"没发现反向题";
+    if(!editing) return box.replaceChildren(head,h("div",{class:s.reverse.length?"":"sub"},guess));
+    const tip=h("span",{class:"sub"},"点题号标出反向题，请对照量表原文。");
+    box.replaceChildren(head,h("div",{class:"edit"},
+      h("div",{class:"row"},h("input",{class:"name",value:s.name,"aria-label":"量表名称",oninput:e=>{s.name=e.target.value;head.firstChild.textContent=s.name;}}),
+        h("select",{"aria-label":"计分方式",onchange:e=>s.score=e.target.value},h("option",{value:"sum",selected:s.score==="sum"},"算总分"),h("option",{value:"mean",selected:s.score==="mean"},"算均分"))),
+      h("div",{class:"row"},"每题",h("input",{type:"number",value:s.min,"aria-label":"最低分",oninput:e=>s.min=e.target.valueAsNumber}),"到",
+        h("input",{type:"number",value:s.max,"aria-label":"最高分",oninput:e=>s.max=e.target.valueAsNumber}),"分"),
+      h("div",{class:"items"},s.items.map(n=>h("button",{type:"button","aria-pressed":String(s.reverse.includes(n)),title:labelOf(n),onclick:e=>{
+        const on=!s.reverse.includes(n); s.reverse=on?s.items.filter(x=>x===n||s.reverse.includes(x)):s.reverse.filter(x=>x!==n);
+        e.currentTarget.setAttribute("aria-pressed",String(on)); tip.textContent=`${n}：${labelOf(n)}`;
+      }},n))),
+      tip,h("div",{},btn("这不是量表，去掉",()=>{setup.scales=setup.scales.filter(x=>x!==s);box.remove();},"link"))));
+  };
+  draw(!profile.saved&&(/^量表\d+$/.test(s.name)||!s.range_from_labels));
+  return box;
+}
+
+function review(old){
+  confirmed=false; const seen=ran;
+  const demo=profile.variables.filter(v=>v.role==="demographic"), other=profile.variables.filter(v=>v.role==="other"), msg=h("p",{class:"err",role:"alert"});
+  const node=h("div",{id:"review"},
+    h("p",{},`读好了，一共 ${profile.rows} 份问卷。`,demo.length?`基本信息有${demo.map(short).join("、")}。`:""),
+    profile.warnings.map(w=>h("p",{class:"note"},w)),
+    seen?h("p",{class:"note"},"你已经看过结果了。现在再改剔除标准或计分，报告里会注明。"):"",
+    profile.saved&&!old?h("p",{class:"sub"},`这份问卷 ${new Date(profile.saved.at*1000).toLocaleDateString("zh-CN")} 核对过，已按上次的填好。确认没变就点“没问题”。`):"",
+    h("p",{},setup.scales.length||profile.missing_codes.length?"下面是我的理解，请核对一下：":"没有认出量表，可以直接提问。"),
+    setup.scales.map(scaleRow),
+    profile.missing_codes.map(m=>{
+      const same=x=>x.variable===m.variable&&x.value===m.value;
+      return h("label",{class:"check"},h("input",{type:"checkbox",checked:setup.missing.some(same),onchange:e=>{
+        setup.missing=setup.missing.filter(x=>!same(x)); if(e.target.checked)setup.missing.push({variable:m.variable,value:m.value});
+      }}),`${short({label:labelOf(m.variable)})}有 ${m.count} 个 ${m.value}，当作缺失`);
+    }),
+    other.length?h("p",{class:"sub"},"没归类的变量："+other.map(short).join("、")):"",
+    h("div",{class:"done"},btn("没问题",()=>{
+      const names=setup.scales.map(s=>s.name.trim());
+      if(names.some(n=>!n)||setup.scales.some(s=>!(s.min<s.max))) return msg.textContent="每个量表都要有名字，最低分要小于最高分。";
+      if(new Set(names).size<names.length) return msg.textContent="量表名字不能重复。";
+      inspect(node,msg);
+    },"main")),msg);
+  if(old) old.replaceWith(node); else $("log").append(node);
+  show(node);
+}
+/* 剔除标准要在看结果之前定好，所以放在提问之前。 */
+async function inspect(from, msg){
+  const go=from.querySelector(".done button"); go.disabled=true; msg.textContent="";
+  let first; try{ first=await post("/api/audit",{setup}); }catch(e){ msg.textContent=e.message; go.disabled=false; return; }
+  if(!from.isConnected) return;
+  const found=first.checks.some(c=>c.count)||first.values.length;
+  if(!found&&!setup.clean.length){ size=first.report; applied=first.applied; return accept(from,"没发现可疑的答卷。"); }
+  const again=applied!==null||!!profile.saved, on=new Set(again?setup.clean.map(c=>c.id):first.checks.filter(c=>c.suggest&&c.count).map(c=>c.id));
+  const level=Object.fromEntries(first.checks.map(c=>[c.id,c.value]));
+  const err=h("p",{class:"err",role:"alert"}), next=btn("继续",()=>{ applied=last; accept(node); },"main"), rows={};
+  const same=(m,v)=>m.variable===v.variable&&m.value===v.value;
+  size=first.report; let last=first.applied, turn=0, running=false;
+  async function redo(){
+    turn++; next.disabled=true; if(running) return; running=true;  // 连着改几下时，只算最后一次
+    const mine=turn; err.textContent="";
+    setup.clean=first.checks.filter(c=>on.has(c.id)).map(c=>({id:c.id,value:level[c.id]}));
+    try{
+      const r=await post("/api/audit",{setup,levels:first.checks.map(c=>({id:c.id,value:level[c.id]}))});
+      if(mine===turn&&node.isConnected){
+        for(const c of first.checks) rows[c.id](r.checks.find(x=>x.id===c.id)||{...c,count:0,cases:[]});
+        last=r.applied; size=r.report; next.lastChild.textContent=last.removed?`剔除 ${last.removed} 份，继续`:"都保留，继续"; next.disabled=false; }
+    }catch(e){ if(mine===turn) err.textContent=e.message; }
+    running=false; if(mine!==turn) await redo();
+  }
+  const node=h("div",{id:"review"},h("p",{},"再看一眼答卷质量。剔不剔除由你定，要在看结果之前定好。原始数据不会删。"),
+    first.checks.map(c=>{
+      const n=h("span"), list=h("div",{class:"sub"}), more=h("details",{},h("summary",{},"是哪几份"),list);
+      rows[c.id]=x=>{ n.textContent=`${x.count} 份`; more.hidden=!x.count;
+        list.textContent=x.cases.slice(0,50).map(k=>k.who||`第 ${k.row} 行`).join("、")+(x.cases.length>50?` 等 ${x.count} 份`:""); };
+      rows[c.id](c);
+      return h("div",{class:"case"},h("label",{class:"check"},h("input",{type:"checkbox",checked:on.has(c.id),onchange:e=>{ e.target.checked?on.add(c.id):on.delete(c.id); redo(); }}),h("span",{},c.title,"：",n)),
+        h("div",{class:"more"},h("div",{class:"sub"},c.why),
+          c.unit?h("label",{class:"row sub"},c.id==="fast"?"少于":"超过",h("input",{type:"number",min:0,value:c.value,onchange:e=>{ level[c.id]=e.target.valueAsNumber; redo(); }}),c.unit):"",more));
+    }),
+    first.values.map(v=>h("div",{class:"case"},h("label",{class:"check"},h("input",{type:"checkbox",checked:setup.missing.some(m=>same(m,v)),onchange:e=>{
+      setup.missing=setup.missing.filter(m=>!same(m,v)); if(e.target.checked) setup.missing.push({variable:v.variable,value:v.value}); redo();
+    }}),`${short({label:v.title})}有 ${v.count} 个 ${v.value}，当作缺失`),h("div",{class:"more sub"},v.why))),
+    h("div",{class:"done"},next),err);
+  from.replaceWith(node); show(node); await redo(); next.focus({preventScroll:true});
+}
+function accept(node, fine){
+  confirmed=true; post("/api/remember",{setup}).catch(()=>{});
+  const table=!["sav","zsav"].includes(profile.source), msg=h("p",{class:"err",role:"alert"});
+  const list=setup.scales.map(s=>`${s.name}（${s.items.length} 题${s.reverse.length?`，反向 ${s.reverse.join("、")}`:""}）`).join("、");
+  const cut=applied?.removed?`，剔除 ${applied.removed} 份，剩 ${applied.kept} 份`:"";
+  const done=h("div",{},h("p",{},`${profile.rows} 份问卷${cut}`,list?`，量表：${list}。 `:"。 ",btn("修改",()=>review(done),"link")),
+    fine?h("p",{class:"sub"},fine):"",applied?.removed?h("div",{class:"done",style:"margin-bottom:8px"},copyBtn("复制剔除说明",applied.text)):"",
+    table?h("div",{class:"note"},h("p",{},"表格已整理成 SPSS 能用的格式。请下载这份 .sav，在 SPSS 里打开它再分析。"),
+      btn("下载 .sav",async()=>{ msg.textContent="";
+        try{ const r=await api("/api/export"), a=h("a",{href:URL.createObjectURL(await r.blob()),download:decodeURIComponent(r.headers.get("X-Filename"))}); a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),10000);}
+        catch(e){msg.textContent=e.message;} })):"",msg);
+  node.replaceWith(done); if(ran) drawReport(size);
+  if(pending){ const t=pending; pending=""; $("q").value=""; ask(t); } else if(!asked.size) suggest();
+  $("q").focus();
+}
+
+/* ---------- 建议 ---------- */
+function suggest(){
+  document.querySelector(".next")?.remove();
+  const demo=profile.variables.filter(v=>v.role==="demographic"&&v.levels&&v.levels.length>=2&&Object.keys(v.value_labels).length), s=setup.scales, out=["描述一下样本"];
+  if(s[0]) out.push(`${s.map(x=>x.name).slice(0,2).join("和")}的信度怎么样`);
+  if(s[0]) for(const d of demo) out.push(`不同${short(d)}的${s[0].name}有差别吗`);
+  if(s[1]) out.push(`${s[1].name}和${s[0].name}有关系吗`,`${s[1].name}能预测${s[0].name}吗`);
+  const left=out.filter(t=>!asked.has(t)).slice(0,3);
+  if(left.length) $("log").append(h("div",{class:"next"},h("span",{class:"sub"},asked.size?"接着可以问":"可以这样问"),left.map(t=>btn(t,()=>ask(t),"","next"))));
+}
+
+/* ---------- 回答 ---------- */
+function answer(r){
+  const box=h("div",{},h("p",{},r.reply));
+  if(!r.steps.length) return box;
+  box.append(...r.steps.map((s,i)=>h("div",{class:"plan"},h("h2",{},r.steps.length>1?`${i+1}. ${s.title}`:s.title),
+    h("dl",{},s.rows.map(([k,v])=>[h("dt",{},k),h("dd",{},v)])),s.reason?h("p",{class:"sub"},s.reason):"")));
+  const out=h("div",{}), many=r.steps.length>1, each=f=>r.steps.map(s=>[many?h("strong",{},s.title):"",f(s)]);
+  if(profile.linked){
+    const run=btn("在 SPSS 里运行",async()=>{
+      run.disabled=true; const t0=Date.now(), wait=h("div",{class:"busy result",role:"status"},"SPSS 正在运行…"); out.replaceChildren(wait);
+      const clock=setInterval(()=>wait.textContent=`SPSS 正在运行… ${Math.round((Date.now()-t0)/1000)} 秒`,1000);
+      try{ const res=await post("/api/run",{id:r.id,setup}); out.replaceChildren(result(res,r.steps)); drawReport(res.report); run.className=""; run.lastChild.textContent="再运行一次"; }
+      catch(e){ out.replaceChildren(h("p",{class:"err result",role:"alert"},e.message," ",e.changed?btn("重新读取",()=>fromSpss({name:profile.dataset}),"link"):"")); }
+      clearInterval(clock); run.disabled=false; out.scrollIntoView({block:"nearest"});
+    },"main","play");
+    box.append(h("div",{class:"row"},run,h("span",{class:"sub"},r.sample?`只算留下的 ${r.sample.kept} 份，不删数据，不保存文件`:r.scoring.length?"会加上得分列，不会保存文件":"不会保存文件")));
+  }else{
+    box.append(h("div",{class:"row"},copyBtn("复制语法",r.syntax,"main")),
+      h("p",{class:"sub",style:"margin-top:8px"},"在 SPSS 里新建语法窗口，粘贴，选“运行 → 全部”。",state.active?btn("改用 SPSS 里打开的数据，就能一键运行",()=>fromSpss({name:state.active.name}),"link"):""));
+  }
+  box.append(out);
+  const panel=h("div",{class:"panel",hidden:true}), tabs=[
+    ["语法",()=>[h("pre",{},r.syntax),profile.linked?h("div",{class:"done"},copyBtn("复制语法",r.syntax)):""]],
+    ["手动步骤",()=>[r.scoring.length?h("p",{},"先算好量表得分：反向题用“转换 → 计算变量”反过来，再把各题加起来（或求平均）。"):"",
+      each(s=>h("ol",{},s.menu.map(m=>h("li",{},m)))),h("p",{class:"sub"},"菜单名字在不同版本里略有不同。")]],
+    ["怎么看结果",()=>each(s=>h("p",{},s.read))],
+    ["论文句式",()=>[each(s=>h("p",{},s.write)),h("p",{class:"sub"},"空格处填 SPSS 算出的数字。")]]];
+  const bar=h("div",{class:"tabs"},tabs.map(([name,make])=>h("button",{type:"button","aria-expanded":"false",onclick:e=>{
+    const was=e.currentTarget.getAttribute("aria-expanded")==="true";
+    for(const b of bar.children) b.setAttribute("aria-expanded","false");
+    panel.hidden=was; if(!was){ e.currentTarget.setAttribute("aria-expanded","true"); panel.replaceChildren(...h("div",{},make()).childNodes); }
+  }},name)));
+  box.append(bar,panel);
+  return box;
+}
+function result(res, steps){
+  return h("div",{class:"result"},[...res.settings,...res.problems.map(p=>"SPSS 提示："+p)].map(w=>h("p",{class:"note"},w)),
+    res.steps.map((s,i)=>[h("h2",{},steps.length>1?h("small",{},steps[i].title):"",s.verdict),s.lines.map(l=>h("p",{class:"paper"},l)),
+      s.notes.map(n=>h("p",{class:"sub"},n)),s.lines.length?h("div",{class:"done",style:"margin-bottom:16px"},copyBtn("复制到论文",s.lines.join("\n"))):""]),
+    h("p",{class:"sub"},"数字直接取自 SPSS，完整表格在它的输出窗口里。"));
+}
+
+function drawReport(s){ ran=true; size=s; $("report").hidden=false; $("report").disabled=!size.count; $("report").replaceChildren(icon("doc"),`Word 报告（${size.count}）`); $("report").title=size.count?`把 ${size.count} 次分析写成 Word`:"设置改过了，按新设置运行一次才能写报告"; }
+$("report").onclick=async()=>{
+  const b=$("report"); b.disabled=true; closeSettings();
+  try{
+    const r=await api("/api/report",{setup}), name=decodeURIComponent(r.headers.get("X-Filename")), old=size.skipped;
+    const a=h("a",{href:URL.createObjectURL(await r.blob()),download:name}); a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+    say(h("p",{},`报告写好了：${name}`),old?h("p",{class:"note"},`有 ${old} 次分析是按旧设置算的，没放进去。需要的话，把那个问题重新问一遍。`):"").scrollIntoView({block:"nearest"});
+  }catch(e){ say(h("p",{class:"err",role:"alert"},e.message)).scrollIntoView({block:"nearest"}); }
+  b.disabled=false;
+};
+
+async function ask(text){
+  text=text.trim(); if(!text||busy) return;
+  closeSettings();
+  if(!profile){ $("q").value=text; $("loadmsg").textContent="先给我数据，再回答这个问题。"; $("hellobtns").querySelector("button")?.focus(); return; }
+  if(!confirmed){
+    pending=text; $("q").value=text; const r=$("review"); r.querySelector(".waiting")?.remove();
+    r.append(h("p",{class:"sub waiting",role:"status"},`点“${r.querySelector(".done button").textContent}”，我就接着回答你的问题。`)); r.querySelector(".done button").focus(); r.scrollIntoView({block:"end"}); return;
+  }
+  busy=true; $("send").disabled=true; $("q").value=""; grow(); asked.add(text); document.querySelector(".next")?.remove();
+  const mine=h("div",{class:"me"},text), wait=h("div",{class:"busy",role:"status"},"正在想…"); $("log").append(mine,wait); wait.scrollIntoView({block:"end"});
+  let node;
+  try{
+    const r=await post("/api/ask",{question:text,setup,history}); node=answer(r);
+    history.push({role:"user",content:text},{role:"assistant",content:r.reply+(r.steps.length?`（${r.steps.map(s=>s.title).join("、")}）`:"")});
+  }catch(e){ node=h("p",{class:"err",role:"alert"},e.message); $("q").value=text; grow(); asked.delete(text); }
+  wait.replaceWith(node); suggest(); show(mine);
+  busy=false; $("send").disabled=false; $("q").focus();
+}
+
+/* ---------- 工具栏和设置 ---------- */
+/* SPSS 里打开了什么就跟着认什么。还没开始聊就直接换；已经聊起来了只提示，不冲掉对话。 */
+let seen="", steady="", reading=false;
+async function follow(){
+  const a=state.active, key=a?a.name+"|"+a.file:"", other=a&&profile&&!(profile.linked&&profile.dataset===a.name);
+  const fresh=!profile||(profile.linked&&!asked.size&&!pending&&!confirmed);
+  $("switch").hidden=!other||fresh;
+  if(other) $("switch").replaceChildren(`SPSS 里现在是 ${a.file}`,btn("改用它",()=>fromSpss({name:a.name}),"link"));
+  const settled=key===steady; steady=key;  // 连续两次相同才动手，免得赶上文件正在打开
+  if(!key){ seen=""; return; }
+  if(reading||busy||key===seen||!settled||!fresh||(profile&&!other)) return;
+  seen=key; await fromSpss({name:a.name});
+}
+function drawHello(){
+  const key=state.manual?"manual":state.active?"data":state.spss?"spss":"file"; if($("hellobtns").dataset.key===key) return; $("hellobtns").dataset.key=key;
+  $("hellotext").textContent={manual:"这个 SPSS 不能自动连接。请把数据存成 .sav，拖到这里或点“选择文件”。",data:"看到 SPSS 里的数据了。",spss:"SPSS 已经打开。在里面打开数据，我会自动认出来。",file:"在 SPSS 里打开数据，我会自动认出来。没开 SPSS 也可以直接选文件，支持 .sav、.xlsx、.csv。"}[key];
+  $("hellobtns").replaceChildren(state.active?btn("重新读取",()=>fromSpss({name:state.active?.name}),"main"):"",btn("选择文件",pick),btn("用模拟问卷试试",sample,"link"));
+}
+function drawTools(){
+  $("data").replaceChildren(icon("table"),h("span",{},profile?profile.filename:"选择数据")); $("data").title=profile?profile.filename:"选择数据";
+  $("ai").textContent=state.ready?state.model:"连接 AI";
+}
+function showStatus(s){
+  state=s; drawHello(); drawTools();
+  $("base").value=s.base_url; $("model").value=s.model; $("key").placeholder=s.has_key?"已填写，留空则不变":"sk-…";
+  $("mem").hidden=!s.remembered;
+  if(s.remembered&&$("mem").dataset.n!==String(s.remembered)){ $("mem").dataset.n=s.remembered;
+    const b=btn("清空",async()=>{ if(b.lastChild.textContent==="清空") return b.lastChild.textContent="再点一次就清空"; showStatus(await post("/api/forget")); },"link");
+    $("mem").replaceChildren(`已在本机记住 ${s.remembered} 份问卷的核对结果，不含答案。 `,b); }
+  $("dock").hidden=!s.dock;
+  if(s.dock){ const t=s.dock.on?(s.dock.attached?"已贴在 SPSS 旁边，点一下取消":"等待 SPSS 打开，点一下取消"):"贴到 SPSS 旁边"; $("dock").title=t; $("dock").setAttribute("aria-label",t); $("dock").setAttribute("aria-pressed",String(s.dock.on)); }
+}
+$("data").onclick=()=>{
+  const item=(t,f)=>h("button",{type:"button",role:"menuitem",onclick:f},t), m=$("menu");
+  m.replaceChildren(...h("div",{},state.active?item(`${profile?.linked&&profile.dataset===state.active.name?"重新读取":"读取"} SPSS 里的 ${state.active.file}`,()=>fromSpss({name:state.active.name})):"",
+    (profile?.others||[]).filter(o=>o.name!==state.active?.name).map(o=>item(`改用 SPSS 里的 ${o.title}`,()=>fromSpss({name:o.name}))),
+    item("选择文件…",pick),item("用模拟问卷试试",sample)).childNodes);
+  const r=$("data").getBoundingClientRect(); m.style.left="12px"; m.style.bottom=innerHeight-r.top+8+"px"; m.togglePopover(); m.querySelector("button").focus();
+};
+$("menu").onkeydown=e=>{ const d={ArrowDown:1,ArrowUp:-1}[e.key]; if(!d) return; e.preventDefault(); const b=[...$("menu").children]; b[(b.indexOf(document.activeElement)+d+b.length)%b.length].focus(); };
+function closeSettings(){ if($("settings").hidden) return; $("settings").hidden=true; $("gear").setAttribute("aria-expanded","false"); $("log").hidden=false; $("hello").hidden=!!profile; $("foot").hidden=false; $("sent")?.remove(); }
+async function openSettings(){
+  if(!$("settings").hidden) return closeSettings();
+  $("settings").hidden=false; $("gear").setAttribute("aria-expanded","true"); $("log").hidden=$("hello").hidden=$("foot").hidden=true; $("main").scrollTop=0; $("cfgmsg").textContent=""; $("key").focus();
+  if(profile) try{ const d=await post("/api/sent",{setup}); if(!$("sent")) $("settings").append(h("details",{id:"sent"},h("summary",{},"会发给 AI 的内容"),h("p",{class:"sub"},"除了你的提问和对话，只有下面这些。没有任何一份原始答卷。"),h("pre",{},JSON.stringify(d,null,1)))); }catch{}
+}
+async function configure(body){
+  try{ showStatus(await post("/api/config",body)); $("key").value=""; $("cfgmsg").className="sub"; $("cfgmsg").textContent=body.clear?"已清除。":"已保存。"; }
+  catch(e){ $("cfgmsg").className="err"; $("cfgmsg").textContent=e.message; }
+}
+$("cfg").onsubmit=e=>{e.preventDefault();configure({api_key:$("key").value,base_url:$("base").value,model:$("model").value});};
+$("clear").onclick=()=>configure({clear:true,base_url:$("base").value,model:$("model").value});
+$("gear").onclick=$("ai").onclick=openSettings; $("back").onclick=closeSettings;
+$("dock").onclick=async()=>showStatus(await post("/api/dock",{on:$("dock").getAttribute("aria-pressed")!=="true"}));
+$("new").onclick=()=>{ if(busy) return; closeSettings(); history=[]; asked.clear(); pending=""; if(profile){ const keep=$("log").firstElementChild; $("log").replaceChildren(keep); if(confirmed) suggest(); } $("q").value=""; grow(); $("q").focus(); };
+$("file").onchange=e=>{openFile(e.target.files[0]);e.target.value="";};
+addEventListener("dragover",e=>{e.preventDefault();$("over").hidden=false;});
+addEventListener("dragleave",e=>{if(!e.relatedTarget)$("over").hidden=true;});
+addEventListener("drop",e=>{e.preventDefault();$("over").hidden=true;openFile(e.dataTransfer.files[0]);});
+function grow(){ const q=$("q"); q.style.height="32px"; q.style.height=Math.min(q.scrollHeight,160)+"px"; }
+$("q").oninput=grow;
+$("form").onsubmit=e=>{e.preventDefault();ask($("q").value);};
+$("q").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();ask($("q").value);}};
+for(const [id,n] of [["new","plus"],["dock","dock"],["gear","gear"],["send","up"]]) $(id).append(icon(n));
+drawHello(); drawTools();
+(async function watch(){ try{ const s=await post("/api/status"); if($("settings").hidden){ showStatus(s); follow(); } }catch{} setTimeout(watch,2000); })();
+</script>
+</body>
+</html>

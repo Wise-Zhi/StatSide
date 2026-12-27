@@ -1,0 +1,258 @@
+"""低级错误：因变量自变量搞反、高低说反、正负说反、图的轴写反；自己写代码要先问。"""
+
+import glob
+
+import pytest
+
+from statside import desk, free, plan, results, sense
+from test_agent import me  # noqa: F401
+from test_desk import ask, my_files  # noqa: F401
+from test_free import FACTOR, OK, go, live, spss_says, step  # noqa: F401
+
+
+@pytest.mark.parametrize("code,y,x", [
+    ("REGRESSION\n  /MISSING LISTWISE\n  /DEPENDENT S1_score\n  /METHOD=ENTER S2_score age.", ["S1_score"], ["S2_score", "age"]),
+    ("UNIANOVA S1_score BY gender grade WITH age\n  /DESIGN=gender grade gender*grade.", ["S1_score"], ["gender", "grade", "age"]),
+    ("ONEWAY S1_score BY grade\n  /POSTHOC=TUKEY ALPHA(0.05).", ["S1_score"], ["grade"]),
+    ("T-TEST GROUPS=gender(1 2)\n  /VARIABLES=S1_score.", ["S1_score"], ["gender"]),
+    ("LOGISTIC REGRESSION VARIABLES gender\n  /METHOD=ENTER S1_score age.", ["gender"], ["S1_score", "age"]),
+    ("NPAR TESTS\n  /K-W=S1_score BY grade(1 4).", ["S1_score"], ["grade"]),
+    ("CURVEFIT\n  /VARIABLES=S1_score WITH S2_score\n  /CONSTANT\n  /MODEL=LINEAR\n  /PLOT FIT.", ["S1_score"], ["S2_score"]),
+    ("PROCESS y=S1_score\n  /x=age\n  /m=S2_score\n  /model=4\n  /seed=1.", ["S1_score"], ["age", "S2_score"])])
+def test_reads_who_explains_whom_from_the_syntax(code, y, x):
+    assert [(list(a), list(b)) for a, b in sense.roles(free.commands(code))] == [(y, x)]
+
+
+REG = "REGRESSION\n  /DEPENDENT S1_score\n  /METHOD=ENTER S2_score."
+
+
+def test_swapped_variables_never_run(live):  # noqa: F811
+    s, setup = live
+    one = {**step(REG, "回归"), "outcome": "S2", "predictors": ["S1"]}
+    with pytest.raises(plan.PlanError, match="搞反"):
+        s.prepare("支持能不能预测焦虑", setup, [one])
+    with pytest.raises(plan.PlanError, match="谁影响谁"):
+        s.prepare("支持能不能预测焦虑", setup, [step(REG, "回归")])
+    built = s.prepare("支持能不能预测焦虑", setup, [{**one, "outcome": "S1", "predictors": ["S2_score"]}])
+    assert built["steps"][0]["roles"] == ["因变量（结果）：焦虑总分；自变量（用来解释它的）：社会支持总分"] and not s.ran
+
+
+def test_centred_variables_count_as_the_original(live):  # noqa: F811
+    s, setup = live
+    code = "COMPUTE za=S2_score-56.\nCOMPUTE inter=za*(age-20).\nREGRESSION /DEPENDENT S1_score /METHOD=ENTER za age /METHOD=ENTER inter."
+    s.prepare("调节", setup, [{**step(code, "调节"), "outcome": "S1", "predictors": ["S2", "age"]}])
+    with pytest.raises(plan.PlanError, match="搞反"):
+        s.prepare("调节", setup, [{**step(code, "调节"), "outcome": "S2", "predictors": ["S1", "age"]}])
+
+
+def test_charts_use_the_apa_look_that_comes_with_spss(live, tmp_path, monkeypatch):  # noqa: F811
+    s, setup = live
+    monkeypatch.setattr(free, "_apa", lambda: tmp_path / "it's/APA_Styles.sgt")
+    one = {**step("GRAPH /SCATTERPLOT(BIVAR)=S2_score WITH S1_score.", "图"), "outcome": "S1", "predictors": ["S2"]}
+    go(s, setup, one)
+    ran = s.ran[-1][0]
+    assert "it''s/APA_Styles.sgt'." in ran and "FORMATS S1_score S2_score (F8.0)." in ran and ran.index("PRESERVE") < ran.index("CTEMPLATE") < ran.index("GRAPH") < ran.index("RESTORE")
+    go(s, setup, {**one, "look": "color"})
+    assert "CTEMPLATE" not in s.ran[-1][0]
+    monkeypatch.setattr(free, "_apa", lambda: None)  # 老版本没有这个模板
+    go(s, setup, one)
+    assert "CTEMPLATE" not in s.ran[-1][0]
+    go(s, setup, step())
+    assert "FORMATS" not in s.ran[-1][0]
+
+
+@pytest.mark.parametrize("code,x,y", [
+    ("GRAPH /SCATTERPLOT(BIVAR)=S2_score WITH S1_score /MISSING=LISTWISE.", "S2_score", "S1_score"), ("GRAPH\n  /SCATTERPLOT(BIVAR)=age WITH S1_score BY gender.", "age", "S1_score"),
+    ("GRAPH /BAR(SIMPLE)=MEAN(S1_score) BY grade /INTERVAL SE(1).", "grade", "S1_score"), ("GRAPH /ERRORBAR(CI 95)=S1_score BY grade.", "grade", "S1_score"),
+    ("GRAPH /LINE(MULTIPLE)=MEAN(S1_score) BY grade BY gender.", "grade", "S1_score"), ("CURVEFIT /VARIABLES=S1_score WITH S2_score /MODEL=LINEAR /PLOT FIT.", "S2_score", "S1_score"),
+    ("GRAPH /HISTOGRAM=age.", "", ""), ("GRAPH /BAR(SIMPLE)=COUNT BY grade.", "", ""), ("GRAPH /SCATTERPLOT(MATRIX)=age S1_score S2_score.", "", "")])
+def test_which_variable_is_on_which_axis(code, x, y):
+    assert sense.drawn(code, free.commands(code)) == ([((x,), (y,))] if x else [])
+
+
+def test_swapped_axes_do_not_run_and_the_program_says_which_is_which(live):  # noqa: F811
+    """真机上 AI 写了 焦虑 WITH 社会支持，却告诉用户横轴是社会支持。"""
+    s, setup = live
+    right = {"outcome": "S1", "predictors": ["S2"]}
+    with pytest.raises(plan.PlanError, match="A 是横轴"):
+        s.prepare("图", setup, [{**step("GRAPH /SCATTERPLOT(BIVAR)=S1_score WITH S2_score.", "图"), **right}])
+    got = go(s, setup, {**step("GRAPH /SCATTERPLOT(BIVAR)=S2_score WITH S1_score.", "图"), **right})
+    assert got["steps"][0]["roles"] == ["横轴：社会支持总分；纵轴：焦虑总分"]
+
+
+def test_ai_does_not_get_to_name_the_axes():
+    clean = lambda t: desk.AXIS.sub("", t)
+    assert clean("新图在查看器里了。横轴是焦虑，纵轴是社会支持。每个点是一个人。") == "新图在查看器里了。每个点是一个人。"
+    assert clean("The x-axis shows anxiety. Each dot is one person.").strip() == "Each dot is one person."
+
+
+@pytest.mark.parametrize("file", sorted(glob.glob("tests/spss27/*_anova.xml")))
+def test_post_hoc_direction_follows_the_real_means(file):
+    tables = results.free(open(file, "rb").read())["tables"]
+    got = sense.pairs(tables)
+    mean = {tuple(r[0].split("，")[::2]): float(r[2]) for r in tables[0]["rows"] if "总计" not in r[0]}
+    assert got and all(mean[(k.split("，")[0], a)] > mean[(k.split("，")[0], b)] for k, a, b, *_ in got)
+    assert all("没有哪两组差异显著" in x for x in sense.say_pairs(got))
+
+
+def test_significant_pairs_are_written_by_the_program():
+    t = {"title": "多重比较", "head": ["", "平均值差值 (I-J)", "标准误差", "显著性", "95% 置信区间，下限"], "rows": [["图基 HSD，大一，大二", "-3.20", "1", ".012", "-5"], ["图基 HSD，大二，大一", "3.20", "1", ".012", "1"], ["图基 HSD，大二，大三", "1.00", "1", ".800", "-1"]]}
+    assert sense.say_pairs(sense.pairs([t])) == ["两两比较（图基 HSD）：大二高于大一（差 3.20，p = .012）"]
+
+
+KNOWN = {("女生", "男生"), ("大三", "大一")}
+
+
+@pytest.mark.parametrize("said,ok", [
+    ("女生的焦虑比男生高。", True), ("男生的焦虑比女生高。", False), ("男生高于女生。", False), ("女生低于男生。", False), ("女生的焦虑比男生低。", False),
+    ("男生的焦虑比女生低。", True), ("大一的得分高于大三。", False), ("不能说男生比女生高。", True), ("大三的得分显著高于大一。", True)])
+def test_reversed_comparisons_are_removed(said, ok):
+    assert bool(sense.directions([said], KNOWN)) is ok
+    assert sense.directions([said], KNOWN | {(b, a) for a, b in KNOWN}) == [said]
+
+
+def test_reversed_in_english_and_in_signs():
+    k = {("Female", "Male")}
+    assert not sense.directions(["Male students scored higher than Female students."], k) and sense.directions(["Female students scored higher than Male students."], k)
+    lines = ["焦虑与社会支持显著负相关，r(321) = −.34，p < .001"]
+    assert not sense.signs(["两者是正相关。"], lines) and not sense.signs(["支持越高，焦虑越高。"], lines) and sense.signs(["支持越高，焦虑越低。"], lines)
+    assert sense.signs(["两者是正相关。"], lines + ["r(321) = .20"])
+
+
+def test_real_sentence_gives_the_order():
+    assert sense.order(["男（M = 28.32，SD = 7.05）与女（M = 29.51，SD = 7.82）的焦虑总分差异不显著"]) == {("女", "男")}
+
+
+GPL = """GGRAPH
+  /GRAPHDATASET NAME="g" VARIABLES=S1_score S2_score
+  /GRAPHSPEC SOURCE=INLINE.
+BEGIN GPL
+  SOURCE: s=userSource(id("g"))
+  DATA: S1=col(source(s), name("S1_score"))
+  DATA: S2=col(source(s), name("S2_score"))
+  GUIDE: axis(dim(1), label("%s"))
+  GUIDE: axis(dim(2), label("%s"))
+  ELEMENT: point(position(S1*S2))
+END GPL."""
+
+
+def test_swapped_axis_names_are_refused(live):  # noqa: F811
+    s, setup = live
+    with pytest.raises(plan.PlanError, match="写反了"):  # 真机上 DeepSeek 就是这么写反的
+        s.prepare("散点图", setup, [step(GPL % ("社会支持", "焦虑"), "图")])
+    s.prepare("散点图", setup, [step(GPL % ("焦虑", "社会支持"), "图")])
+
+
+# ---------- 自己写代码要先问 ----------
+
+@pytest.mark.parametrize("code,own", [(FACTOR, False), (REG, False), ("COMPUTE z=S1_score*age.\nEXECUTE.\nUNIANOVA S1_score BY gender WITH z.", False), ("GRAPH /SCATTERPLOT(BIVAR)=age WITH S1_score.", False),
+                                      ("DO IF age > 20.\nCOMPUTE a=1.\nEND IF.\nFREQ a.", False), (GPL % ("a", "b"), True), ("MATRIX.\nCOMPUTE a=1.\nPRINT a.\nEND MATRIX.", True), ("LOOP #i=1 TO 3.\nEND LOOP.", True), ("ZZZZ a.", True)])
+def test_knows_builtin_features_from_own_code(code, own):
+    assert free.own(code) is own
+
+
+def test_own_code_is_shown_first_and_only_runs_after_yes(me):  # noqa: F811
+    d, f, _ = me
+    d.bridge = spss_says(f)
+    one = step(GPL % ("焦虑", "社会支持"), "自定义图")
+
+    def first(box):
+        got, bad = box.call("analyse", {"question": "画图", "steps": [one]})
+        assert bad and "reason" in got["error"]
+        assert "waiting" in box.call("analyse", {"question": "画图", "steps": [{**one, "reason": "SPSS 菜单里没有这种图，这段代码自己画点。"}]})[0]
+        return ""
+
+    def second(box):  # 程序已经原样跑过了，AI 只解释
+        assert box.results and f.hidden == [True, False] and not box.may_code  # 先悄悄试，再正式跑
+        return "画好了。"
+    d.brain.script = [first, second, lambda box: "" if "waiting" in box.call("analyse", {"question": "画图", "steps": [{**one, "reason": "菜单里没有这种图，要自己画。"}]})[0] else "没问就跑了"]
+    out = ask(d, f, "画个特别的图")
+    assert "要运行 AI 自己写的代码吗" in out and "SPSS 菜单里没有这种图" in out and "BEGIN GPL" in out and not f.hidden
+    assert "画好了" in ask(d, f, "同意") and f.hidden
+    n = len(f.hidden)
+    assert "要运行 AI 自己写的代码吗" in ask(d, f, "再画一张").split("画好了")[-1] and len(f.hidden) == n  # 同意只管一次
+    assert "好，不运行" in ask(d, f, "不用") and len(f.hidden) == n
+
+
+@pytest.mark.parametrize("answer", ["同意", "不用"])
+def test_plan_shows_custom_code_before_running_it(me, answer):  # noqa: F811
+    d, f, _ = me
+    d.bridge = spss_says(f)
+    custom = {**step(GPL % ("焦虑", "社会支持"), "自定义图"), "reason": "菜单里没有这种图，要自己画。"}
+
+    def propose(box):
+        got, bad = box.call("propose_plan", {"items": [{"question": "画图", "why": "检查关系", "steps": [custom]}]})
+        assert not bad and "waiting" in got
+        return ""
+
+    d.brain.script = [propose, lambda _: "画好了。"]
+    assert "分析方案" in ask(d, f, "请先列一个画图方案") and not f.hidden
+    out = ask(d, f, "1")
+    assert not f.hidden and "BEGIN GPL" in out and "END GPL" in out
+    ask(d, f, answer)
+    assert f.hidden == ([True, False] if answer == "同意" else [])
+
+
+def test_builtin_features_run_without_asking(me):  # noqa: F811
+    d, f, _ = me
+    d.bridge = spss_says(f)
+    d.brain.script = [lambda box: "好了。" if not box.call("analyse", {"question": "因子", "steps": [step()]})[1] else ""]
+    assert "SPSS 自带的功能" in ask(d, f, "做因子分析") and f.hidden
+
+
+def test_no_guessing_what_a_chart_looks_like():
+    from statside.desk import DRIFT
+    said = "散点图画好了。趋势线看着是在往下走，也就是社会支持越高焦虑越低。图在查看器里。"
+    assert DRIFT.sub("", said) == "散点图画好了。图在查看器里。"
+
+
+def test_broken_quotes_go_back_to_the_ai_with_the_reason(me):  # noqa: F811
+    d, f, _ = me
+    d.bridge = spss_says(f)
+    said = []
+    d.brain.script = [lambda box: said.append(box.call("analyse", {"question": "x", "steps": [step("MATRIX.\nPRINT 'a.\nEND MATRIX.")]})[0]) or "没做成。"]
+    ask(d, f, "算一下")
+    assert "引号" in said[0]["error"] and not d.asked
+
+
+def test_a_chart_is_not_counted_as_a_test(me):  # noqa: F811
+    d, f, _ = me
+    d.note("图", [step("GRAPH /HISTOGRAM=age.", "图")], [("图", ["SPSS 算好了，查看器里有 1 张图。"], 0, "")])
+    assert not d.chat["tests"] and "图" in d.full
+
+
+def test_a_fixed_version_of_approved_code_is_asked_about_again(me):  # noqa: F811
+    """同意的是那一段。没跑通、AI 改过的就是另一段了，要重新问。"""
+    from test_free import BAD
+    d, f, _ = me
+    d.bridge = spss_says(f, BAD)
+    one = {**step(GPL % ("焦虑", "社会支持"), "自定义图"), "reason": "菜单里没有这种图，要自己画。"}
+    send = lambda x: lambda box: "" if "waiting" in box.call("analyse", {"question": "画图", "steps": [x]})[0] else "没问就跑了"
+    d.brain.script = [send(one), send({**one, "title": "改过的图"})]
+    ask(d, f, "画个特别的图")
+    out = ask(d, f, "同意")
+    assert out.count("要运行 AI 自己写的代码吗") == 2 and "没问就跑了" not in out and len(f.hidden) == 1
+
+
+def test_outcome_made_in_the_same_step(me):  # noqa: F811
+    """真机上：因变量是同一步里刚算出来的，SPSS 跑完了，程序却去原始数据里找它，报“没有这个变量”。"""
+    d, f, _ = me
+    d.bridge = spss_says(f)
+    one = {**step("COUNT n5 = Q1 TO Q10 (5).\nT-TEST GROUPS=gender(1 2) /VARIABLES=n5.", "选 5 的题数"), "outcome": "n5", "predictors": ["gender"]}
+    got = []
+    d.brain.script = [lambda box: got.append(box.call("analyse", {"question": "x", "steps": [one]})) or "好了。",
+                      lambda box: got.append(box.call("analyse", {"question": "x", "steps": [{**one, "syntax": one["syntax"].replace("=n5", "=S1_score"), "outcome": "S1_score"}]})) or "好了。"]
+    ask(d, f, "男女选 5 的题数")
+    ask(d, f, "焦虑呢")
+    assert not got[0][1] and got[0][0]["results"][0]["roles"] == ["因变量（结果）：n5；自变量（用来解释它的）：性别"]
+    assert not got[1][1] and got[1][0]["results"][0]["not_answered"]
+
+
+def test_the_t_test_table_itself_goes_into_the_report():
+    """真机上报告里只有组统计，最要紧的检验表因为有 10 列被丢掉了。"""
+    from statside.server import _sections
+    g = results.free(open("tests/spss27/sav_ttest.xml", "rb").read())
+    got = _sections("问题", "标题", {**g, "free": True, "notes": []})
+    assert len(got) == 3 and not got[0]["lines"]
+    t = got[1]["table"]
+    assert t["head"] == ["", "焦虑总分，假定等方差", "焦虑总分，不假定等方差"] and ["平均值等同性 t 检验，t", "-1.426", "-1.438"] in t["rows"] and len(t["rows"]) == 9

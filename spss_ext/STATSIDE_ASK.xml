@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Command xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="extension-1.0.xsd" Name="STATSIDE ASK" Language="Python" LanguageVersion="3">
+	<Subcommand Name="" Occurrence="Optional">
+		<Parameter Name="QUESTION" ParameterType="QuotedString"/>
+		<Parameter Name="CONFIRM" ParameterType="Keyword"/>
+		<Parameter Name="REVERSED" ParameterType="VariableNameList"/>
+	</Subcommand>
+</Command>

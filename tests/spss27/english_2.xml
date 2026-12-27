@@ -1,0 +1,1081 @@
+<?xml version="1.0" encoding="UTF-8"?><outputTree xmlns="http://www.ibm.com/software/analytics/spss/xml/oms" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.ibm.com/software/analytics/spss/xml/oms http://www.ibm.com/software/analytics/spss/xml/oms/spss-output-1.8.xsd"><textBlock text="Log"><line>* 把这些编码当作缺失值.</line><line>MISSING VALUES age (999).</line><line>* 计算 焦虑 得分（任何一题缺失则不计分）.</line><line>COMPUTE Q3_R = 6 - Q3.</line><line>COMPUTE Q7_R = 6 - Q7.</line><line>VARIABLE LABELS Q3_R 'Q3（反向计分后）'.</line><line>VARIABLE LABELS Q7_R 'Q7（反向计分后）'.</line><line>COMPUTE S1_score = SUM.10(Q1, Q2, Q3_R, Q4, Q5, Q6, Q7_R, Q8, Q9, Q10).</line><line>VARIABLE LABELS S1_score '焦虑总分'.</line><line>* 计算 社会支持 得分（任何一题缺失则不计分）.</line><line>COMPUTE S2_score = SUM.12(Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22).</line><line>VARIABLE LABELS S2_score '社会支持总分'.</line><line>EXECUTE.</line><line></line><line>* 第 1 步：单因素方差分析.</line><line>ONEWAY S1_score S2_score BY grade</line><line>  /STATISTICS DESCRIPTIVES HOMOGENEITY WELCH</line><line>  /MISSING ANALYSIS</line><line>  /POSTHOC=TUKEY GH ALPHA(0.05).</line></textBlock><command command="Oneway" displayOutlineValues="label" displayOutlineVariables="label" displayTableValues="label" displayTableVariables="label" lang="en" text="Oneway"><pivotTable subType="Notes" text="Notes"><dimension axis="row" text="Contents"><category text="Output Created"><cell date="2026-12-25T16:50:57.22" format="datetime" text="25-DEC-2026 16:50:57"/></category><category text="Comments"><cell text=" "/></category><group text="Input"><category text="Data"><cell text="C:/data.sav"/></category><category text="Active Dataset"><cell text="smp"/></category><category text="Filter"><cell text="&lt;none&gt;"/></category><category text="Weight"><cell text="&lt;none&gt;"/></category><category text="Split File"><cell text="&lt;none&gt;"/></category><category text="N of Rows in Working Data File"><cell number="326" text="326"/></category></group><group text="Missing Value Handling"><category text="Definition of Missing"><cell text="User-defined missing values are treated as missing."/></category><category text="Cases Used"><cell text="Statistics for each analysis are based on cases with no missing data for any variable in the analysis."/></category></group><category text="Syntax"><cell text="ONEWAY S1_score S2_score BY grade
+  /STATISTICS DESCRIPTIVES HOMOGENEITY WELCH
+  /MISSING ANALYSIS
+  /POSTHOC=TUKEY GH ALPHA(0.05).
+"/></category><group text="Resources"><category text="Processor Time"><cell duration="PT0H0M0.032S" format="dtime" text="00:00:00.03"/></category><category text="Elapsed Time"><cell duration="PT0H0M0.037S" format="dtime" text="00:00:00.04"/></category></group></dimension></pivotTable><pivotTable subType="Descriptives" text="Descriptives"><dimension axis="row" text="Dependent Variable"><category label="焦虑总分" text="焦虑总分" varName="S1_score" variable="true"><dimension axis="row" text="Groups"><group hide="true" label="年级" text="年级" varName="grade" variable="true"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><dimension axis="column" text="Statistics"><category text="N"><cell number="90" text="90"/></category><category text="Mean"><cell decimals="4" number="28.077777777778" text="28.0778"/></category><category text="Std. Deviation"><cell decimals="5" number="7.8643381940861" text="7.86434"/></category><category text="Std. Error"><cell decimals="5" number="0.82897403277225" text=".82897"/></category><group text="95% Confidence Interval for Mean"><category text="Lower Bound"><cell decimals="4" number="26.430624032216" text="26.4306"/></category><category text="Upper Bound"><cell decimals="4" number="29.72493152334" text="29.7249"/></category></group><category text="Minimum"><cell decimals="2" number="12" text="12.00"/></category><category text="Maximum"><cell decimals="2" number="49" text="49.00"/></category></dimension></category><category decimals="2" label="大二" number="2" text="大二" varName="grade"><dimension axis="column" text="Statistics"><category text="N"><cell number="99" text="99"/></category><category text="Mean"><cell decimals="4" number="28.979797979798" text="28.9798"/></category><category text="Std. Deviation"><cell decimals="5" number="7.3512178610353" text="7.35122"/></category><category text="Std. Error"><cell decimals="5" number="0.73882519385494" text=".73883"/></category><group text="95% Confidence Interval for Mean"><category text="Lower Bound"><cell decimals="4" number="27.513623428022" text="27.5136"/></category><category text="Upper Bound"><cell decimals="4" number="30.445972531574" text="30.4460"/></category></group><category text="Minimum"><cell decimals="2" number="11" text="11.00"/></category><category text="Maximum"><cell decimals="2" number="45" text="45.00"/></category></dimension></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><dimension axis="column" text="Statistics"><category text="N"><cell number="77" text="77"/></category><category text="Mean"><cell decimals="4" number="29.792207792208" text="29.7922"/></category><category text="Std. Deviation"><cell decimals="5" number="7.0976972958575" text="7.09770"/></category><category text="Std. Error"><cell decimals="5" number="0.80885767537193" text=".80886"/></category><group text="95% Confidence Interval for Mean"><category text="Lower Bound"><cell decimals="4" number="28.181228115069" text="28.1812"/></category><category text="Upper Bound"><cell decimals="4" number="31.403187469347" text="31.4032"/></category></group><category text="Minimum"><cell decimals="2" number="12" text="12.00"/></category><category text="Maximum"><cell decimals="2" number="46" text="46.00"/></category></dimension></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><dimension axis="column" text="Statistics"><category text="N"><cell number="57" text="57"/></category><category text="Mean"><cell decimals="4" number="29.210526315789" text="29.2105"/></category><category text="Std. Deviation"><cell decimals="5" number="7.6991113636233" text="7.69911"/></category><category text="Std. Error"><cell decimals="5" number="1.0197722121766" text="1.01977"/></category><group text="95% Confidence Interval for Mean"><category text="Lower Bound"><cell decimals="4" number="27.167677096408" text="27.1677"/></category><category text="Upper Bound"><cell decimals="4" number="31.253375535171" text="31.2534"/></category></group><category text="Minimum"><cell decimals="2" number="14" text="14.00"/></category><category text="Maximum"><cell decimals="2" number="44" text="44.00"/></category></dimension></category></group><category text="Total"><dimension axis="column" text="Statistics"><category text="N"><cell number="323" text="323"/></category><category text="Mean"><cell decimals="4" number="28.962848297214" text="28.9628"/></category><category text="Std. Deviation"><cell decimals="5" number="7.4923468571086" text="7.49235"/></category><category text="Std. Error"><cell decimals="5" number="0.41688533079452" text=".41689"/></category><group text="95% Confidence Interval for Mean"><category text="Lower Bound"><cell decimals="4" number="28.14268536258" text="28.1427"/></category><category text="Upper Bound"><cell decimals="4" number="29.783011231847" text="29.7830"/></category></group><category text="Minimum"><cell decimals="2" number="11" text="11.00"/></category><category text="Maximum"><cell decimals="2" number="49" text="49.00"/></category></dimension></category></dimension></category><category label="社会支持总分" text="社会支持总分" varName="S2_score" variable="true"><dimension axis="row" text="Groups"><group hide="true" label="年级" text="年级" varName="grade" variable="true"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><dimension axis="column" text="Statistics"><category text="N"><cell number="90" text="90"/></category><category text="Mean"><cell decimals="4" number="56.155555555556" text="56.1556"/></category><category text="Std. Deviation"><cell decimals="5" number="11.695491411258" text="11.69549"/></category><category text="Std. Error"><cell decimals="5" number="1.2328130404838" text="1.23281"/></category><group text="95% Confidence Interval for Mean"><category text="Lower Bound"><cell decimals="4" number="53.705982303641" text="53.7060"/></category><category text="Upper Bound"><cell decimals="4" number="58.60512880747" text="58.6051"/></category></group><category text="Minimum"><cell decimals="2" number="27" text="27.00"/></category><category text="Maximum"><cell decimals="2" number="83" text="83.00"/></category></dimension></category><category decimals="2" label="大二" number="2" text="大二" varName="grade"><dimension axis="column" text="Statistics"><category text="N"><cell number="101" text="101"/></category><category text="Mean"><cell decimals="4" number="56.267326732673" text="56.2673"/></category><category text="Std. Deviation"><cell decimals="5" number="11.530733792009" text="11.53073"/></category><category text="Std. Error"><cell decimals="5" number="1.147350895346" text="1.14735"/></category><group text="95% Confidence Interval for Mean"><category text="Lower Bound"><cell decimals="4" number="53.991015234555" text="53.9910"/></category><category text="Upper Bound"><cell decimals="4" number="58.543638230792" text="58.5436"/></category></group><category text="Minimum"><cell decimals="2" number="28" text="28.00"/></category><category text="Maximum"><cell decimals="2" number="81" text="81.00"/></category></dimension></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><dimension axis="column" text="Statistics"><category text="N"><cell number="77" text="77"/></category><category text="Mean"><cell decimals="4" number="53.376623376623" text="53.3766"/></category><category text="Std. Deviation"><cell decimals="5" number="10.798439167231" text="10.79844"/></category><category text="Std. Error"><cell decimals="5" number="1.230596352362" text="1.23060"/></category><group text="95% Confidence Interval for Mean"><category text="Lower Bound"><cell decimals="4" number="50.925678328096" text="50.9257"/></category><category text="Upper Bound"><cell decimals="4" number="55.827568425151" text="55.8276"/></category></group><category text="Minimum"><cell decimals="2" number="18" text="18.00"/></category><category text="Maximum"><cell decimals="2" number="77" text="77.00"/></category></dimension></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><dimension axis="column" text="Statistics"><category text="N"><cell number="58" text="58"/></category><category text="Mean"><cell decimals="4" number="56.327586206897" text="56.3276"/></category><category text="Std. Deviation"><cell decimals="5" number="10.568719039768" text="10.56872"/></category><category text="Std. Error"><cell decimals="5" number="1.3877407970086" text="1.38774"/></category><group text="95% Confidence Interval for Mean"><category text="Lower Bound"><cell decimals="4" number="53.548683194438" text="53.5487"/></category><category text="Upper Bound"><cell decimals="4" number="59.106489219355" text="59.1065"/></category></group><category text="Minimum"><cell decimals="2" number="34" text="34.00"/></category><category text="Maximum"><cell decimals="2" number="81" text="81.00"/></category></dimension></category></group><category text="Total"><dimension axis="column" text="Statistics"><category text="N"><cell number="326" text="326"/></category><category text="Mean"><cell decimals="4" number="55.564417177914" text="55.5644"/></category><category text="Std. Deviation"><cell decimals="5" number="11.256744609244" text="11.25674"/></category><category text="Std. Error"><cell decimals="5" number="0.62345342193159" text=".62345"/></category><group text="95% Confidence Interval for Mean"><category text="Lower Bound"><cell decimals="4" number="54.337903447408" text="54.3379"/></category><category text="Upper Bound"><cell decimals="4" number="56.79093090842" text="56.7909"/></category></group><category text="Minimum"><cell decimals="2" number="18" text="18.00"/></category><category text="Maximum"><cell decimals="2" number="83" text="83.00"/></category></dimension></category></dimension></category></dimension></pivotTable><pivotTable subType="Test of Homogeneity of Variance" text="Tests of Homogeneity of Variances"><dimension axis="row" text="Dependent Variables"><category label="焦虑总分" text="焦虑总分" varName="S1_score" variable="true"><dimension axis="row" text="Methods"><category text="Based on Mean"><dimension axis="column" text="Statistics"><category text="Levene Statistic"><cell decimals="3" number="0.60901744790794" text=".609"/></category><category text="df1"><cell number="3" text="3"/></category><category text="df2"><cell number="319" text="319"/></category><category text="Sig."><cell decimals="3" number="0.60957679405369" text=".610"/></category></dimension></category><category text="Based on Median"><dimension axis="column" text="Statistics"><category text="Levene Statistic"><cell decimals="3" number="0.63172103676121" text=".632"/></category><category text="df1"><cell number="3" text="3"/></category><category text="df2"><cell number="319" text="319"/></category><category text="Sig."><cell decimals="3" number="0.59501303666124" text=".595"/></category></dimension></category><category text="Based on Median and with adjusted df"><dimension axis="column" text="Statistics"><category text="Levene Statistic"><cell decimals="3" number="0.63172103676121" text=".632"/></category><category text="df1"><cell number="3" text="3"/></category><category text="df2"><cell decimals="3" number="315.77766105637" text="315.778"/></category><category text="Sig."><cell decimals="3" number="0.5950187823065" text=".595"/></category></dimension></category><category text="Based on trimmed mean"><dimension axis="column" text="Statistics"><category text="Levene Statistic"><cell decimals="3" number="0.62501374880789" text=".625"/></category><category text="df1"><cell number="3" text="3"/></category><category text="df2"><cell number="319" text="319"/></category><category text="Sig."><cell decimals="3" number="0.59929147970666" text=".599"/></category></dimension></category></dimension></category><category label="社会支持总分" text="社会支持总分" varName="S2_score" variable="true"><dimension axis="row" text="Methods"><category text="Based on Mean"><dimension axis="column" text="Statistics"><category text="Levene Statistic"><cell decimals="3" number="0.51014264308541" text=".510"/></category><category text="df1"><cell number="3" text="3"/></category><category text="df2"><cell number="322" text="322"/></category><category text="Sig."><cell decimals="3" number="0.67555462936289" text=".676"/></category></dimension></category><category text="Based on Median"><dimension axis="column" text="Statistics"><category text="Levene Statistic"><cell decimals="3" number="0.48837101015399" text=".488"/></category><category text="df1"><cell number="3" text="3"/></category><category text="df2"><cell number="322" text="322"/></category><category text="Sig."><cell decimals="3" number="0.69059067876151" text=".691"/></category></dimension></category><category text="Based on Median and with adjusted df"><dimension axis="column" text="Statistics"><category text="Levene Statistic"><cell decimals="3" number="0.48837101015399" text=".488"/></category><category text="df1"><cell number="3" text="3"/></category><category text="df2"><cell decimals="3" number="317.75876817365" text="317.759"/></category><category text="Sig."><cell decimals="3" number="0.69059395053231" text=".691"/></category></dimension></category><category text="Based on trimmed mean"><dimension axis="column" text="Statistics"><category text="Levene Statistic"><cell decimals="3" number="0.51718968362965" text=".517"/></category><category text="df1"><cell number="3" text="3"/></category><category text="df2"><cell number="322" text="322"/></category><category text="Sig."><cell decimals="3" number="0.67072391183057" text=".671"/></category></dimension></category></dimension></category></dimension></pivotTable><pivotTable subType="ANOVA" text="ANOVA"><dimension axis="row" text="Dependent Variable"><category label="焦虑总分" text="焦虑总分" varName="S1_score" variable="true"><dimension axis="row" text="Source"><category text="Between Groups"><dimension axis="column" text="Statistics"><category text="Sum of Squares"><cell decimals="3" number="126.99001916556" text="126.990"/></category><category text="df"><cell number="3" text="3"/></category><category text="Mean Square"><cell decimals="3" number="42.33000638852" text="42.330"/></category><category text="F"><cell decimals="3" number="0.75233160253173" text=".752"/></category><category text="Sig."><cell decimals="3" number="0.52166877852911" text=".522"/></category></dimension></category><category text="Within Groups"><dimension axis="column" text="Statistics"><category text="Sum of Squares"><cell decimals="3" number="17948.564160401" text="17948.564"/></category><category text="df"><cell number="319" text="319"/></category><category text="Mean Square"><cell decimals="3" number="56.265091411915" text="56.265"/></category></dimension></category><category text="Total"><dimension axis="column" text="Statistics"><category text="Sum of Squares"><cell decimals="3" number="18075.554179567" text="18075.554"/></category><category text="df"><cell number="322" text="322"/></category></dimension></category></dimension></category><category label="社会支持总分" text="社会支持总分" varName="S2_score" variable="true"><dimension axis="row" text="Source"><category text="Between Groups"><dimension axis="column" text="Statistics"><category text="Sum of Squares"><cell decimals="3" number="483.68905467687" text="483.689"/></category><category text="df"><cell number="3" text="3"/></category><category text="Mean Square"><cell decimals="3" number="161.22968489229" text="161.230"/></category><category text="F"><cell decimals="3" number="1.2756247005686" text="1.276"/></category><category text="Sig."><cell decimals="3" number="0.28270123999914" text=".283"/></category></dimension></category><category text="Within Groups"><dimension axis="column" text="Statistics"><category text="Sum of Squares"><cell decimals="3" number="40698.458184587" text="40698.458"/></category><category text="df"><cell number="322" text="322"/></category><category text="Mean Square"><cell decimals="3" number="126.39272728133" text="126.393"/></category></dimension></category><category text="Total"><dimension axis="column" text="Statistics"><category text="Sum of Squares"><cell decimals="3" number="41182.147239264" text="41182.147"/></category><category text="df"><cell number="325" text="325"/></category></dimension></category></dimension></category></dimension></pivotTable><pivotTable subType="Robust Tests of Equality of Means" text="Robust Tests of Equality of Means"><dimension axis="row" text="Dependent Variables"><category label="焦虑总分" text="焦虑总分" varName="S1_score" variable="true"><dimension axis="row" text="Tests"><category text="Welch"><dimension axis="column" text="Statistics"><category text="Statistic"><footnote><note text="Asymptotically F distributed."/></footnote><cell decimals="3" number="0.74064337301593" text=".741"/></category><category text="df1"><cell number="3" text="3"/></category><category text="df2"><cell decimals="3" number="163.55308354752" text="163.553"/></category><category text="Sig."><cell decimals="3" number="0.52925596315974" text=".529"/></category></dimension></category></dimension></category><category label="社会支持总分" text="社会支持总分" varName="S2_score" variable="true"><dimension axis="row" text="Tests"><category text="Welch"><dimension axis="column" text="Statistics"><category text="Statistic"><footnote><note text="Asymptotically F distributed."/></footnote><cell decimals="3" number="1.3434181853173" text="1.343"/></category><category text="df1"><cell number="3" text="3"/></category><category text="df2"><cell decimals="3" number="167.68606081087" text="167.686"/></category><category text="Sig."><cell decimals="3" number="0.26206876696465" text=".262"/></category></dimension></category></dimension></category></dimension></pivotTable><heading text="Post Hoc Tests"><pivotTable subType="Multiple Comparisons" text="Multiple Comparisons"><dimension axis="row" text="Dependent Variable"><category label="焦虑总分" text="焦虑总分" varName="S1_score" variable="true"><dimension axis="row" text="Test"><category text="Tukey HSD"><dimension axis="row" text="(I) 年级"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><dimension axis="row" text="(J) 年级"><category decimals="2" label="大二" number="2" text="大二" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="-0.9020202020202" text="-.90202"/></category><category text="Std. Error"><cell decimals="5" number="1.0924751434429" text="1.09248"/></category><category text="Sig."><cell decimals="3" number="0.84228481212129" text=".842"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-3.7234725265261" text="-3.7235"/></category><category text="Upper Bound"><cell decimals="4" number="1.9194321224857" text="1.9194"/></category></group></dimension></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="-1.71443001443" text="-1.71443"/></category><category text="Std. Error"><cell decimals="5" number="1.1644239585463" text="1.16442"/></category><category text="Sig."><cell decimals="3" number="0.4554649569888" text=".455"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-4.7216990623985" text="-4.7217"/></category><category text="Upper Bound"><cell decimals="4" number="1.2928390335385" text="1.2928"/></category></group></dimension></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="-1.1327485380117" text="-1.13275"/></category><category text="Std. Error"><cell decimals="5" number="1.2697537356631" text="1.26975"/></category><category text="Sig."><cell decimals="3" number="0.80897006874889" text=".809"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-4.4120447769598" text="-4.4120"/></category><category text="Upper Bound"><cell decimals="4" number="2.1465477009364" text="2.1465"/></category></group></dimension></category></dimension></category><category decimals="2" label="大二" number="2" text="大二" varName="grade"><dimension axis="row" text="(J) 年级"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="0.9020202020202" text=".90202"/></category><category text="Std. Error"><cell decimals="5" number="1.0924751434429" text="1.09248"/></category><category text="Sig."><cell decimals="3" number="0.84228481212129" text=".842"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-1.9194321224857" text="-1.9194"/></category><category text="Upper Bound"><cell decimals="4" number="3.7234725265261" text="3.7235"/></category></group></dimension></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="-0.81240981240981" text="-.81241"/></category><category text="Std. Error"><cell decimals="5" number="1.1397586277664" text="1.13976"/></category><category text="Sig."><cell decimals="3" number="0.89198846562869" text=".892"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-3.7559775896618" text="-3.7560"/></category><category text="Upper Bound"><cell decimals="4" number="2.1311579648422" text="2.1312"/></category></group></dimension></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="-0.23072833599149" text="-.23073"/></category><category text="Std. Error"><cell decimals="5" number="1.2471732532258" text="1.24717"/></category><category text="Sig."><cell decimals="3" number="0.99774976287322" text=".998"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-3.4517076832066" text="-3.4517"/></category><category text="Upper Bound"><cell decimals="4" number="2.9902510112236" text="2.9903"/></category></group></dimension></category></dimension></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><dimension axis="row" text="(J) 年级"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="1.71443001443" text="1.71443"/></category><category text="Std. Error"><cell decimals="5" number="1.1644239585463" text="1.16442"/></category><category text="Sig."><cell decimals="3" number="0.4554649569888" text=".455"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-1.2928390335385" text="-1.2928"/></category><category text="Upper Bound"><cell decimals="4" number="4.7216990623985" text="4.7217"/></category></group></dimension></category><category decimals="2" label="大二" number="2" text="大二" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="0.81240981240981" text=".81241"/></category><category text="Std. Error"><cell decimals="5" number="1.1397586277664" text="1.13976"/></category><category text="Sig."><cell decimals="3" number="0.89198846562869" text=".892"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-2.1311579648422" text="-2.1312"/></category><category text="Upper Bound"><cell decimals="4" number="3.7559775896618" text="3.7560"/></category></group></dimension></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="0.58168147641832" text=".58168"/></category><category text="Std. Error"><cell decimals="5" number="1.3106572167267" text="1.31066"/></category><category text="Sig."><cell decimals="3" number="0.97077187545666" text=".971"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-2.8032530669068" text="-2.8033"/></category><category text="Upper Bound"><cell decimals="4" number="3.9666160197434" text="3.9666"/></category></group></dimension></category></dimension></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><dimension axis="row" text="(J) 年级"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="1.1327485380117" text="1.13275"/></category><category text="Std. Error"><cell decimals="5" number="1.2697537356631" text="1.26975"/></category><category text="Sig."><cell decimals="3" number="0.80897006874889" text=".809"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-2.1465477009364" text="-2.1465"/></category><category text="Upper Bound"><cell decimals="4" number="4.4120447769598" text="4.4120"/></category></group></dimension></category><category decimals="2" label="大二" number="2" text="大二" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="0.23072833599149" text=".23073"/></category><category text="Std. Error"><cell decimals="5" number="1.2471732532258" text="1.24717"/></category><category text="Sig."><cell decimals="3" number="0.99774976287322" text=".998"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-2.9902510112236" text="-2.9903"/></category><category text="Upper Bound"><cell decimals="4" number="3.4517076832066" text="3.4517"/></category></group></dimension></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="-0.58168147641832" text="-.58168"/></category><category text="Std. Error"><cell decimals="5" number="1.3106572167267" text="1.31066"/></category><category text="Sig."><cell decimals="3" number="0.97077187545666" text=".971"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-3.9666160197434" text="-3.9666"/></category><category text="Upper Bound"><cell decimals="4" number="2.8032530669068" text="2.8033"/></category></group></dimension></category></dimension></category></dimension></category><category text="Games-Howell"><dimension axis="row" text="(I) 年级"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><dimension axis="row" text="(J) 年级"><category decimals="2" label="大二" number="2" text="大二" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="-0.9020202020202" text="-.90202"/></category><category text="Std. Error"><cell decimals="5" number="1.1104326247393" text="1.11043"/></category><category text="Sig."><cell decimals="3" number="0.84859500195717" text=".849"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-3.7812646247827" text="-3.7813"/></category><category text="Upper Bound"><cell decimals="4" number="1.9772242207423" text="1.9772"/></category></group></dimension></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="-1.71443001443" text="-1.71443"/></category><category text="Std. Error"><cell decimals="5" number="1.158209258303" text="1.15821"/></category><category text="Sig."><cell decimals="3" number="0.45174814990873" text=".452"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-4.7205433486078" text="-4.7205"/></category><category text="Upper Bound"><cell decimals="4" number="1.2916833197478" text="1.2917"/></category></group></dimension></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="-1.1327485380117" text="-1.13275"/></category><category text="Std. Error"><cell decimals="5" number="1.3142044406173" text="1.31420"/></category><category text="Sig."><cell decimals="3" number="0.82440365126576" text=".824"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-4.5563068665918" text="-4.5563"/></category><category text="Upper Bound"><cell decimals="4" number="2.2908097905684" text="2.2908"/></category></group></dimension></category></dimension></category><category decimals="2" label="大二" number="2" text="大二" varName="grade"><dimension axis="row" text="(J) 年级"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="0.9020202020202" text=".90202"/></category><category text="Std. Error"><cell decimals="5" number="1.1104326247393" text="1.11043"/></category><category text="Sig."><cell decimals="3" number="0.84859500195717" text=".849"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-1.9772242207423" text="-1.9772"/></category><category text="Upper Bound"><cell decimals="4" number="3.7812646247827" text="3.7813"/></category></group></dimension></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="-0.81240981240981" text="-.81241"/></category><category text="Std. Error"><cell decimals="5" number="1.0954968763456" text="1.09550"/></category><category text="Sig."><cell decimals="3" number="0.88011895563532" text=".880"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-3.6554803238176" text="-3.6555"/></category><category text="Upper Bound"><cell decimals="4" number="2.030660698998" text="2.0307"/></category></group></dimension></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="-0.23072833599149" text="-.23073"/></category><category text="Std. Error"><cell decimals="5" number="1.2592847302347" text="1.25928"/></category><category text="Sig."><cell decimals="3" number="0.99780461948666" text=".998"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-3.5147501011992" text="-3.5148"/></category><category text="Upper Bound"><cell decimals="4" number="3.0532934292162" text="3.0533"/></category></group></dimension></category></dimension></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><dimension axis="row" text="(J) 年级"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="1.71443001443" text="1.71443"/></category><category text="Std. Error"><cell decimals="5" number="1.158209258303" text="1.15821"/></category><category text="Sig."><cell decimals="3" number="0.45174814990873" text=".452"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-1.2916833197478" text="-1.2917"/></category><category text="Upper Bound"><cell decimals="4" number="4.7205433486078" text="4.7205"/></category></group></dimension></category><category decimals="2" label="大二" number="2" text="大二" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="0.81240981240981" text=".81241"/></category><category text="Std. Error"><cell decimals="5" number="1.0954968763456" text="1.09550"/></category><category text="Sig."><cell decimals="3" number="0.88011895563532" text=".880"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-2.030660698998" text="-2.0307"/></category><category text="Upper Bound"><cell decimals="4" number="3.6554803238176" text="3.6555"/></category></group></dimension></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="0.58168147641832" text=".58168"/></category><category text="Std. Error"><cell decimals="5" number="1.3016090441203" text="1.30161"/></category><category text="Sig."><cell decimals="3" number="0.97010068857438" text=".970"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-2.8115781406002" text="-2.8116"/></category><category text="Upper Bound"><cell decimals="4" number="3.9749410934369" text="3.9749"/></category></group></dimension></category></dimension></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><dimension axis="row" text="(J) 年级"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="1.1327485380117" text="1.13275"/></category><category text="Std. Error"><cell decimals="5" number="1.3142044406173" text="1.31420"/></category><category text="Sig."><cell decimals="3" number="0.82440365126576" text=".824"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-2.2908097905684" text="-2.2908"/></category><category text="Upper Bound"><cell decimals="4" number="4.5563068665918" text="4.5563"/></category></group></dimension></category><category decimals="2" label="大二" number="2" text="大二" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="0.23072833599149" text=".23073"/></category><category text="Std. Error"><cell decimals="5" number="1.2592847302347" text="1.25928"/></category><category text="Sig."><cell decimals="3" number="0.99780461948666" text=".998"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-3.0532934292162" text="-3.0533"/></category><category text="Upper Bound"><cell decimals="4" number="3.5147501011992" text="3.5148"/></category></group></dimension></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="-0.58168147641832" text="-.58168"/></category><category text="Std. Error"><cell decimals="5" number="1.3016090441203" text="1.30161"/></category><category text="Sig."><cell decimals="3" number="0.97010068857438" text=".970"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-3.9749410934369" text="-3.9749"/></category><category text="Upper Bound"><cell decimals="4" number="2.8115781406002" text="2.8116"/></category></group></dimension></category></dimension></category></dimension></category></dimension></category><category label="社会支持总分" text="社会支持总分" varName="S2_score" variable="true"><dimension axis="row" text="Test"><category text="Tukey HSD"><dimension axis="row" text="(I) 年级"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><dimension axis="row" text="(J) 年级"><category decimals="2" label="大二" number="2" text="大二" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="-0.11177117711771" text="-.11177"/></category><category text="Std. Error"><cell decimals="5" number="1.6296554169083" text="1.62966"/></category><category text="Sig."><cell decimals="3" number="0.99988405722491" text="1.000"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-4.3203509065993" text="-4.3204"/></category><category text="Upper Bound"><cell decimals="4" number="4.0968085523639" text="4.0968"/></category></group></dimension></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="2.7789321789322" text="2.77893"/></category><category text="Std. Error"><cell decimals="5" number="1.7452299639663" text="1.74523"/></category><category text="Sig."><cell decimals="3" number="0.38444120417361" text=".384"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-1.728118436447" text="-1.7281"/></category><category text="Upper Bound"><cell decimals="4" number="7.2859827943113" text="7.2860"/></category></group></dimension></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="-0.172030651341" text="-.17203"/></category><category text="Std. Error"><cell decimals="5" number="1.8930263045149" text="1.89303"/></category><category text="Sig."><cell decimals="3" number="0.99973065732224" text="1.000"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-5.0607648278405" text="-5.0608"/></category><category text="Upper Bound"><cell decimals="4" number="4.7167035251585" text="4.7167"/></category></group></dimension></category></dimension></category><category decimals="2" label="大二" number="2" text="大二" varName="grade"><dimension axis="row" text="(J) 年级"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="0.11177117711771" text=".11177"/></category><category text="Std. Error"><cell decimals="5" number="1.6296554169083" text="1.62966"/></category><category text="Sig."><cell decimals="3" number="0.99988405722491" text="1.000"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-4.0968085523639" text="-4.0968"/></category><category text="Upper Bound"><cell decimals="4" number="4.3203509065993" text="4.3204"/></category></group></dimension></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="2.8907033560499" text="2.89070"/></category><category text="Std. Error"><cell decimals="5" number="1.7008460048064" text="1.70085"/></category><category text="Sig."><cell decimals="3" number="0.32556878262404" text=".326"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-1.5017258314517" text="-1.5017"/></category><category text="Upper Bound"><cell decimals="4" number="7.2831325435514" text="7.2831"/></category></group></dimension></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="-0.060259474223287" text="-.06026"/></category><category text="Std. Error"><cell decimals="5" number="1.8521873810513" text="1.85219"/></category><category text="Sig."><cell decimals="3" number="0.99998760741492" text="1.000"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-4.8435272658173" text="-4.8435"/></category><category text="Upper Bound"><cell decimals="4" number="4.7230083173707" text="4.7230"/></category></group></dimension></category></dimension></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><dimension axis="row" text="(J) 年级"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="-2.7789321789322" text="-2.77893"/></category><category text="Std. Error"><cell decimals="5" number="1.7452299639663" text="1.74523"/></category><category text="Sig."><cell decimals="3" number="0.38444120417361" text=".384"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-7.2859827943113" text="-7.2860"/></category><category text="Upper Bound"><cell decimals="4" number="1.728118436447" text="1.7281"/></category></group></dimension></category><category decimals="2" label="大二" number="2" text="大二" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="-2.8907033560499" text="-2.89070"/></category><category text="Std. Error"><cell decimals="5" number="1.7008460048064" text="1.70085"/></category><category text="Sig."><cell decimals="3" number="0.32556878262404" text=".326"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-7.2831325435514" text="-7.2831"/></category><category text="Upper Bound"><cell decimals="4" number="1.5017258314517" text="1.5017"/></category></group></dimension></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="-2.9509628302732" text="-2.95096"/></category><category text="Std. Error"><cell decimals="5" number="1.9546480357836" text="1.95465"/></category><category text="Sig."><cell decimals="3" number="0.43283144804886" text=".433"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-7.9988349241645" text="-7.9988"/></category><category text="Upper Bound"><cell decimals="4" number="2.0969092636181" text="2.0969"/></category></group></dimension></category></dimension></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><dimension axis="row" text="(J) 年级"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="0.172030651341" text=".17203"/></category><category text="Std. Error"><cell decimals="5" number="1.8930263045149" text="1.89303"/></category><category text="Sig."><cell decimals="3" number="0.99973065732224" text="1.000"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-4.7167035251585" text="-4.7167"/></category><category text="Upper Bound"><cell decimals="4" number="5.0607648278405" text="5.0608"/></category></group></dimension></category><category decimals="2" label="大二" number="2" text="大二" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="0.060259474223287" text=".06026"/></category><category text="Std. Error"><cell decimals="5" number="1.8521873810513" text="1.85219"/></category><category text="Sig."><cell decimals="3" number="0.99998760741492" text="1.000"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-4.7230083173707" text="-4.7230"/></category><category text="Upper Bound"><cell decimals="4" number="4.8435272658173" text="4.8435"/></category></group></dimension></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="2.9509628302732" text="2.95096"/></category><category text="Std. Error"><cell decimals="5" number="1.9546480357836" text="1.95465"/></category><category text="Sig."><cell decimals="3" number="0.43283144804886" text=".433"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-2.0969092636181" text="-2.0969"/></category><category text="Upper Bound"><cell decimals="4" number="7.9988349241645" text="7.9988"/></category></group></dimension></category></dimension></category></dimension></category><category text="Games-Howell"><dimension axis="row" text="(I) 年级"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><dimension axis="row" text="(J) 年级"><category decimals="2" label="大二" number="2" text="大二" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="-0.11177117711771" text="-.11177"/></category><category text="Std. Error"><cell decimals="5" number="1.6841146249107" text="1.68411"/></category><category text="Sig."><cell decimals="3" number="0.99989475602463" text="1.000"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-4.4777143522822" text="-4.4777"/></category><category text="Upper Bound"><cell decimals="4" number="4.2541719980468" text="4.2542"/></category></group></dimension></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="2.7789321789322" text="2.77893"/></category><category text="Std. Error"><cell decimals="5" number="1.7418941917446" text="1.74189"/></category><category text="Sig."><cell decimals="3" number="0.38411003895333" text=".384"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-1.7422650355865" text="-1.7423"/></category><category text="Upper Bound"><cell decimals="4" number="7.3001293934508" text="7.3001"/></category></group></dimension></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="-0.172030651341" text="-.17203"/></category><category text="Std. Error"><cell decimals="5" number="1.8562468888779" text="1.85625"/></category><category text="Sig."><cell decimals="3" number="0.99971340442022" text="1.000"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-5.0028384735613" text="-5.0028"/></category><category text="Upper Bound"><cell decimals="4" number="4.6587771708794" text="4.6588"/></category></group></dimension></category></dimension></category><category decimals="2" label="大二" number="2" text="大二" varName="grade"><dimension axis="row" text="(J) 年级"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="0.11177117711771" text=".11177"/></category><category text="Std. Error"><cell decimals="5" number="1.6841146249107" text="1.68411"/></category><category text="Sig."><cell decimals="3" number="0.99989475602463" text="1.000"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-4.2541719980468" text="-4.2542"/></category><category text="Upper Bound"><cell decimals="4" number="4.4777143522822" text="4.4777"/></category></group></dimension></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="2.8907033560499" text="2.89070"/></category><category text="Std. Error"><cell decimals="5" number="1.6824926328213" text="1.68249"/></category><category text="Sig."><cell decimals="3" number="0.31750281028112" text=".318"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-1.4750701297041" text="-1.4751"/></category><category text="Upper Bound"><cell decimals="4" number="7.2564768418039" text="7.2565"/></category></group></dimension></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="-0.060259474223287" text="-.06026"/></category><category text="Std. Error"><cell decimals="5" number="1.8006217250531" text="1.80062"/></category><category text="Sig."><cell decimals="3" number="0.999986464732" text="1.000"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-4.7476665151954" text="-4.7477"/></category><category text="Upper Bound"><cell decimals="4" number="4.6271475667488" text="4.6271"/></category></group></dimension></category></dimension></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><dimension axis="row" text="(J) 年级"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="-2.7789321789322" text="-2.77893"/></category><category text="Std. Error"><cell decimals="5" number="1.7418941917446" text="1.74189"/></category><category text="Sig."><cell decimals="3" number="0.38411003895333" text=".384"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-7.3001293934508" text="-7.3001"/></category><category text="Upper Bound"><cell decimals="4" number="1.7422650355865" text="1.7423"/></category></group></dimension></category><category decimals="2" label="大二" number="2" text="大二" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="-2.8907033560499" text="-2.89070"/></category><category text="Std. Error"><cell decimals="5" number="1.6824926328213" text="1.68249"/></category><category text="Sig."><cell decimals="3" number="0.31750281028112" text=".318"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-7.2564768418039" text="-7.2565"/></category><category text="Upper Bound"><cell decimals="4" number="1.4750701297041" text="1.4751"/></category></group></dimension></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="-2.9509628302732" text="-2.95096"/></category><category text="Std. Error"><cell decimals="5" number="1.8547754317245" text="1.85478"/></category><category text="Sig."><cell decimals="3" number="0.38748269635283" text=".387"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-7.78105371407" text="-7.7811"/></category><category text="Upper Bound"><cell decimals="4" number="1.8791280535236" text="1.8791"/></category></group></dimension></category></dimension></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><dimension axis="row" text="(J) 年级"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="0.172030651341" text=".17203"/></category><category text="Std. Error"><cell decimals="5" number="1.8562468888779" text="1.85625"/></category><category text="Sig."><cell decimals="3" number="0.99971340442022" text="1.000"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-4.6587771708794" text="-4.6588"/></category><category text="Upper Bound"><cell decimals="4" number="5.0028384735613" text="5.0028"/></category></group></dimension></category><category decimals="2" label="大二" number="2" text="大二" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="0.060259474223287" text=".06026"/></category><category text="Std. Error"><cell decimals="5" number="1.8006217250531" text="1.80062"/></category><category text="Sig."><cell decimals="3" number="0.999986464732" text="1.000"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-4.6271475667488" text="-4.6271"/></category><category text="Upper Bound"><cell decimals="4" number="4.7476665151954" text="4.7477"/></category></group></dimension></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><dimension axis="column" text="Statistics"><category text="Mean Difference (I-J)"><cell decimals="5" number="2.9509628302732" text="2.95096"/></category><category text="Std. Error"><cell decimals="5" number="1.8547754317245" text="1.85478"/></category><category text="Sig."><cell decimals="3" number="0.38748269635283" text=".387"/></category><group text="95% Confidence Interval"><category text="Lower Bound"><cell decimals="4" number="-1.8791280535236" text="-1.8791"/></category><category text="Upper Bound"><cell decimals="4" number="7.78105371407" text="7.7811"/></category></group></dimension></category></dimension></category></dimension></category></dimension></category></dimension></pivotTable><heading text="Homogeneous Subsets"><pivotTable label="焦虑总分" subType="Homogeneous Subsets" text="焦虑总分" varName="S1_score" variable="true"><caption text="Means for groups in homogeneous subsets are displayed."/><dimension axis="row" text="Test"><category text="Tukey HSD"><footnote><note text="Uses Harmonic Mean Sample Size = 77.305."/></footnote><footnote><note text="The group sizes are unequal. The harmonic mean of the group sizes is used. Type I error levels are not guaranteed."/></footnote><dimension axis="row" label="年级" text="年级" varName="grade" variable="true"><group hide="true" text="Group"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><dimension axis="column" text="Statistics"><category text="N"><cell number="90" text="90"/></category><group text="Subset for alpha = 0.05"><category number="1" text="1"><cell decimals="4" number="28.077777777778" text="28.0778"/></category></group></dimension></category><category decimals="2" label="大二" number="2" text="大二" varName="grade"><dimension axis="column" text="Statistics"><category text="N"><cell number="99" text="99"/></category><group text="Subset for alpha = 0.05"><category number="1" text="1"><cell decimals="4" number="28.979797979798" text="28.9798"/></category></group></dimension></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><dimension axis="column" text="Statistics"><category text="N"><cell number="57" text="57"/></category><group text="Subset for alpha = 0.05"><category number="1" text="1"><cell decimals="4" number="29.210526315789" text="29.2105"/></category></group></dimension></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><dimension axis="column" text="Statistics"><category text="N"><cell number="77" text="77"/></category><group text="Subset for alpha = 0.05"><category number="1" text="1"><cell decimals="4" number="29.792207792208" text="29.7922"/></category></group></dimension></category></group><category text="Sig."><dimension axis="column" text="Statistics"><group text="Subset for alpha = 0.05"><category number="1" text="1"><cell decimals="3" number="0.48714595779909" text=".487"/></category></group></dimension></category></dimension></category></dimension></pivotTable><pivotTable label="社会支持总分" subType="Homogeneous Subsets" text="社会支持总分" varName="S2_score" variable="true"><caption text="Means for groups in homogeneous subsets are displayed."/><dimension axis="row" text="Test"><category text="Tukey HSD"><footnote><note text="Uses Harmonic Mean Sample Size = 78.063."/></footnote><footnote><note text="The group sizes are unequal. The harmonic mean of the group sizes is used. Type I error levels are not guaranteed."/></footnote><dimension axis="row" label="年级" text="年级" varName="grade" variable="true"><group hide="true" text="Group"><category decimals="2" label="大三" number="3" text="大三" varName="grade"><dimension axis="column" text="Statistics"><category text="N"><cell number="77" text="77"/></category><group text="Subset for alpha = 0.05"><category number="1" text="1"><cell decimals="4" number="53.376623376623" text="53.3766"/></category></group></dimension></category><category decimals="2" label="大一" number="1" text="大一" varName="grade"><dimension axis="column" text="Statistics"><category text="N"><cell number="90" text="90"/></category><group text="Subset for alpha = 0.05"><category number="1" text="1"><cell decimals="4" number="56.155555555556" text="56.1556"/></category></group></dimension></category><category decimals="2" label="大二" number="2" text="大二" varName="grade"><dimension axis="column" text="Statistics"><category text="N"><cell number="101" text="101"/></category><group text="Subset for alpha = 0.05"><category number="1" text="1"><cell decimals="4" number="56.267326732673" text="56.2673"/></category></group></dimension></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><dimension axis="column" text="Statistics"><category text="N"><cell number="58" text="58"/></category><group text="Subset for alpha = 0.05"><category number="1" text="1"><cell decimals="4" number="56.327586206897" text="56.3276"/></category></group></dimension></category></group><category text="Sig."><dimension axis="column" text="Statistics"><group text="Subset for alpha = 0.05"><category number="1" text="1"><cell decimals="3" number="0.35772697825885" text=".358"/></category></group></dimension></category></dimension></category></dimension></pivotTable></heading></heading></command><textBlock text="Log"><line></line><line>* 第 2 步：配对样本 t 检验.</line><line>T-TEST PAIRS=S1_score WITH S2_score (PAIRED)</line><line>  /CRITERIA=CI(.95)</line><line>  /MISSING=ANALYSIS.</line></textBlock>
+<command command="T-Test" displayOutlineValues="label" displayOutlineVariables="label" displayTableValues="label" displayTableVariables="label" lang="en" text="T-Test"><pivotTable subType="Notes" text="Notes"><dimension axis="row" text="Contents"><category text="Output Created"><cell date="2026-12-25T16:50:57.29" format="datetime" text="25-DEC-2026 16:50:57"/></category><category text="Comments"><cell text=" "/></category><group text="Input"><category text="Data"><cell text="C:/data.sav"/></category><category text="Active Dataset"><cell text="smp"/></category><category text="Filter"><cell text="&lt;none&gt;"/></category><category text="Weight"><cell text="&lt;none&gt;"/></category><category text="Split File"><cell text="&lt;none&gt;"/></category><category text="N of Rows in Working Data File"><cell number="326" text="326"/></category></group><group text="Missing Value Handling"><category text="Definition of Missing"><cell text="User defined missing values are treated as missing."/></category><category text="Cases Used"><cell text="Statistics for each analysis are based on the cases with no missing or out-of-range data for any variable in the analysis."/></category></group><category text="Syntax"><cell text="T-TEST PAIRS=S1_score WITH S2_score (PAIRED)
+  /CRITERIA=CI(.95)
+  /MISSING=ANALYSIS.
+"/></category><group text="Resources"><category text="Processor Time"><cell duration="PT0H0M0S" format="dtime" text="00:00:00.00"/></category><category text="Elapsed Time"><cell duration="PT0H0M0.004S" format="dtime" text="00:00:00.00"/></category></group></dimension></pivotTable><pivotTable subType="Paired Samples Statistics" text="Paired Samples Statistics"><dimension axis="row" text="Variables"><group text="Pair 1"><category label="焦虑总分" text="焦虑总分" varName="S1_score" variable="true"><dimension axis="column" text="Statistics"><category text="Mean"><cell decimals="4" number="28.962848297214" text="28.9628"/></category><category text="N"><cell number="323" text="323"/></category><category text="Std. Deviation"><cell decimals="5" number="7.4923468571086" text="7.49235"/></category><category text="Std. Error Mean"><cell decimals="5" number="0.41688533079452" text=".41689"/></category></dimension></category><category label="社会支持总分" text="社会支持总分" varName="S2_score" variable="true"><dimension axis="column" text="Statistics"><category text="Mean"><cell decimals="4" number="55.603715170279" text="55.6037"/></category><category text="N"><cell number="323" text="323"/></category><category text="Std. Deviation"><cell decimals="5" number="11.181905795102" text="11.18191"/></category><category text="Std. Error Mean"><cell decimals="5" number="0.62217788167157" text=".62218"/></category></dimension></category></group></dimension></pivotTable><pivotTable subType="Paired Samples Correlations" text="Paired Samples Correlations"><dimension axis="row" text="Pairs"><group text="Pair 1"><category text="焦虑总分 &amp; 社会支持总分"><dimension axis="column" text="Statistics"><category text="N"><cell number="323" text="323"/></category><category text="Correlation"><cell decimals="3" number="-0.34206331436655" text="-.342"/></category><category text="Sig."><cell decimals="3" number="2.6961396366492e-10" text=".000"/></category></dimension></category></group></dimension></pivotTable><pivotTable subType="Paired Samples Test" text="Paired Samples Test"><dimension axis="row" text="Pairs"><group text="Pair 1"><category text="焦虑总分 - 社会支持总分"><dimension axis="column" text="Statistics"><group text="Paired Differences"><category text="Mean"><cell decimals="5" number="-26.640866873065" text="-26.64087"/></category><category text="Std. Deviation"><cell decimals="5" number="15.442976710498" text="15.44298"/></category><category text="Std. Error Mean"><cell decimals="5" number="0.85927020961393" text=".85927"/></category><group text="95% Confidence Interval of the Difference"><category text="Lower"><cell decimals="5" number="-28.331359497061" text="-28.33136"/></category><category text="Upper"><cell decimals="5" number="-24.950374249069" text="-24.95037"/></category></group></group><category text="t"><cell decimals="3" number="-31.004062022626" text="-31.004"/></category><category text="df"><cell number="322" text="322"/></category><category text="Sig. (2-tailed)"><cell decimals="3" number="1.0877857864269e-98" text=".000"/></category></dimension></category></group></dimension></pivotTable><pivotTable subType="Paired Samples Effect Sizes" text="Paired Samples Effect Sizes"><dimension axis="row" text="Pairs"><group text="Pair 1"><group text="焦虑总分 - 社会支持总分"><category text="Cohen&apos;s d"><dimension axis="column" text="Statistics"><category text="Standardizer"><footnote><note text="The denominator used in estimating the effect sizes. \nCohen&apos;s d uses the sample standard deviation of the mean difference. \nHedges&apos; correction uses the sample standard deviation of the mean difference, plus a correction factor."/></footnote><cell decimals="5" number="15.442976710498" text="15.44298"/></category><category text="Point Estimate"><cell decimals="3" number="-1.7251121576163" text="-1.725"/></category><group text="95% Confidence Interval"><category text="Lower"><cell decimals="3" number="-1.8966668620545" text="-1.897"/></category><category text="Upper"><cell decimals="3" number="-1.5524013436934" text="-1.552"/></category></group></dimension></category><category text="Hedges&apos; correction"><dimension axis="column" text="Statistics"><category text="Standardizer"><footnote><note text="The denominator used in estimating the effect sizes. \nCohen&apos;s d uses the sample standard deviation of the mean difference. \nHedges&apos; correction uses the sample standard deviation of the mean difference, plus a correction factor."/></footnote><cell decimals="5" number="15.460990681497" text="15.46099"/></category><category text="Point Estimate"><cell decimals="3" number="-1.7231021880731" text="-1.723"/></category><group text="95% Confidence Interval"><category text="Lower"><cell decimals="3" number="-1.8944570100113" text="-1.894"/></category><category text="Upper"><cell decimals="3" number="-1.5505926036611" text="-1.551"/></category></group></dimension></category></group></group></dimension></pivotTable></command><textBlock text="Log"><line></line><line>* 第 3 步：卡方检验.</line><line>CROSSTABS</line><line>  /TABLES=gender BY grade</line><line>  /FORMAT=AVALUE TABLES</line><line>  /STATISTICS=CHISQ PHI</line><line>  /CELLS=COUNT EXPECTED ROW</line><line>  /COUNT ROUND CELL.</line></textBlock>
+<command command="Crosstabs" displayOutlineValues="label" displayOutlineVariables="label" displayTableValues="label" displayTableVariables="label" lang="en" text="Crosstabs"><pivotTable subType="Notes" text="Notes"><dimension axis="row" text="Contents"><category text="Output Created"><cell date="2026-12-25T16:50:57.33" format="datetime" text="25-DEC-2026 16:50:57"/></category><category text="Comments"><cell text=" "/></category><group text="Input"><category text="Data"><cell text="C:/data.sav"/></category><category text="Active Dataset"><cell text="smp"/></category><category text="Filter"><cell text="&lt;none&gt;"/></category><category text="Weight"><cell text="&lt;none&gt;"/></category><category text="Split File"><cell text="&lt;none&gt;"/></category><category text="N of Rows in Working Data File"><cell number="326" text="326"/></category></group><group text="Missing Value Handling"><category text="Definition of Missing"><cell text="User-defined missing values are treated as missing."/></category><category text="Cases Used"><cell text="Statistics for each table are based on all the cases with valid data in the specified range(s) for all variables in each table."/></category></group><category text="Syntax"><cell text="CROSSTABS
+  /TABLES=gender BY grade
+  /FORMAT=AVALUE TABLES
+  /STATISTICS=CHISQ PHI
+  /CELLS=COUNT EXPECTED ROW
+  /COUNT ROUND CELL.
+"/></category><group text="Resources"><category text="Processor Time"><cell duration="PT0H0M0.016S" format="dtime" text="00:00:00.02"/></category><category text="Elapsed Time"><cell duration="PT0H0M0.01S" format="dtime" text="00:00:00.01"/></category><category text="Dimensions Requested"><cell number="2" text="2"/></category><category text="Cells Available"><cell number="524245" text="524245"/></category></group></dimension></pivotTable><pivotTable subType="Case Processing Summary" text="Case Processing Summary"><dimension axis="row" text="Crosstabulation"><category text="性别 * 年级"><dimension axis="column" text="Cases"><category text="Valid"><dimension axis="column" text="Statistics"><category text="N"><cell number="326" text="326"/></category><category text="Percent"><cell decimals="1" format="pct" number="100" text="100.0%"/></category></dimension></category><category text="Missing"><dimension axis="column" text="Statistics"><category text="N"><cell number="0" text="0"/></category><category text="Percent"><cell decimals="1" format="pct" number="0" text=".0%"/></category></dimension></category><category text="Total"><dimension axis="column" text="Statistics"><category text="N"><cell number="326" text="326"/></category><category text="Percent"><cell decimals="1" format="pct" number="100" text="100.0%"/></category></dimension></category></dimension></category></dimension></pivotTable><pivotTable subType="Crosstabulation" text="性别 * 年级 Crosstabulation"><dimension axis="row" label="性别" text="性别" varName="gender" variable="true"><group label="性别" text="性别" varName="gender" variable="true"><category decimals="2" label="男" number="1" text="男" varName="gender"><dimension axis="row" text="Statistics"><category text="Count"><dimension axis="column" label="年级" text="年级" varName="grade" variable="true"><group label="年级" text="年级" varName="grade" variable="true"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><cell number="40" text="40"/></category><category decimals="2" label="大二" number="2" text="大二" varName="grade"><cell number="43" text="43"/></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><cell number="38" text="38"/></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><cell number="30" text="30"/></category></group><category text="Total"><cell number="151" text="151"/></category></dimension></category><category text="Expected Count"><dimension axis="column" label="年级" text="年级" varName="grade" variable="true"><group label="年级" text="年级" varName="grade" variable="true"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><cell decimals="1" number="41.687116564417" text="41.7"/></category><category decimals="2" label="大二" number="2" text="大二" varName="grade"><cell decimals="1" number="46.782208588957" text="46.8"/></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><cell decimals="1" number="35.665644171779" text="35.7"/></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><cell decimals="1" number="26.865030674847" text="26.9"/></category></group><category text="Total"><cell decimals="1" number="151" text="151.0"/></category></dimension></category><category text="% within 性别"><dimension axis="column" label="年级" text="年级" varName="grade" variable="true"><group label="年级" text="年级" varName="grade" variable="true"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><cell decimals="1" format="pct" number="26.490066225166" text="26.5%"/></category><category decimals="2" label="大二" number="2" text="大二" varName="grade"><cell decimals="1" format="pct" number="28.476821192053" text="28.5%"/></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><cell decimals="1" format="pct" number="25.165562913907" text="25.2%"/></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><cell decimals="1" format="pct" number="19.867549668874" text="19.9%"/></category></group><category text="Total"><cell decimals="1" format="pct" number="100" text="100.0%"/></category></dimension></category></dimension></category><category decimals="2" label="女" number="2" text="女" varName="gender"><dimension axis="row" text="Statistics"><category text="Count"><dimension axis="column" label="年级" text="年级" varName="grade" variable="true"><group label="年级" text="年级" varName="grade" variable="true"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><cell number="50" text="50"/></category><category decimals="2" label="大二" number="2" text="大二" varName="grade"><cell number="58" text="58"/></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><cell number="39" text="39"/></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><cell number="28" text="28"/></category></group><category text="Total"><cell number="175" text="175"/></category></dimension></category><category text="Expected Count"><dimension axis="column" label="年级" text="年级" varName="grade" variable="true"><group label="年级" text="年级" varName="grade" variable="true"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><cell decimals="1" number="48.312883435583" text="48.3"/></category><category decimals="2" label="大二" number="2" text="大二" varName="grade"><cell decimals="1" number="54.217791411043" text="54.2"/></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><cell decimals="1" number="41.334355828221" text="41.3"/></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><cell decimals="1" number="31.134969325153" text="31.1"/></category></group><category text="Total"><cell decimals="1" number="175" text="175.0"/></category></dimension></category><category text="% within 性别"><dimension axis="column" label="年级" text="年级" varName="grade" variable="true"><group label="年级" text="年级" varName="grade" variable="true"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><cell decimals="1" format="pct" number="28.571428571429" text="28.6%"/></category><category decimals="2" label="大二" number="2" text="大二" varName="grade"><cell decimals="1" format="pct" number="33.142857142857" text="33.1%"/></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><cell decimals="1" format="pct" number="22.285714285714" text="22.3%"/></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><cell decimals="1" format="pct" number="16" text="16.0%"/></category></group><category text="Total"><cell decimals="1" format="pct" number="100" text="100.0%"/></category></dimension></category></dimension></category></group><category text="Total"><dimension axis="row" text="Statistics"><category text="Count"><dimension axis="column" label="年级" text="年级" varName="grade" variable="true"><group label="年级" text="年级" varName="grade" variable="true"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><cell number="90" text="90"/></category><category decimals="2" label="大二" number="2" text="大二" varName="grade"><cell number="101" text="101"/></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><cell number="77" text="77"/></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><cell number="58" text="58"/></category></group><category text="Total"><cell number="326" text="326"/></category></dimension></category><category text="Expected Count"><dimension axis="column" label="年级" text="年级" varName="grade" variable="true"><group label="年级" text="年级" varName="grade" variable="true"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><cell decimals="1" number="90" text="90.0"/></category><category decimals="2" label="大二" number="2" text="大二" varName="grade"><cell decimals="1" number="101" text="101.0"/></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><cell decimals="1" number="77" text="77.0"/></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><cell decimals="1" number="58" text="58.0"/></category></group><category text="Total"><cell decimals="1" number="326" text="326.0"/></category></dimension></category><category text="% within 性别"><dimension axis="column" label="年级" text="年级" varName="grade" variable="true"><group label="年级" text="年级" varName="grade" variable="true"><category decimals="2" label="大一" number="1" text="大一" varName="grade"><cell decimals="1" format="pct" number="27.60736196319" text="27.6%"/></category><category decimals="2" label="大二" number="2" text="大二" varName="grade"><cell decimals="1" format="pct" number="30.981595092025" text="31.0%"/></category><category decimals="2" label="大三" number="3" text="大三" varName="grade"><cell decimals="1" format="pct" number="23.61963190184" text="23.6%"/></category><category decimals="2" label="大四" number="4" text="大四" varName="grade"><cell decimals="1" format="pct" number="17.791411042945" text="17.8%"/></category></group><category text="Total"><cell decimals="1" format="pct" number="100" text="100.0%"/></category></dimension></category></dimension></category></dimension></pivotTable><pivotTable subType="Chi Square Tests" text="Chi-Square Tests"><dimension axis="row" text="Statistics"><group hide="true" text="A"><category text="Pearson Chi-Square"><dimension axis="column" text="Values"><category text="Value"><cell decimals="3" number="1.6629280690022" text="1.663"><footnote><note text="0 cells (.0%) have expected count less than 5. The minimum expected count is 26.87."/></footnote></cell></category><category text="df"><cell number="3" text="3"/></category><category text="Asymptotic Significance (2-sided)"><cell decimals="3" number="0.64520693638842" text=".645"/></category></dimension></category></group><group hide="true" text="B"><category text="Likelihood Ratio"><dimension axis="column" text="Values"><category text="Value"><cell decimals="3" number="1.6628898613412" text="1.663"/></category><category text="df"><cell number="3" text="3"/></category><category text="Asymptotic Significance (2-sided)"><cell decimals="3" number="0.64521549490824" text=".645"/></category></dimension></category></group><category text="Linear-by-Linear Association"><dimension axis="column" text="Values"><category text="Value"><cell decimals="3" number="1.1588113134952" text="1.159"/></category><category text="df"><cell number="1" text="1"/></category><category text="Asymptotic Significance (2-sided)"><cell decimals="3" number="0.2817122000096" text=".282"/></category></dimension></category><category text="N of Valid Cases"><dimension axis="column" text="Values"><category text="Value"><cell number="326" text="326"/></category></dimension></category></dimension></pivotTable><pivotTable subType="Symmetric Measures" text="Symmetric Measures"><dimension axis="row" text="Statistics"><group text="Nominal by Nominal"><category text="Phi"><dimension axis="column" text="Values"><category text="Value"><cell decimals="3" number="0.071421329773622" text=".071"/></category><category text="Approximate Significance"><cell decimals="3" number="0.64520693638842" text=".645"/></category></dimension></category><category text="Cramer&apos;s V"><dimension axis="column" text="Values"><category text="Value"><cell decimals="3" number="0.071421329773622" text=".071"/></category><category text="Approximate Significance"><cell decimals="3" number="0.64520693638842" text=".645"/></category></dimension></category></group><category text="N of Valid Cases"><dimension axis="column" text="Values"><category text="Value"><cell number="326" text="326"/></category></dimension></category></dimension></pivotTable></command><textBlock text="Log"><line></line><line>* 第 4 步：线性回归.</line><line>REGRESSION</line><line>  /MISSING LISTWISE</line><line>  /STATISTICS COEFF OUTS CI(95) R ANOVA COLLIN TOL</line><line>  /DEPENDENT S1_score</line><line>  /METHOD=ENTER S2_score gender age</line><line>  /SCATTERPLOT=(*ZRESID ,*ZPRED)</line><line>  /RESIDUALS DURBIN NORMPROB(ZRESID).</line></textBlock>
+<command command="Regression" displayOutlineValues="label" displayOutlineVariables="label" displayTableValues="label" displayTableVariables="label" lang="en" text="Regression"><pivotTable subType="Notes" text="Notes"><dimension axis="row" text="Contents"><category text="Output Created"><cell date="2026-12-25T16:50:57.39" format="datetime" text="25-DEC-2026 16:50:57"/></category><category text="Comments"><cell text=" "/></category><group text="Input"><category text="Data"><cell text="C:/data.sav"/></category><category text="Active Dataset"><cell text="smp"/></category><category text="Filter"><cell text="&lt;none&gt;"/></category><category text="Weight"><cell text="&lt;none&gt;"/></category><category text="Split File"><cell text="&lt;none&gt;"/></category><category text="N of Rows in Working Data File"><cell number="326" text="326"/></category></group><group text="Missing Value Handling"><category text="Definition of Missing"><cell text="User-defined missing values are treated as missing."/></category><category text="Cases Used"><cell text="Statistics are based on cases with no missing values for any variable used."/></category></group><category text="Syntax"><cell text="REGRESSION
+  /MISSING LISTWISE
+  /STATISTICS COEFF OUTS CI(95) R ANOVA COLLIN TOL
+  /DEPENDENT S1_score
+  /METHOD=ENTER S2_score gender age
+  /SCATTERPLOT=(*ZRESID ,*ZPRED)
+  /RESIDUALS DURBIN NORMPROB(ZRESID).
+"/></category><group text="Resources"><category text="Processor Time"><cell duration="PT0H0M0.83S" format="dtime" text="00:00:00.83"/></category><category text="Elapsed Time"><cell duration="PT0H0M0.41S" format="dtime" text="00:00:00.41"/></category><category text="Memory Required"><cell text="4512 bytes"/></category><category text="Additional Memory Required for Residual Plots"><cell text="520 bytes"/></category></group></dimension></pivotTable><pivotTable subType="Variables Entered Removed" text="Variables Entered/Removed"><footnote><note text="Dependent Variable: 焦虑总分"/></footnote><dimension axis="row" text="Model"><category number="1" text="1"><dimension axis="column" text="Details"><category text="Variables Entered"><cell text="年龄, 性别, 社会支持总分"><footnote><note text="All requested variables entered."/></footnote></cell></category><category text="Variables Removed"><cell null="true" text="."/></category><category text="Method"><cell text="Enter"/></category></dimension></category></dimension></pivotTable><pivotTable subType="Model Summary" text="Model Summary"><footnote><note text="Dependent Variable: 焦虑总分"/></footnote><dimension axis="row" text="Model"><category number="1" text="1"><dimension axis="column" text="Statistics"><category text="R"><cell decimals="3" number="0.37184438796565" text=".372"><footnote><note text="Predictors: (Constant), 年龄, 性别, 社会支持总分"/></footnote></cell></category><category text="R Square"><cell decimals="3" number="0.13826824886155" text=".138"/></category><category text="Adjusted R Square"><cell decimals="3" number="0.13006127980309" text=".130"/></category><category text="Std. Error of the Estimate"><cell decimals="5" number="7.0135546169181" text="7.01355"/></category><category text="Durbin-Watson"><cell decimals="3" number="1.826422811851" text="1.826"/></category></dimension></category></dimension></pivotTable><pivotTable subType="ANOVA" text="ANOVA"><footnote><note text="Dependent Variable: 焦虑总分"/></footnote><dimension axis="row" text="Model"><category number="1" text="1"><dimension axis="row" text="Source"><category text="Regression"><dimension axis="column" text="Statistics"><category text="Sum of Squares"><cell decimals="3" number="2486.2070175357" text="2486.207"/></category><category text="df"><cell number="3" text="3"/></category><category text="Mean Square"><cell decimals="3" number="828.73567251191" text="828.736"/></category><category text="F"><cell decimals="3" number="16.847662989419" text="16.848"/></category><category text="Sig."><cell decimals="3" number="3.5636415187496e-10" text=".000"><footnote><note text="Predictors: (Constant), 年龄, 性别, 社会支持总分"/></footnote></cell></category></dimension></category><category text="Residual"><dimension axis="column" text="Statistics"><category text="Sum of Squares"><cell decimals="3" number="15494.833734815" text="15494.834"/></category><category text="df"><cell number="315" text="315"/></category><category text="Mean Square"><cell decimals="3" number="49.189948364493" text="49.190"/></category></dimension></category><category text="Total"><dimension axis="column" text="Statistics"><category text="Sum of Squares"><cell decimals="3" number="17981.040752351" text="17981.041"/></category><category text="df"><cell number="318" text="318"/></category></dimension></category></dimension></category></dimension></pivotTable><pivotTable subType="Coefficients" text="Coefficients"><footnote><note text="Dependent Variable: 焦虑总分"/></footnote><dimension axis="row" text="Model"><category number="1" text="1"><dimension axis="row" text="Variables"><category text="(Constant)"><dimension axis="column" text="Statistics"><group text="Unstandardized Coefficients"><category text="B"><cell decimals="3" format="g" number="25.291548389856" text="25.292"/></category><category text="Std. Error"><cell decimals="3" number="6.7757319045566" text="6.776"/></category></group><category text="t"><cell decimals="3" number="3.7326666323453" text="3.733"/></category><category text="Sig."><cell decimals="3" number="0.00022475411860111" text=".000"/></category><group text="95.0% Confidence Interval for B"><category text="Lower Bound"><cell decimals="3" number="11.960136423217" text="11.960"/></category><category text="Upper Bound"><cell decimals="3" number="38.622960356494" text="38.623"/></category></group></dimension></category><category label="社会支持总分" text="社会支持总分" varName="S2_score" variable="true"><dimension axis="column" text="Statistics"><group text="Unstandardized Coefficients"><category text="B"><cell decimals="3" format="g" number="-0.22220799233989" text="-.222"/></category><category text="Std. Error"><cell decimals="3" number="0.035395719460635" text=".035"/></category></group><group text="Standardized Coefficients"><category text="Beta"><cell decimals="3" number="-0.33015383159145" text="-.330"/></category></group><category text="t"><cell decimals="3" number="-6.2778210395475" text="-6.278"/></category><category text="Sig."><cell decimals="3" number="1.1365017480803e-09" text=".000"/></category><group text="95.0% Confidence Interval for B"><category text="Lower Bound"><cell decimals="3" number="-0.2918499032998" text="-.292"/></category><category text="Upper Bound"><cell decimals="3" number="-0.15256608137999" text="-.153"/></category></group><group text="Collinearity Statistics"><category text="Tolerance"><cell decimals="3" number="0.98911484529986" text=".989"/></category><category text="VIF"><cell decimals="3" number="1.0110049452315" text="1.011"/></category></group></dimension></category><category label="性别" text="性别" varName="gender" variable="true"><dimension axis="column" text="Statistics"><group text="Unstandardized Coefficients"><category text="B"><cell decimals="3" format="g" number="1.1895341905295" text="1.190"/></category><category text="Std. Error"><cell decimals="3" number="0.78793978719689" text=".788"/></category></group><group text="Standardized Coefficients"><category text="Beta"><cell decimals="3" number="0.078976351395397" text=".079"/></category></group><category text="t"><cell decimals="3" number="1.5096765131778" text="1.510"/></category><category text="Sig."><cell decimals="3" number="0.13212837991852" text=".132"/></category><group text="95.0% Confidence Interval for B"><category text="Lower Bound"><cell decimals="3" number="-0.36075588233532" text="-.361"/></category><category text="Upper Bound"><cell decimals="3" number="2.7398242633943" text="2.740"/></category></group><group text="Collinearity Statistics"><category text="Tolerance"><cell decimals="3" number="0.99962062072736" text="1.000"/></category><category text="VIF"><cell decimals="3" number="1.0003795232559" text="1.000"/></category></group></dimension></category><category label="年龄" text="年龄" varName="age" variable="true"><dimension axis="column" text="Statistics"><group text="Unstandardized Coefficients"><category text="B"><cell decimals="3" format="g" number="0.69728196114184" text=".697"/></category><category text="Std. Error"><cell decimals="3" number="0.30386612494367" text=".304"/></category></group><group text="Standardized Coefficients"><category text="Beta"><cell decimals="3" number="0.12069956762094" text=".121"/></category></group><category text="t"><cell decimals="3" number="2.2947011986647" text="2.295"/></category><category text="Sig."><cell decimals="3" number="0.022407589148412" text=".022"/></category><group text="95.0% Confidence Interval for B"><category text="Lower Bound"><cell decimals="3" number="0.099418209831672" text=".099"/></category><category text="Upper Bound"><cell decimals="3" number="1.295145712452" text="1.295"/></category></group><group text="Collinearity Statistics"><category text="Tolerance"><cell decimals="3" number="0.98878620255461" text=".989"/></category><category text="VIF"><cell decimals="3" number="1.0113409728174" text="1.011"/></category></group></dimension></category></dimension></category></dimension></pivotTable><pivotTable subType="Collinearity Diagnostics" text="Collinearity Diagnostics"><footnote><note text="Dependent Variable: 焦虑总分"/></footnote><dimension axis="row" text="Model"><category number="1" text="1"><dimension axis="row" text="Dimension"><category number="1" text="1"><dimension axis="column" text="Statistics"><category text="Eigenvalue"><cell decimals="3" format="g" number="3.895346426885" text="3.895"/></category><category text="Condition Index"><cell decimals="3" number="1" text="1.000"/></category><group text="Variance Proportions"><category text="(Constant)"><cell decimals="2" number="0.00021946033464722" text=".00"/></category><category label="社会支持总分" text="社会支持总分" varName="S2_score" variable="true"><cell decimals="2" number="0.0024424018641245" text=".00"/></category><category label="性别" text="性别" varName="gender" variable="true"><cell decimals="2" number="0.0058971070383963" text=".01"/></category><category label="年龄" text="年龄" varName="age" variable="true"><cell decimals="2" number="0.00026223386607474" text=".00"/></category></group></dimension></category><category number="2" text="2"><dimension axis="column" text="Statistics"><category text="Eigenvalue"><cell decimals="3" format="g" number="0.076507036524838" text=".077"/></category><category text="Condition Index"><cell decimals="3" number="7.1354662040248" text="7.135"/></category><group text="Variance Proportions"><category text="(Constant)"><cell decimals="2" number="0.0020280823497236" text=".00"/></category><category label="社会支持总分" text="社会支持总分" varName="S2_score" variable="true"><cell decimals="2" number="0.084729054213724" text=".08"/></category><category label="性别" text="性别" varName="gender" variable="true"><cell decimals="2" number="0.91489804109129" text=".91"/></category><category label="年龄" text="年龄" varName="age" variable="true"><cell decimals="2" number="0.0024258941162484" text=".00"/></category></group></dimension></category><category number="3" text="3"><dimension axis="column" text="Statistics"><category text="Eigenvalue"><cell decimals="3" format="g" number="0.026265598602502" text=".026"/></category><category text="Condition Index"><cell decimals="3" number="12.178095965352" text="12.178"/></category><group text="Variance Proportions"><category text="(Constant)"><cell decimals="2" number="0.019355146893778" text=".02"/></category><category label="社会支持总分" text="社会支持总分" varName="S2_score" variable="true"><cell decimals="2" number="0.83745033932285" text=".84"/></category><category label="性别" text="性别" varName="gender" variable="true"><cell decimals="2" number="0.072585683910869" text=".07"/></category><category label="年龄" text="年龄" varName="age" variable="true"><cell decimals="2" number="0.038560574374909" text=".04"/></category></group></dimension></category><category number="4" text="4"><dimension axis="column" text="Statistics"><category text="Eigenvalue"><cell decimals="3" format="g" number="0.0018809379877032" text=".002"/></category><category text="Condition Index"><cell decimals="3" number="45.507796224313" text="45.508"/></category><group text="Variance Proportions"><category text="(Constant)"><cell decimals="2" number="0.97839731042185" text=".98"/></category><category label="社会支持总分" text="社会支持总分" varName="S2_score" variable="true"><cell decimals="2" number="0.075378204599298" text=".08"/></category><category label="性别" text="性别" varName="gender" variable="true"><cell decimals="2" number="0.0066191679594471" text=".01"/></category><category label="年龄" text="年龄" varName="age" variable="true"><cell decimals="2" number="0.95875129764277" text=".96"/></category></group></dimension></category></dimension></category></dimension></pivotTable><pivotTable subType="Residuals Statistics" text="Residuals Statistics"><footnote><note text="Dependent Variable: 焦虑总分"/></footnote><dimension axis="row" text="Type"><category text="Predicted Value"><dimension axis="column" text="Statistics"><category text="Minimum"><cell decimals="4" number="20.588893890381" text="20.5889"/></category><category text="Maximum"><cell decimals="4" number="36.426979064941" text="36.4270"/></category><category text="Mean"><cell decimals="4" number="28.921630094044" text="28.9216"/></category><category text="Std. Deviation"><cell decimals="5" number="2.7961153519541" text="2.79612"/></category><category text="N"><cell number="319" text="319"/></category></dimension></category><category text="Residual"><dimension axis="column" text="Statistics"><category text="Minimum"><cell decimals="5" number="-17.536386489868" text="-17.53639"/></category><category text="Maximum"><cell decimals="5" number="20.271806716919" text="20.27181"/></category><category text="Mean"><cell decimals="5" number="0" text=".00000"/></category><category text="Std. Deviation"><cell decimals="5" number="6.9803934164091" text="6.98039"/></category><category text="N"><cell number="319" text="319"/></category></dimension></category><category text="Std. Predicted Value"><dimension axis="column" text="Statistics"><category text="Minimum"><cell decimals="3" number="-2.9801115989685" text="-2.980"/></category><category text="Maximum"><cell decimals="3" number="2.6842052936554" text="2.684"/></category><category text="Mean"><cell decimals="3" number="-2.3178950921641e-16" text=".000"/></category><category text="Std. Deviation"><cell decimals="3" number="1" text="1.000"/></category><category text="N"><cell number="319" text="319"/></category></dimension></category><category text="Std. Residual"><dimension axis="column" text="Statistics"><category text="Minimum"><cell decimals="3" number="-2.5003564357758" text="-2.500"/></category><category text="Maximum"><cell decimals="3" number="2.8903756141663" text="2.890"/></category><category text="Mean"><cell decimals="3" number="-1.9141776286641e-18" text=".000"/></category><category text="Std. Deviation"><cell decimals="3" number="0.99527184112475" text=".995"/></category><category text="N"><cell number="319" text="319"/></category></dimension></category></dimension></pivotTable><heading text="Charts"><chartTitle text="*zresid Normal P-P Plot"><chart><visualization creator="en" date="2026-12-25" description="*zresid Normal P-P Plot" id="frame_graph_1" lang="zh-Hans-CN" style="frame_graph_1s" type="27000000" version="1.4" xmlns="http://www.ibm.com/software/analytics/spss/xml/visualization" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.ibm.com/software/analytics/spss/xml/visualization http://www.ibm.com/software/analytics/spss/xml/visualization/vizml-3.0.xsd">
+	<!--  Data  -->
+	<location method="fixed" part="left" value="0px"/>
+	<location method="fixed" part="right" value="850px"/>
+	<location method="fixed" part="top" value="0px"/>
+	<location method="fixed" part="bottom" value="500px"/>
+	<extension styleCycleRepository="styleCycleRepository" title1="frame_title_1" title2="frame_title_2"/>
+	<embeddedSource id="source0">
+		<names>$CASENUM;V4;V5</names>
+		<types>string;string;string</types>
+		<row>;;</row>
+		<row>;;</row>
+		<row>46;0.001957713390759593;0.00620342072527881</row>
+		<row>5;0.005090054815974941;0.006692636098089249</row>
+		<row>259;0.00822239624119029;0.01147623443387697</row>
+		<row>231;0.01135473766640564;0.01283908191665605</row>
+		<row>66;0.01448707909162099;0.01475044735701707</row>
+		<row>113;0.01761942051683633;0.01736645430332358</row>
+		<row>95;0.02075176194205168;0.01818112956251034</row>
+		<row>121;0.02388410336726703;0.02636075888249906</row>
+		<row>159;0.02701644479248238;0.028357940927039</row>
+		<row>261;0.03014878621769773;0.03147397597607594</row>
+		<row>268;0.03328112764291308;0.0315898745596963</row>
+		<row>110;0.03641346906812842;0.03658070962043763</row>
+		<row>89;0.03954581049334378;0.04256272337009187</row>
+		<row>4;0.04267815191855912;0.04417127161896133</row>
+		<row>198;0.04581049334377447;0.04926951169391854</row>
+		<row>183;0.04894283476898982;0.04954910001600363</row>
+		<row>30;0.05207517619420517;0.04970919213672204</row>
+		<row>97;0.05520751761942052;0.05427233692668663</row>
+		<row>301;0.05833985904463587;0.05685059087699799</row>
+		<row>316;0.06147220046985121;0.05738029859403603</row>
+		<row>200;0.06460454189506656;0.05951353751312447</row>
+		<row>163;0.06773688332028191;0.06390231930432802</row>
+		<row>311;0.07086922474549726;0.06390231930432802</row>
+		<row>260;0.0740015661707126;0.06912053389205354</row>
+		<row>45;0.07713390759592796;0.06915147226992664</row>
+		<row>312;0.08026624902114331;0.06948516524928884</row>
+		<row>209;0.08339859044635865;0.07010927659932224</row>
+		<row>81;0.086530931871574;0.0712430475386079</row>
+		<row>310;0.08966327329678934;0.07282610133998525</row>
+		<row>219;0.0927956147220047;0.07569951909580648</row>
+		<row>75;0.09592795614722005;0.0763298823838706</row>
+		<row>131;0.0990602975724354;0.0779902871798184</row>
+		<row>313;0.1021926389976507;0.08134432506088274</row>
+		<row>297;0.1053249804228661;0.08200995410203765</row>
+		<row>42;0.1084573218480814;0.08760357675482944</row>
+		<row>88;0.1115896632732968;0.09060826013156727</row>
+		<row>96;0.1147220046985121;0.09353423322801414</row>
+		<row>53;0.1178543461237275;0.1058606820782442</row>
+		<row>144;0.1209866875489428;0.1074685355157397</row>
+		<row>164;0.1241190289741582;0.1079221312472224</row>
+		<row>130;0.1272513703993735;0.1095455862212398</row>
+		<row>249;0.1303837118245889;0.1170486823706281</row>
+		<row>79;0.1335160532498042;0.1228400390150876</row>
+		<row>174;0.1366483946750196;0.1251345359057301</row>
+		<row>265;0.1397807361002349;0.1260892669414605</row>
+		<row>7;0.1429130775254503;0.1275187801402216</row>
+		<row>107;0.1460454189506656;0.1308494593168563</row>
+		<row>241;0.149177760375881;0.1343138064040632</row>
+		<row>215;0.1523101018010963;0.1412849546083392</row>
+		<row>177;0.1554424432263117;0.1474957211281914</row>
+		<row>63;0.158574784651527;0.1521900258740512</row>
+		<row>74;0.1617071260767424;0.154852969296261</row>
+		<row>176;0.1648394675019577;0.1559606326052316</row>
+		<row>57;0.1679718089271731;0.1570088134211769</row>
+		<row>294;0.1711041503523884;0.1687006045329195</row>
+		<row>150;0.1742364917776038;0.1727315797193978</row>
+		<row>250;0.1773688332028191;0.1755936534024697</row>
+		<row>64;0.1805011746280344;0.1786452126280227</row>
+		<row>62;0.1836335160532498;0.1827483611571451</row>
+		<row>222;0.1867658574784652;0.1874842796559855</row>
+		<row>267;0.1898981989036805;0.1894083260028528</row>
+		<row>321;0.1930305403288959;0.2024539941477764</row>
+		<row>258;0.1961628817541112;0.2025299094350335</row>
+		<row>203;0.1992952231793265;0.204464484604803</row>
+		<row>14;0.2024275646045419;0.2149385303716043</row>
+		<row>253;0.2055599060297572;0.2162070500772107</row>
+		<row>78;0.2086922474549726;0.2195022011705517</row>
+		<row>248;0.2118245888801879;0.2303114232959499</row>
+		<row>178;0.2149569303054033;0.2311605695632269</row>
+		<row>27;0.2180892717306187;0.2330757106356464</row>
+		<row>208;0.221221613155834;0.2339081219055303</row>
+		<row>23;0.2243539545810493;0.2346595235726774</row>
+		<row>290;0.2274862960062647;0.2352444647149768</row>
+		<row>303;0.23061863743148;0.239565640604303</row>
+		<row>152;0.2337509788566954;0.2409082343845859</row>
+		<row>275;0.2368833202819107;0.2450063806461491</row>
+		<row>289;0.2400156617071261;0.2610802175048288</row>
+		<row>254;0.2431480031323414;0.262503113093487</row>
+		<row>17;0.2462803445575568;0.2654489943482611</row>
+		<row>296;0.2494126859827721;0.2743885680012562</row>
+		<row>202;0.2525450274079875;0.275307573967992</row>
+		<row>56;0.2556773688332028;0.2758413346292754</row>
+		<row>168;0.2588097102584181;0.2788731122089793</row>
+		<row>69;0.2619420516836335;0.2812660971729264</row>
+		<row>226;0.2650743931088488;0.2836813232995598</row>
+		<row>92;0.2682067345340642;0.2865212975272686</row>
+		<row>142;0.2713390759592796;0.2866253473157673</row>
+		<row>148;0.2744714173844949;0.2866315634850388</row>
+		<row>83;0.2776037588097103;0.2890685912575813</row>
+		<row>323;0.2807361002349256;0.2919401194288702</row>
+		<row>71;0.283868441660141;0.2935355263936628</row>
+		<row>175;0.2870007830853563;0.2974061897398201</row>
+		<row>26;0.2901331245105717;0.2983736638286375</row>
+		<row>76;0.293265465935787;0.3014875599143209</row>
+		<row>245;0.2963978073610024;0.3044403496361037</row>
+		<row>227;0.2995301487862177;0.3085709107338159</row>
+		<row>129;0.302662490211433;0.3085773398526531</row>
+		<row>193;0.3057948316366484;0.3085773398526531</row>
+		<row>298;0.3089271730618637;0.3085773398526531</row>
+		<row>133;0.3120595144870791;0.3110908295273394</row>
+		<row>52;0.3151918559122944;0.3223778426945281</row>
+		<row>3;0.3183241973375098;0.3270960554522809</row>
+		<row>221;0.3214565387627251;0.3305389878452633</row>
+		<row>225;0.3245888801879405;0.332711616426178</row>
+		<row>93;0.3277212216131558;0.3352981130112224</row>
+		<row>279;0.3308535630383712;0.3353047677997373</row>
+		<row>232;0.3339859044635866;0.3368793165030434</row>
+		<row>141;0.3371182458888019;0.3368926505668779</row>
+		<row>40;0.3402505873140172;0.340202532890412</row>
+		<row>194;0.3433829287392326;0.3410872383575989</row>
+		<row>167;0.3465152701644479;0.3426855820744865</row>
+		<row>61;0.3496476115896633;0.3426990037235906</row>
+		<row>280;0.3527799530148786;0.3454142253808324</row>
+		<row>160;0.355912294440094;0.3454276870319791</row>
+		<row>305;0.3590446358653093;0.3470471067228235</row>
+		<row>269;0.3621769772905247;0.3527840074800457</row>
+		<row>154;0.36530931871574;0.3528839940438314</row>
+		<row>70;0.3684416601409554;0.3528975614345399</row>
+		<row>206;0.3715740015661707;0.3545296285349422</row>
+		<row>11;0.3747063429913861;0.3586892551856248</row>
+		<row>13;0.3778386844166014;0.3586892551856248</row>
+		<row>326;0.3809710258418167;0.3586892551856248</row>
+		<row>205;0.3841033672670321;0.3604382410340356</row>
+		<row>173;0.3872357086922474;0.362987238383572</row>
+		<row>220;0.3903680501174628;0.364655925052893</row>
+		<row>295;0.3935003915426781;0.3689571443402252</row>
+		<row>91;0.3966327329678935;0.3722390640571895</row>
+		<row>108;0.3997650743931088;0.3740097130719918</row>
+		<row>172;0.4028974158183242;0.3843946695037934</row>
+		<row>90;0.4060297572435396;0.3887878725734183</row>
+		<row>240;0.4091620986687549;0.3947666811305456</row>
+		<row>120;0.4122944400939703;0.3975056863213269</row>
+		<row>153;0.4154267815191856;0.4009996472195595</row>
+		<row>134;0.418559122944401;0.4054295828982343</row>
+		<row>111;0.4216914643696163;0.4088081909666498</row>
+		<row>87;0.4248238057948316;0.4088152845933669</row>
+		<row>186;0.427956147220047;0.4103882948425781</row>
+		<row>34;0.4310884886452623;0.4159602783362165</row>
+		<row>276;0.4342208300704777;0.4183952164579756</row>
+		<row>31;0.437353171495693;0.4273824543186796</row>
+		<row>182;0.4404855129209084;0.4283435632048341</row>
+		<row>146;0.4436178543461237;0.4290908707528802</row>
+		<row>128;0.4467501957713391;0.4290980401548996</row>
+		<row>6;0.4498825371965544;0.4318977308371609</row>
+		<row>212;0.4530148786217698;0.4336167741304291</row>
+		<row>322;0.4561472200469851;0.4353298852292268</row>
+		<row>8;0.4592795614722004;0.4453378296830283</row>
+		<row>162;0.4624119028974158;0.4478403537930849</row>
+		<row>123;0.4655442443226311;0.4506530347931283</row>
+		<row>308;0.4686765857478465;0.4523840159081999</row>
+		<row>293;0.4718089271730619;0.4567982038725153</row>
+		<row>51;0.4749412685982772;0.4568054458915259</row>
+		<row>247;0.4780736100234926;0.4568199299725826</row>
+		<row>135;0.4812059514487079;0.4569266801282046</row>
+		<row>119;0.4843382928739233;0.4649623931495884</row>
+		<row>309;0.4874706342991386;0.4810298274048972</row>
+		<row>192;0.490602975724354;0.486703751274901</row>
+		<row>21;0.4937353171495693;0.4884394978649098</row>
+		<row>99;0.4968676585747847;0.4919407482530201</row>
+		<row>94;0.5;0.5009700487400814</row>
+		<row>251;0.5031323414252153;0.504557794972004</row>
+		<row>126;0.5062646828504307;0.5072712093643146</row>
+		<row>166;0.509397024275646;0.5119858665954089</row>
+		<row>2;0.5125293657008614;0.5165624507950688</row>
+		<row>117;0.5156617071260767;0.5244753275006595</row>
+		<row>204;0.5187940485512921;0.5325218885638759</row>
+		<row>143;0.5219263899765074;0.5354832622570854</row>
+		<row>236;0.5250587314017228;0.5359895049737031</row>
+		<row>179;0.5281910728269381;0.5424036635445681</row>
+		<row>216;0.5313234142521535;0.5541889069757104</row>
+		<row>125;0.5344557556773688;0.5559089372071006</row>
+		<row>283;0.5375880971025842;0.5560152571928743</row>
+		<row>72;0.5407204385277995;0.5560441084051055</row>
+		<row>256;0.5438527799530148;0.5566680406833913</row>
+		<row>302;0.5469851213782302;0.5593746244018449</row>
+		<row>185;0.5501174628034455;0.56043967626475</row>
+		<row>237;0.5532498042286609;0.5621701181888017</row>
+		<row>16;0.5563821456538762;0.5702318287793593</row>
+		<row>43;0.5595144870790916;0.5702318287793593</row>
+		<row>32;0.5626468285043069;0.5712079024828783</row>
+		<row>195;0.5657791699295223;0.5718136464423703</row>
+		<row>300;0.5689115113547377;0.574622897940573</row>
+		<row>116;0.5720438527799531;0.5825401750456942</row>
+		<row>217;0.5751761942051684;0.5852986167698262</row>
+		<row>324;0.5783085356303838;0.5871278126785302</row>
+		<row>137;0.5814408770555991;0.5966489376901027</row>
+		<row>29;0.5845732184808144;0.60098317337254</row>
+		<row>252;0.5877055599060298;0.60098317337254</row>
+		<row>262;0.5908379013312451;0.6027807694131994</row>
+		<row>255;0.5939702427564605;0.6044654800517513</row>
+		<row>80;0.5971025841816758;0.6070832400205415</row>
+		<row>207;0.6002349256068912;0.6105367782345709</row>
+		<row>244;0.6033672670321065;0.6114828284671536</row>
+		<row>149;0.6064996084573219;0.6132811136819264</row>
+		<row>273;0.6096319498825372;0.6148293104621694</row>
+		<row>54;0.6127642913077526;0.6209840424679229</row>
+		<row>136;0.6158966327329679;0.6209840424679229</row>
+		<row>210;0.6190289741581833;0.6235692657692451</row>
+		<row>187;0.6221613155833986;0.6236922419796824</row>
+		<row>184;0.6252936570086139;0.6269113863517212</row>
+		<row>35;0.6284259984338293;0.6279331807298031</row>
+		<row>36;0.6315583398590446;0.6328758256333851</row>
+		<row>199;0.63469068128426;0.6340003981952109</row>
+		<row>229;0.6378230227094753;0.6389296896294611</row>
+		<row>201;0.6409553641346907;0.6473919008921533</row>
+		<row>139;0.644087705559906;0.6507330381547189</row>
+		<row>22;0.6472200469851214;0.6548662459346073</row>
+		<row>271;0.6503523884103367;0.6548662459346073</row>
+		<row>1;0.6534847298355521;0.6549788788029789</row>
+		<row>151;0.6566170712607674;0.6590864883934833</row>
+		<row>218;0.6597494126859828;0.6607935845301813</row>
+		<row>213;0.6628817541111981;0.6681384288445876</row>
+		<row>155;0.6660140955364134;0.6738912815608148</row>
+		<row>58;0.6691464369616288;0.6753420937810555</row>
+		<row>98;0.6722787783868441;0.6795769106173253</row>
+		<row>238;0.6754111198120595;0.6820069489326808</row>
+		<row>104;0.6785434612372748;0.6826986402814228</row>
+		<row>138;0.6816758026624902;0.6835579112379195</row>
+		<row>318;0.6848081440877055;0.6907202686821188</row>
+		<row>28;0.6879404855129209;0.6932337435483428</row>
+		<row>41;0.6910728269381362;0.6963720295911093</row>
+		<row>100;0.6942051683633516;0.6963847961381223</row>
+		<row>127;0.6973375097885669;0.6987521360932791</row>
+		<row>242;0.7004698512137824;0.7018032404376249</row>
+		<row>263;0.7036021926389977;0.7027578080916215</row>
+		<row>170;0.706734534064213;0.704256909380544</row>
+		<row>278;0.7098668754894284;0.7098071705898527</row>
+		<row>171;0.7129992169146437;0.7111976983046334</row>
+		<row>18;0.7161315583398591;0.7165949629268259</row>
+		<row>55;0.7192638997650744;0.7204565983196527</row>
+		<row>10;0.7223962411902898;0.7310255545059745</row>
+		<row>320;0.7255285826155051;0.7324601790733458</row>
+		<row>211;0.7286609240407205;0.7324661889970835</row>
+		<row>86;0.7317932654659358;0.73632469189836</row>
+		<row>15;0.7349256068911512;0.7399740948770449</row>
+		<row>196;0.7380579483163665;0.7428770380952832</row>
+		<row>60;0.7411902897415819;0.7455904197502277</row>
+		<row>12;0.7443226311667972;0.7493553083492481</row>
+		<row>25;0.7474549725920125;0.7606819777358524</row>
+		<row>158;0.7505873140172279;0.7641419975185928</row>
+		<row>286;0.7537196554424432;0.7641419975185928</row>
+		<row>304;0.7568519968676586;0.7677553705309008</row>
+		<row>243;0.7599843382928739;0.7704048107832659</row>
+		<row>115;0.7631166797180893;0.7725553210186198</row>
+		<row>188;0.7662490211433046;0.783292360069013</row>
+		<row>156;0.76938136256852;0.7858338001890438</row>
+		<row>264;0.7725137039937353;0.7944072493304162</row>
+		<row>292;0.7756460454189507;0.7949590195894511</row>
+		<row>291;0.778778386844166;0.7968916911007191</row>
+		<row>77;0.7819107282693813;0.7988941876570599</row>
+		<row>105;0.7850430696945967;0.8021931653971658</row>
+		<row>223;0.788175411119812;0.802637283747633</row>
+		<row>180;0.7913077525450274;0.8076750249457008</row>
+		<row>157;0.7944400939702427;0.818617654198079</row>
+		<row>272;0.7975724353954581;0.8250197907055</row>
+		<row>197;0.8007047768206734;0.8256409982522612</row>
+		<row>246;0.8038371182458888;0.8257336835864586</row>
+		<row>103;0.8069694596711041;0.8398147106102718</row>
+		<row>102;0.8101018010963195;0.8414566079562917</row>
+		<row>181;0.8132341425215348;0.8436307072376604</row>
+		<row>317;0.8163664839467502;0.8442213791877344</row>
+		<row>235;0.8194988253719655;0.8442813552556271</row>
+		<row>299;0.8226311667971808;0.8453238430253147</row>
+		<row>49;0.8257635082223962;0.8453368781874335</row>
+		<row>24;0.8288958496476115;0.8490021905694805</row>
+		<row>59;0.8320281910728269;0.8490694910998282</row>
+		<row>266;0.8351605324980423;0.850010815797394</row>
+		<row>228;0.8382928739232577;0.852683867860535</row>
+		<row>284;0.841425215348473;0.8573617599213448</row>
+		<row>230;0.8445575567736884;0.8579695355864279</row>
+		<row>234;0.8476898981989037;0.8608285526261763</row>
+		<row>190;0.8508222396241191;0.8617912469262334</row>
+		<row>73;0.8539545810493344;0.8618627061406092</row>
+		<row>169;0.8570869224745498;0.8624613914072459</row>
+		<row>65;0.8602192638997651;0.8725876693029424</row>
+		<row>285;0.8633516053249805;0.874064495434418</row>
+		<row>50;0.8664839467501958;0.8777084153376855</row>
+		<row>319;0.8696162881754111;0.8791397151950908</row>
+		<row>68;0.8727486296006265;0.8800089995180379</row>
+		<row>101;0.8758809710258418;0.8844836264046003</row>
+		<row>233;0.8790133124510572;0.884539583145414</row>
+		<row>282;0.8821456538762725;0.8900801336895228</row>
+		<row>67;0.8852779953014879;0.8905397559635635</row>
+		<row>270;0.8884103367267032;0.8908960388779845</row>
+		<row>44;0.8915426781519186;0.8958607283140585</row>
+		<row>306;0.8946750195771339;0.8959192696608063</row>
+		<row>33;0.8978073610023493;0.9000109071982447</row>
+		<row>165;0.9009397024275646;0.9027085300628828</row>
+		<row>287;0.9040720438527799;0.9034614046824047</row>
+		<row>39;0.9072043852779953;0.9083574973533357</row>
+		<row>224;0.9103367267032106;0.9138964070455726</row>
+		<row>82;0.913469068128426;0.9145783148695606</row>
+		<row>307;0.9166014095536413;0.9194201087920366</row>
+		<row>189;0.9197337509788567;0.92006881047452</row>
+		<row>274;0.922866092404072;0.9240595074123603</row>
+		<row>277;0.9259984338292874;0.9278395999028465</row>
+		<row>109;0.9291307752545027;0.9311617615073129</row>
+		<row>85;0.9322631166797181;0.9330238825205581</row>
+		<row>118;0.9353954581049334;0.9350905837652086</row>
+		<row>114;0.9385277995301488;0.9415987844336045</row>
+		<row>37;0.9416601409553641;0.9437413296128541</row>
+		<row>315;0.9447924823805794;0.9459888482895054</row>
+		<row>288;0.9479248238057948;0.9505618924516538</row>
+		<row>140;0.9510571652310101;0.9512823009537257</row>
+		<row>145;0.9541895066562255;0.9541110351541808</row>
+		<row>325;0.9573218480814408;0.9543721949998113</row>
+		<row>122;0.9604541895066562;0.955229402651989</row>
+		<row>84;0.9635865309318715;0.955640509130067</row>
+		<row>314;0.966718872357087;0.9566758608228991</row>
+		<row>257;0.9698512137823023;0.9631305807576358</row>
+		<row>124;0.9729835552075177;0.9638285915310358</row>
+		<row>112;0.976115896632733;0.9647542623448739</row>
+		<row>38;0.9792482380579484;0.96829264770586</row>
+		<row>214;0.9823805794831637;0.9725481768034672</row>
+		<row>48;0.9855129209083791;0.9747312466127349</row>
+		<row>9;0.9886452623335944;0.9763174867472645</row>
+		<row>132;0.9917776037588097;0.984325261784568</row>
+		<row>20;0.9949099451840251;0.9865605987559964</row>
+		<row>161;0.9980422866092404;0.9980760914353586</row>
+	</embeddedSource>
+	<embeddedSource id="source1">
+		<names>V7;V8</names>
+		<types>string;string</types>
+		<row>0;0</row>
+		<row>1;1</row>
+	</embeddedSource>
+	<sourceVariable categorical="false" creator="internal_aggregate" id="variable4" key="false" label="Observed Cum Prob" source="source0" sourceName="V4" weight="false"/>
+	<sourceVariable categorical="false" creator="internal_aggregate" id="variable5" key="false" label="Expected Cum Prob" source="source0" sourceName="V5" weight="false"/>
+	<sourceVariable categorical="false" creator="external_system" id="variable6" key="false" label="Case Number" source="source0" sourceName="$CASENUM" weight="false"/>
+	<sourceVariable categorical="false" creator="internal_aggregate" id="variable7" key="false" label="Observed Cum Prob Normal Line" source="source1" sourceName="V7" weight="false"/>
+	<sourceVariable categorical="false" creator="internal_aggregate" id="variable8" key="false" label="Expected Cum Prob Normal Line" source="source1" sourceName="V8" weight="false"/>
+	<intervalDomain date="false" id="domain9">
+		<range exact="false" max="1" min="0"/>
+	</intervalDomain>
+	<!--  Structure  -->
+	<graph cellStyle="facetLabel_data_1s" id="frame_data_1" style="frame_data_1s">
+		<location method="fixed" part="left" value="1%"/>
+		<location method="attach" part="top" target="frame_title_2"/>
+		<location method="fixed" part="bottom" value="99%"/>
+		<location method="fixed" part="right" value="99%"/>
+		<coordinates id="coordinates_194">
+			<dimension domain="domain9" id="dimension_195" lowerMargin="0%" upperMargin="0%">
+				<axis combineAxisLabels="true" id="axis_axisx_1" repeat="never" style="axis_axisx_1s">
+					<label id="label_axisx_1" style="style_201" textFrameStyle="style_199"><text id="text_198">Observed Cum Prob</text></label>
+					<majorTicks id="majorTicks_203" markStyle="majorTicks_axis_axisx_1markStyle" stagger="false" style="style_206" tickFrameStyle="style_204"/>
+				</axis>
+			</dimension>
+			<dimension domain="domain9" id="dimension_208" lowerMargin="0%" upperMargin="0%">
+				<axis combineAxisLabels="true" id="axis_axisy_1" repeat="never" style="axis_axisy_1s">
+					<label id="label_axisy_1" style="style_214" textFrameStyle="style_212"><text id="text_211">Expected Cum Prob</text></label>
+					<majorTicks id="majorTicks_216" markStyle="majorTicks_axis_axisy_1markStyle" stagger="false" style="style_219" tickFrameStyle="style_217">
+						<gridline style="style1"/>
+					</majorTicks>
+				</axis>
+			</dimension>
+			<sameRatioTransform center="true" id="sameRatioTransform_224"/>
+		</coordinates>
+		<facetLayout cellAspect="1" id="facetLayout_221" topDown="true"/>
+		<point dot="false" id="element_point_1" name="element_point_1" showCollidingLabels="true" style="element_point_1s">
+			<x variable="variable4"/>
+			<y variable="variable5"/>
+		</point>
+		<line breakRepresentation="wings" dot="false" id="element_simpleline_2" labelCollisionHandling="none" name="element_simpleline_2" showCollidingLabels="true" style="element_simpleline_2s">
+			<x variable="variable7"/>
+			<y variable="variable8"/>
+		</line>
+	</graph>
+	<labelFrame id="frame_title_1" style="frame_title_1s">
+		<location method="fixed" part="top" value="1%"/>
+		<location method="sizeToContent" part="height"/>
+		<label id="label_title_1" style="style_230" textFrameStyle="style_228"><text>Normal P-P Plot of Regression Standardized Residual</text></label>
+	</labelFrame>
+	<labelFrame id="frame_title_2" style="frame_title_2s">
+		<location method="sizeToContent" part="height"/>
+		<location method="attach" part="top" target="frame_title_1"/>
+		<label id="label_title_2" style="style_237" textFrameStyle="style_235"><text>Dependent Variable: 焦虑总分</text></label>
+	</labelFrame>
+	<!--  Styles  -->
+	<style font-family="SansSerif" font-size="8pt;6pt;" id="c-o-n-t-a-i-n-er" pattern="0" stroke-linecap="butt" text-fit="true">
+		<style color="white" color2="transparent" id="frame_graph_1s"/>
+		<style color="white" color2="transparent" id="frame_data_1s"/>
+		<style color="white" color2="transparent" id="facetLabel_data_1s"/>
+		<style color="black" id="axis_axisx_1s" stroke-width="0.5pt"/>
+		<style id="axis_axisx_1baselineStyle"/>
+		<style color="#AEAEAE" id="majorTicks_axis_axisx_1markStyle" stroke-width="1pt" visible="false"/>
+		<style id="majorTicks_axis_axisx_1tickLabelStyle"/>
+		<style color="black" id="axis_axisy_1s" stroke-width="0.5pt"/>
+		<style id="axis_axisy_1baselineStyle"/>
+		<style color="#AEAEAE" id="majorTicks_axis_axisy_1markStyle" stroke-width="1pt" visible="false"/>
+		<style id="majorTicks_axis_axisy_1tickLabelStyle"/>
+		<style color="#1192E8" color2="black" id="element_point_1s" size="5pt" symbol="circle"/>
+		<style color="black" color2="black" depth="75%" id="element_simpleline_2s" stroke-width="2.5pt"/>
+		<style color="transparent" color2="transparent" id="frame_title_1s"/>
+		<style id="label_title_1s"/>
+		<style color="transparent" color2="transparent" id="frame_title_2s"/>
+		<style id="label_title_2s"/>
+		<style id="label_axisx_1s"/>
+		<style id="label_axisy_1s"/>
+		<style id="style_199" visible="false"/>
+		<style color="black" color2="transparent" font-size="12pt;8pt" font-weight="bold" id="style_201" margin="6px" padding="1px"/>
+		<style id="style_204" visible="false"/>
+		<style color="black" font-size="8pt;8pt;" id="style_206" margin="5px"/>
+		<style id="style_212" visible="false"/>
+		<style color="black" color2="transparent" font-size="12pt;8pt" font-weight="bold" id="style_214" margin="6px" padding="1px"/>
+		<style id="style_217" visible="false"/>
+		<style color="black" font-size="8pt;8pt;" id="style_219" margin="5px"/>
+		<style color="transparent" color2="transparent" id="style_228"/>
+		<style color="black" color2="transparent" font-size="12pt;8pt;" font-weight="bold" id="style_230" margin="3px" padding="2px"/>
+		<style color="transparent" color2="transparent" id="style_235"/>
+		<style color="black" color2="transparent" font-size="12pt;8pt;" font-weight="bold" id="style_237" margin="3px" padding="2px"/>
+		<style color="#AEAEAE" id="style1"/>
+	</style>
+	<!--  Style Cycles  -->
+	<styleCycle id="styleCycleDefault">
+		<cycle id="cycle_187">
+			<style id="style_styleCycleDefault" labelInside="preferred"/>
+		</cycle>
+	</styleCycle>
+	<styleCycle id="styleCycleRepository">
+		<cycle>
+			<style color="#1192E8"/>
+			<style color="#005D5D"/>
+			<style color="#9F1853"/>
+			<style color="#FA4D56"/>
+			<style color="#570408"/>
+			<style color="#198038"/>
+			<style color="#002D9C"/>
+			<style color="#EE538B"/>
+			<style color="#B28600"/>
+			<style color="#009D9A"/>
+			<style color="#012749"/>
+			<style color="#8A3800"/>
+			<style color="#A56EFF"/>
+			<style color="#ECE6D0"/>
+			<style color="#454647"/>
+			<style color="#5CCA88"/>
+			<style color="#D05334"/>
+			<style color="#CC7FE4"/>
+			<style color="#E1BC1D"/>
+			<style color="#ED4B4B"/>
+			<style color="#1CCDCD"/>
+			<style color="#5C7148"/>
+			<style color="#E18B0E"/>
+			<style color="#092672"/>
+			<style color="#5A645E"/>
+			<style color="#9B0000"/>
+			<style color="#CFACE3"/>
+			<style color="#969191"/>
+			<style color="#3FEB7C"/>
+			<style color="#6929C4"/>
+		</cycle>
+		<cycle>
+			<style pattern="26"/>
+			<style pattern="1"/>
+			<style pattern="12"/>
+			<style pattern="3"/>
+			<style pattern="29"/>
+			<style pattern="6"/>
+			<style pattern="14"/>
+			<style pattern="7"/>
+			<style pattern="18"/>
+			<style pattern="17"/>
+			<style pattern="22"/>
+			<style pattern="9"/>
+			<style pattern="20"/>
+			<style pattern="10"/>
+			<style pattern="21"/>
+			<style pattern="27"/>
+			<style pattern="19"/>
+			<style pattern="23"/>
+			<style pattern="13"/>
+			<style pattern="4"/>
+			<style pattern="25"/>
+			<style pattern="28"/>
+			<style pattern="5"/>
+			<style pattern="15"/>
+			<style pattern="2"/>
+			<style pattern="24"/>
+			<style pattern="11"/>
+			<style pattern="16"/>
+			<style pattern="8"/>
+		</cycle>
+		<cycle>
+			<style size="5pt" symbol="circle"/>
+			<style size="5pt" symbol="square"/>
+			<style size="5pt" symbol="cross"/>
+			<style glyph-sides="3" size="5pt" symbol="polygon"/>
+			<style size="5pt" symbol="plus"/>
+			<style glyph-angle="90" glyph-aspect="0.5" size="5pt" symbol="circle"/>
+			<style glyph-angle="45" size="5pt" symbol="square"/>
+			<style glyph-sides="5" size="5pt" symbol="flower"/>
+			<style size="5pt" symbol="bowtie"/>
+			<style glyph-angle="90" glyph-aspect="0.5" size="5pt" symbol="square"/>
+			<style glyph-angle="180" glyph-sides="3" size="5pt" symbol="polygon"/>
+			<style glyph-aspect="0.5" size="5pt" symbol="circle"/>
+			<style glyph-sides="5" size="5pt" symbol="polygon"/>
+			<style glyph-sides="8" size="5pt" symbol="star"/>
+			<style glyph-aspect="0.5" size="5pt" symbol="square"/>
+			<style glyph-sides="3" size="5pt" symbol="flower"/>
+			<style glyph-angle="90" size="5pt" symbol="bowtie"/>
+			<style glyph-angle="90" size="5pt" symbol="line"/>
+			<style glyph-angle="90" glyph-aspect="0.5" glyph-sides="4" size="5pt" symbol="polygon"/>
+			<style size="5pt" symbol="line"/>
+			<style glyph-angle="270" glyph-sides="3" size="5pt" symbol="polygon"/>
+			<style size="5pt" symbol="arrow"/>
+			<style glyph-angle="90" glyph-sides="3" size="5pt" symbol="polygon"/>
+		</cycle>
+		<cycle>
+			<style/>
+			<style stroke-dasharray="12pt,2pt,2pt,10pt,2pt,2pt"/>
+			<style stroke-dasharray="8pt,8pt"/>
+			<style stroke-dasharray="10pt,2pt,2pt,2pt"/>
+			<style stroke-dasharray="3pt,6pt"/>
+			<style stroke-dasharray="12pt,2pt,2pt,2pt,2pt,2pt,2pt,2pt"/>
+			<style stroke-dasharray="6pt,3pt,6pt"/>
+			<style stroke-dasharray="8pt,1pt,8pt,7pt,2pt,7pt"/>
+			<style stroke-dasharray="6pt,2pt,3pt,5pt,2pt,2pt"/>
+			<style stroke-dasharray="15pt,2pt,6pt,2pt"/>
+			<style stroke-dasharray="5pt,5pt"/>
+			<style stroke-dasharray="8pt,2pt,4pt,2pt"/>
+			<style stroke-dasharray="3pt,2pt"/>
+			<style stroke-dasharray="12pt,5pt,3pt,5pt"/>
+			<style stroke-dasharray="6pt,3pt,3pt,3pt"/>
+			<style stroke-dasharray="12pt,3pt"/>
+		</cycle>
+	</styleCycle>
+</visualization></chart></chartTitle><chartTitle text="*zresid by *zpred Scatterplot"><chart><visualization creator="en" date="2026-12-25" description="*zresid by *zpred Scatterplot" id="frame_graph_1" lang="zh-Hans-CN" style="frame_graph_1s" type="27000000" version="1.4" xmlns="http://www.ibm.com/software/analytics/spss/xml/visualization" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.ibm.com/software/analytics/spss/xml/visualization http://www.ibm.com/software/analytics/spss/xml/visualization/vizml-3.0.xsd">
+	<!--  Data  -->
+	<location method="fixed" part="left" value="0px"/>
+	<location method="fixed" part="right" value="850px"/>
+	<location method="fixed" part="top" value="0px"/>
+	<location method="fixed" part="bottom" value="500px"/>
+	<extension styleCycleRepository="styleCycleRepository" title1="frame_title_1" title2="frame_title_2"/>
+	<embeddedSource id="source0">
+		<names>$CASENUM;V4;V5</names>
+		<types>string;string;string</types>
+		<row>1;1.531188680009839;0.3987977400639963</row>
+		<row>2;1.712058168305692;0.04152784059250986</row>
+		<row>3;1.509259696213988;-0.4479460804561113</row>
+		<row>4;-1.061860976144014;-1.704206350396811</row>
+		<row>5;0.1521217914018788;-2.473350692743597</row>
+		<row>6;0.8159564097598123;-0.1715447306842663</row>
+		<row>7;1.094800326503988;-1.13819860688756</row>
+		<row>8;-0.7001219995523049;-0.1374493071643786</row>
+		<row>9;1.133837418759825;1.983021513683355</row>
+		<row>10;0.6289433049018966;0.615917621171873</row>
+		<row>11;-0.4946047184960695;-0.3619645652126761</row>
+		<row>12;0.4871109088618755;0.6724623779511673</row>
+		<row>13;-0.4946047184960695;-0.3619645652126761</row>
+		<row>14;0.5775456530098033;-0.7894020455082424</row>
+		<row>15;1.990902085049869;0.6432655433848076</row>
+		<row>16;-0.05821636499021959;0.1769644132871403</row>
+		<row>17;-0.5460023703881628;-0.6266358108050885</row>
+		<row>18;0.3795680562539624;0.5727557645395832</row>
+		<row>20;0.9139308382081347;2.213273397939147</row>
+		<row>21;0.1007241395097855;-0.02898193825271441</row>
+		<row>22;0.4590383085039663;0.398492062451674</row>
+		<row>23;0.4124615319477359;-0.7235874521275865</row>
+		<row>24;-0.4151344662460669;1.032163311695007</row>
+		<row>25;-0.3185561055360779;0.7084980148465365</row>
+		<row>26;1.355140067049846;-0.529083787359253</row>
+		<row>27;0.7830629340660389;-0.7287551982846142</row>
+		<row>28;1.26470532290192;0.5050374781922675</row>
+		<row>29;-0.2561939617460605;0.2558927496113</row>
+		<row>30;-1.918925642434061;-1.647679853821928</row>
+		<row>31;-0.2281213613881513;-0.1830421980690211</row>
+		<row>32;1.366104558947772;0.1794502281727265</row>
+		<row>33;2.177915189907785;1.281613717888297</row>
+		<row>34;1.275669814799845;-0.2122390326353818</row>
+		<row>35;0.6399077967998195;0.3263842682521133</row>
+		<row>36;-0.1082179491439795;0.3394797509912055</row>
+		<row>37;1.769599436759846;1.586979265431825</row>
+		<row>38;0.7364861575098085;1.856272655671161</row>
+		<row>39;-0.8063421109340199;1.330708317113936</row>
+		<row>40;0.7035926818160363;-0.4119104435607425</row>
+		<row>41;-1.26123464063819;0.5139943500782036</row>
+		<row>42;-0.5055692103939948;-1.355660686016581</row>
+		<row>43;-0.05821636499021959;0.1769644132871403</row>
+		<row>44;-0.9823907238940114;1.258313105506464</row>
+		<row>45;-1.26123464063819;-1.482140386825277</row>
+		<row>46;1.29277792325983;-2.500356416935386</row>
+		<row>48;-0.5850394626439961;1.95538617406251</row>
+		<row>49;1.054367166509821;1.016636794683561</row>
+		<row>50;1.75863494486192;1.163607355171771</row>
+		<row>51;-0.4151344662460669;-0.1084851093926963</row>
+		<row>52;1.542153171907762;-0.461059823399615</row>
+		<row>53;-0.05821636499021959;-1.248846113072489</row>
+		<row>54;-0.3870618658881577;0.3080662587427599</row>
+		<row>55;-0.7220509833481531;0.5841984513111046</row>
+		<row>56;-0.9823907238940114;-0.5952405787610539</row>
+		<row>57;0.4076406566118729;-1.006827604228442</row>
+		<row>58;-1.470176729291953;0.4547128814142344</row>
+		<row>59;-0.05821636499021959;1.032450729102918</row>
+		<row>60;-0.9138849635419328;0.6606774931585006</row>
+		<row>61;-0.02874769689397694;-0.4051081616405549</row>
+		<row>62;0.8673540616519057;-0.9049408535435942</row>
+		<row>63;-1.329740400990268;-1.027085827113277</row>
+		<row>64;-0.5240733865923146;-0.9205404113726831</row>
+		<row>65;0.3905325481518878;1.1387087274356</row>
+		<row>66;-0.2342649779502124;-2.176727640495738</row>
+		<row>67;0.8783185535498284;1.229403688348015</row>
+		<row>68;-0.05821636499021959;1.17503178173888</row>
+		<row>69;0.4076406566118729;-0.5790844463205529</row>
+		<row>70;0.2596646440097906;-0.377509342428532</row>
+		<row>71;-1.828490898286134;-0.5430853298340056</row>
+		<row>72;1.462682919657761;0.140947036596182</row>
+		<row>73;0.15826540796394;1.088726328678712</row>
+		<row>74;0.7878838094019017;-1.015839256727611</row>
+		<row>75;0.3966761647139489;-1.430199514488496</row>
+		<row>76;-1.17079989649026;-0.5201269154733179</row>
+		<row>77;-0.6425807310981505;0.8376779071310845</row>
+		<row>78;-0.8919559797460835;-0.7738755284967976</row>
+		<row>79;-0.6364371145360894;-1.16090612424916</row>
+		<row>80;-0.6535452229960759;0.2717249442350678</row>
+		<row>81;-2.015504003144049;-1.466595609609421</row>
+		<row>82;-0.5460023703881628;1.369498926098392</row>
+		<row>83;1.780563928657771;-0.5561077717554532</row>
+		<row>84;-0.3075916136381538;1.702194135650442</row>
+		<row>85;-0.1547947257002086;1.498697078587351</row>
+		<row>86;1.303742415157753;0.6320554934079635</row>
+		<row>87;-1.181764388388186;-0.2305935625535573</row>
+		<row>88;2.308783094049882;-1.337018738690495</row>
+		<row>89;-1.018003008552316;-1.721691340988149</row>
+		<row>90;-0.6939783829902438;-0.2824796542771053</row>
+		<row>91;-1.300271732894023;-0.3259289283173068</row>
+		<row>92;-1.777093246394041;-0.563576189513519</row>
+		<row>93;-0.3356642139960643;-0.425329864116568</row>
+		<row>94;0.3795680562539624;0.002431553995731701</row>
+		<row>95;0.2706291359077159;-2.092853221707922</row>
+		<row>96;0.4761464169639514;-1.319301111304479</row>
+		<row>97;-0.5960039545419213;-1.604768894188727</row>
+		<row>98;0.6460514133618819;0.466516026411312</row>
+		<row>99;1.509259696213988;-0.02020292254822263</row>
+		<row>100;0.169229899861864;0.5140308704870257</row>
+		<row>101;0.2425565355498054;1.197702778691658</row>
+		<row>102;-1.050896484246091;1.00046240203865</row>
+		<row>103;1.111908434963974;0.9936966405272848</row>
+		<row>104;0.6241224295660325;0.4752585217069812</row>
+		<row>105;1.473647411555683;0.8494810521281626</row>
+		<row>107;-0.01778320499605161;-1.122384672468204</row>
+		<row>108;-0.2390858532860753;-0.3212520030571496</row>
+		<row>109;-0.1191824410419036;1.484499419726743</row>
+		<row>110;1.303742415157753;-1.791822401403406</row>
+		<row>111;-1.896996658638213;-0.2306118227579683</row>
+		<row>112;0.4980754007597996;1.808739551391036</row>
+		<row>113;-1.113258628036107;-2.111458648625186</row>
+		<row>114;-1.044752867684029;1.568337318105737</row>
+		<row>115;-0.05821636499021959;0.7472886238309919</row>
+		<row>116;0.9358598220039828;0.2083961657399979</row>
+		<row>117;-1.198872496848171;0.06138908484296664</row>
+		<row>118;-0.1952278856943766;1.514816690619029</row>
+		<row>119;1.679164692611919;-0.08793946909994936</row>
+		<row>120;-0.3932054824502175;-0.2598086573243285</row>
+		<row>121;-1.192728880286111;-1.937194946537277</row>
+		<row>122;-0.2966271217402285;1.697822888002607</row>
+		<row>123;1.054367166509821;-0.1240116264041417</row>
+		<row>124;-0.9029204716440088;1.796954666598369</row>
+		<row>125;-1.039931992348166;0.1406048385750377</row>
+		<row>126;-1.448247745496105;0.01822722821067691</row>
+		<row>127;-1.278342749098175;0.5208148922028017</row>
+		<row>128;-0.2390858532860753;-0.1786709504211867</row>
+		<row>129;-0.1486511091381487;-0.4998869527928928</row>
+		<row>130;-1.538682489644032;-1.228948348413209</row>
+		<row>131;0.7255216656118844;-1.418720307308152</row>
+		<row>132;-0.00681871309812755;2.152608290511108</row>
+		<row>133;0.9063911539077389;-0.4927607330559724</row>
+		<row>134;-0.4446031343423108;-0.239317797644815</row>
+		<row>135;0.6570159052598072;-0.1081794317803745</row>
+		<row>136;-0.3870618658881577;0.3080662587427599</row>
+		<row>137;-0.9433536316381768;0.244682699634456</row>
+		<row>138;-0.8124857274960822;0.477671295774923</row>
+		<row>139;0.4871109088618755;0.3873002726792414</row>
+		<row>140;0.5200043845556489;1.657416003459404</row>
+		<row>141;-0.3466287058939871;-0.4209586164687341</row>
+		<row>142;-0.7049428748881679;-0.5632705119011967</row>
+		<row>143;1.950468925055701;0.0890609448726345</row>
+		<row>144;-0.08014534878607024;-1.240103617776819</row>
+		<row>145;0.4480738166060409;1.686092783823175</row>
+		<row>146;-0.9543181235361021;-0.1786892106255977</row>
+		<row>148;0.01028939536185763;-0.5632522516967852</row>
+		<row>149;0.7364861575098085;0.2878810766755688</row>
+		<row>150;1.679164692611919;-0.9434257849157267</row>
+		<row>151;0.7878838094019017;0.4099712696320182</row>
+		<row>152;0.00414577879979651;-0.7033840098559844</row>
+		<row>153;0.6570159052598072;-0.2507604844163374</row>
+		<row>154;-1.17079989649026;-0.377545862837355</row>
+		<row>155;1.043402674611896;0.4506838317875448</row>
+		<row>156;-1.601044633434049;0.7920484958176195</row>
+		<row>157;0.9639324223618934;0.9101096391473794</row>
+		<row>158;-0.3466287058939871;0.719689804618969</row>
+		<row>159;-0.5569668622860868;-1.90549403688092</row>
+		<row>160;1.383212667407757;-0.3976945244957231</row>
+		<row>161;-0.06918085688814492;2.89037566101827</row>
+		<row>162;0.7145571737139603;-0.1311195859366511</row>
+		<row>163;-0.0862889653481301;-1.522816428571981</row>
+		<row>164;-0.0862889653481301;-1.237654323300056</row>
+		<row>165;0.7084135571519005;1.297140234899741</row>
+		<row>166;1.383212667407757;0.03004863341216554</row>
+		<row>167;-1.459212237394029;-0.4051446820493774</row>
+		<row>168;0.06783066381601206;-0.5861924058530623</row>
+		<row>169;-0.2061923775923019;1.091444780358976</row>
+		<row>170;-0.2452294698481352;0.536683607235391</row>
+		<row>171;-0.6535452229960759;0.5568870495069935</row>
+		<row>172;-1.022823883888181;-0.2939588614574491</row>
+		<row>173;-0.1657592175981339;-0.3504853580323318</row>
+		<row>174;0.05072255535602688;-1.149696074272316</row>
+		<row>175;-1.141331228394018;-0.5318752798571615</row>
+		<row>176;0.418605148509797;-1.011198851876276</row>
+		<row>177;1.224272162907752;-1.047234488771646</row>
+		<row>178;1.514080571549854;-0.7350301388991087</row>
+		<row>179;-0.2390858532860753;0.1064911548507391</row>
+		<row>180;-0.7220509833481531;0.8693605565830304</row>
+		<row>181;-0.7159073667860932;1.00949231474223</row>
+		<row>182;-0.2342649779502124;-0.1805929035922574</row>
+		<row>183;1.303742415157753;-1.649241348767443</row>
+		<row>184;1.719597852606087;0.3236840767762608</row>
+		<row>185;-0.7110864914502303;0.152084045755382</row>
+		<row>186;-2.98011152204201;-0.2265462527224562</row>
+		<row>187;0.6679803971577299;0.3151924784796803</row>
+		<row>188;0.5665811611118781;0.7833607811351841</row>
+		<row>189;-1.351669384786116;1.405534562993761</row>
+		<row>190;-1.629117233791958;1.088402390861978</row>
+		<row>192;0.8269209016577364;-0.0333349256961378</row>
+		<row>193;-0.1486511091381487;-0.4998869527928928</row>
+		<row>194;-0.7330154752460784;-0.4094976694928008</row>
+		<row>195;-2.57179576889407;0.1809934629138304</row>
+		<row>196;0.1801943917597893;0.6522406754751536</row>
+		<row>197;-1.60718824999611;0.937078842930346</row>
+		<row>198;0.9529679304639693;-1.651978060652118</row>
+		<row>199;-0.8309899036944008;0.3424673598749693</row>
+		<row>200;0.00414577879979651;-1.558870325671762</row>
+		<row>201;0.8673540616519057;0.3782886201800719</row>
+		<row>202;0.8098127931977511;-0.5968385941153912</row>
+		<row>203;-1.119402244598168;-0.8257798804247566</row>
+		<row>204;-0.8919559797460835;0.08161078731897975</row>
+		<row>205;0.5665811611118781;-0.3572876399525189</row>
+		<row>206;0.9639324223618934;-0.3731198345762867</row>
+		<row>207;-1.749020646036131;0.2807183365298259</row>
+		<row>208;0.418605148509797;-0.7260367466043501</row>
+		<row>209;1.224272162907752;-1.474977646679534</row>
+		<row>210;-1.119402244598168;0.3148685406629465</row>
+		<row>211;0.6179788130039714;0.6202888688197079</row>
+		<row>212;0.804991917861887;-0.1671734830364314</row>
+		<row>213;-1.420175145138195;0.4347785963461326</row>
+		<row>214;0.5775456530098033;1.919637954575052</row>
+		<row>215;0.5775456530098033;-1.074564150780168</row>
+		<row>216;-0.313735230200215;0.1362518511316143</row>
+		<row>217;-0.1547947257002086;0.2154676048636849</row>
+		<row>218;1.133837418759825;0.4146299346877634</row>
+		<row>219;-1.022823883888181;-1.434607282545152</row>
+		<row>220;2.684205371504048;-0.3460410695668529</row>
+		<row>221;0.4124615319477359;-0.4384253468556606</row>
+		<row>222;-0.2500503451839994;-0.8872049659531668</row>
+		<row>223;-0.3185561055360779;0.8510790674824994</row>
+		<row>224;0.1801943917597893;1.365145938654968</row>
+		<row>225;-0.6754742067919239;-0.4324378236490779</row>
+		<row>226;2.177915189907785;-0.5719399663792204</row>
+		<row>227;-0.8638833793881743;-0.4999052129973043</row>
+		<row>228;-0.09725345724605543;1.048013766523185</row>
+		<row>229;-0.1486511091381487;0.3555993630228845</row>
+		<row>230;0.2021233755556374;1.071241338087374</row>
+		<row>231;0.9748969142598174;-2.231044766491638</row>
+		<row>232;-1.777093246394041;-0.4209951368775561</row>
+		<row>233;0.5994746368056515;1.197990196099569</row>
+		<row>234;-0.9029204716440088;1.084049403418555</row>
+		<row>235;-1.080365152342334;1.012210766422494</row>
+		<row>236;-1.629117233791958;0.09033502241023753</row>
+		<row>237;-0.00681871309812755;0.1564735536076274</row>
+		<row>238;-0.0862889653481301;0.4733183083314991</row>
+		<row>240;-0.7330154752460784;-0.2669166168568379</row>
+		<row>241;1.372248175509831;-1.106228540027703</row>
+		<row>242;0.1301928076060294;0.529593907907293</row>
+		<row>243;-0.3980263577860805;0.7401806642984824</row>
+		<row>244;-1.039931992348166;0.2831858912110006</row>
+		<row>245;-1.549646981541957;-0.5116718375855595</row>
+		<row>246;1.61065893225984;0.9374393011559023</row>
+		<row>247;1.015330074253987;-0.1084485889838743</row>
+		<row>248;-0.9823907238940114;-0.7378216313970167</row>
+		<row>249;-0.9214246478423287;-1.189870322020842</row>
+		<row>250;-0.4946047184960695;-0.9322887757565277</row>
+		<row>251;-0.7159073667860932;0.01142494629048979</row>
+		<row>252;-0.2561939617460605;0.2558927496113</row>
+		<row>253;-0.8638833793881743;-0.7850673182692302</row>
+		<row>254;-0.1657592175981339;-0.6356474633042576</row>
+		<row>255;0.0787951557139374;0.2649226623148802</row>
+		<row>256;-1.044752867684029;0.1425267917461084</row>
+		<row>257;-0.1657592175981339;1.788230431507112</row>
+		<row>258;-1.81752640638821;-0.8326186827537657</row>
+		<row>259;0.01028939536185763;-2.27422488332834</row>
+		<row>260;0.5275440688560448;-1.482373023619955</row>
+		<row>261;1.473647411555683;-1.859558947955132</row>
+		<row>262;0.08975964761186019;0.2605514146670463</row>
+		<row>263;1.196199562549841;0.532348879996379</row>
+		<row>264;-1.675694010348189;0.8218091920984947</row>
+		<row>265;-1.033788375786105;-1.145073929625392</row>
+		<row>266;-2.57179576889407;1.036479778729608</row>
+		<row>267;0.804991917861887;-0.8800787462162458</row>
+		<row>268;1.111908434963974;-1.857924412191973</row>
+		<row>269;-0.8124857274960822;-0.3778150200408543</row>
+		<row>270;0.15826540796394;1.231307381314674</row>
+		<row>271;0.4590383085039663;0.398492062451674</row>
+		<row>272;-0.1705800929339969;0.9346660688624049</row>
+		<row>273;-1.061860976144014;0.2919283865066694</row>
+		<row>274;1.44075393586191;1.432919005615518</row>
+		<row>275;-0.7439799671440025;-0.6902885271168921</row>
+		<row>276;-0.8858123631840237;-0.2060006124297093</row>
+		<row>277;-1.130366736496092;1.459888209398484</row>
+		<row>278;0.4295696404077211;0.5528214794714815</row>
+		<row>279;0.3795680562539624;-0.4253116039121569</row>
+		<row>280;-0.0472518730922968;-0.3977310449045451</row>
+		<row>282;0.8844621701118908;1.226954393871251</row>
+		<row>283;-1.398246161342346;0.140873995778538</row>
+		<row>284;1.281813431361905;1.068541146611521</row>
+		<row>285;0.7303425409477486;1.145816686968109</row>
+		<row>286;-0.3466287058939871;0.719689804618969</row>
+		<row>287;1.412681335503999;1.301529742751988</row>
+		<row>288;0.8954266620098161;1.650326304131305</row>
+		<row>289;-0.1547947257002086;-0.6400187109520925</row>
+		<row>290;-0.3075916136381538;-0.7216837591609268</row>
+		<row>291;-0.9823907238940114;0.8305699475985751</row>
+		<row>292;-0.9652826154340249;0.8237494054739763</row>
+		<row>293;-1.130366736496092;-0.1085033695971078</row>
+		<row>294;-0.06918085688814492;-0.9593127601527279</row>
+		<row>295;0.8673540616519057;-0.3346166429997426</row>
+		<row>296;-0.2561939617460605;-0.5995935662044772</row>
+		<row>297;1.015330074253987;-1.39167806270754</row>
+		<row>298;-0.1486511091381487;-0.4998869527928928</row>
+		<row>299;-1.091329644240259;1.016582014070329</row>
+		<row>300;-0.0862889653481301;0.1881562030595733</row>
+		<row>301;1.492151587754003;-1.581773959419216</row>
+		<row>302;0.3686035643560384;0.149383854279529</row>
+		<row>303;2.1608070814478;-0.7077004768905852</row>
+		<row>304;1.054367166509821;0.7314746894116356</row>
+		<row>305;2.087480445759858;-0.3933050166434772</row>
+		<row>306;0.804991917861887;1.258637043323197</row>
+		<row>307;-0.6254726226381666;1.401181575550338</row>
+		<row>308;1.043402674611896;-0.1196403787563068</row>
+		<row>309;-0.5679313541840109;-0.04756910496556817</row>
+		<row>310;0.4590383085039663;-1.455061621815844</row>
+		<row>311;-0.0862889653481301;-1.522816428571981</row>
+		<row>312;0.8783185535498284;-1.47963631173528</row>
+		<row>313;-0.4041699743481428;-1.396085830764197</row>
+		<row>314;-1.766128754496117;1.713349405014053</row>
+		<row>315;-0.06918085688814492;1.607146187294604</row>
+		<row>316;0.4076406566118729;-1.577151814772293</row>
+		<row>317;-0.00681871309812755;1.011959869423405</row>
+		<row>318;-0.5055692103939948;0.4978929982509361</row>
+		<row>319;1.383212667407757;1.170697054499869</row>
+		<row>320;-0.09725345724605543;0.6202706086152969</row>
+		<row>321;-1.459212237394029;-0.832887839957266</row>
+		<row>322;0.0787951557139374;-0.1628204955930085</row>
+		<row>323;-1.459212237394029;-0.5477257346853402</row>
+		<row>324;1.621623424157766;0.2201627903282531</row>
+		<row>325;0.08361603104980034;1.688811235503438</row>
+		<row>326;-0.4946047184960695;-0.3619645652126761</row>
+	</embeddedSource>
+	<sourceVariable categorical="false" creator="internal_aggregate" id="variable4" key="false" label="X Variable_1" shortLabel="Regression Standardized Predicted Value" source="source0" sourceName="V4" weight="false"/>
+	<sourceVariable categorical="false" creator="internal_aggregate" id="variable5" key="false" label="Y Axis" shortLabel="Regression Standardized Residual" source="source0" sourceName="V5" weight="false"/>
+	<sourceVariable categorical="false" creator="external_system" id="variable6" key="false" label="Case Number" source="source0" sourceName="$CASENUM" weight="false"/>
+	<!--  Structure  -->
+	<graph cellStyle="facetLabel_data_1s" id="frame_data_1" style="frame_data_1s">
+		<location method="fixed" part="left" value="1%"/>
+		<location method="attach" part="top" target="frame_title_2"/>
+		<location method="fixed" part="bottom" value="99%"/>
+		<location method="fixed" part="right" value="99%"/>
+		<coordinates id="coordinates_270">
+			<dimension domain="variable4" id="dimension_271" lowerMargin="5%" upperMargin="5%">
+				<axis combineAxisLabels="true" id="axis_axisx_1" repeat="never" style="axis_axisx_1s">
+					<label id="label_axisx_1" style="style_277" textFrameStyle="style_275"><text id="text_274">Regression Standardized Predicted Value</text></label>
+					<majorTicks id="majorTicks_279" markStyle="majorTicks_axis_axisx_1markStyle" stagger="false" style="style_282" tickFrameStyle="style_280"/>
+				</axis>
+			</dimension>
+			<dimension domain="variable5" id="dimension_284" lowerMargin="5%" upperMargin="5%">
+				<axis combineAxisLabels="true" id="axis_axisy_1" repeat="never" style="axis_axisy_1s">
+					<label id="label_axisy_1" style="style_290" textFrameStyle="style_288"><text id="text_287">Regression Standardized Residual</text></label>
+					<majorTicks id="majorTicks_292" markStyle="majorTicks_axis_axisy_1markStyle" stagger="false" style="style_295" tickFrameStyle="style_293">
+						<gridline style="style1"/>
+					</majorTicks>
+				</axis>
+			</dimension>
+		</coordinates>
+		<facetLayout id="facetLayout_297" topDown="true"/>
+		<point dot="false" id="element_point_1" name="element_point_1" showCollidingLabels="true" style="element_point_1s">
+			<x variable="variable4"/>
+			<y variable="variable5"/>
+		</point>
+	</graph>
+	<labelFrame id="frame_title_1" style="frame_title_1s">
+		<location method="fixed" part="top" value="1%"/>
+		<location method="sizeToContent" part="height"/>
+		<label id="label_title_1" style="style_304" textFrameStyle="style_302"><text>Scatterplot</text></label>
+	</labelFrame>
+	<labelFrame id="frame_title_2" style="frame_title_2s">
+		<location method="sizeToContent" part="height"/>
+		<location method="attach" part="top" target="frame_title_1"/>
+		<label id="label_title_2" style="style_311" textFrameStyle="style_309"><text>Dependent Variable: 焦虑总分</text></label>
+	</labelFrame>
+	<!--  Styles  -->
+	<style font-family="SansSerif" font-size="8pt;6pt;" id="c-o-n-t-a-i-n-er" pattern="0" stroke-linecap="butt" text-fit="true">
+		<style color="white" color2="transparent" id="frame_graph_1s"/>
+		<style color="white" color2="transparent" id="frame_data_1s"/>
+		<style color="white" color2="transparent" id="facetLabel_data_1s"/>
+		<style color="transparent" color2="transparent" id="frame_title_1s"/>
+		<style id="label_title_1s"/>
+		<style color="transparent" color2="transparent" id="frame_title_2s"/>
+		<style id="label_title_2s"/>
+		<style color="black" id="axis_axisx_1s" stroke-width="0.5pt"/>
+		<style id="axis_axisx_1baselineStyle"/>
+		<style color="#AEAEAE" id="majorTicks_axis_axisx_1markStyle" stroke-width="1pt" visible="false"/>
+		<style id="majorTicks_axis_axisx_1tickLabelStyle"/>
+		<style color="black" id="axis_axisy_1s" stroke-width="0.5pt"/>
+		<style id="axis_axisy_1baselineStyle"/>
+		<style color="#AEAEAE" id="majorTicks_axis_axisy_1markStyle" stroke-width="1pt" visible="false"/>
+		<style id="majorTicks_axis_axisy_1tickLabelStyle"/>
+		<style color="#1192E8" color2="black" id="element_point_1s" size="5pt" symbol="circle"/>
+		<style id="label_axisx_1s"/>
+		<style id="label_axisy_1s"/>
+		<style id="style_275" visible="false"/>
+		<style color="black" color2="transparent" font-size="12pt;8pt" font-weight="bold" id="style_277" margin="6px" padding="1px"/>
+		<style id="style_280" visible="false"/>
+		<style color="black" font-size="8pt;8pt;" id="style_282" margin="5px"/>
+		<style id="style_288" visible="false"/>
+		<style color="black" color2="transparent" font-size="12pt;8pt" font-weight="bold" id="style_290" margin="6px" padding="1px"/>
+		<style id="style_293" visible="false"/>
+		<style color="black" font-size="8pt;8pt;" id="style_295" margin="5px"/>
+		<style color="transparent" color2="transparent" id="style_302"/>
+		<style color="black" color2="transparent" font-size="12pt;8pt;" font-weight="bold" id="style_304" margin="3px" padding="2px"/>
+		<style color="transparent" color2="transparent" id="style_309"/>
+		<style color="black" color2="transparent" font-size="12pt;8pt;" font-weight="bold" id="style_311" margin="3px" padding="2px"/>
+		<style color="#AEAEAE" id="style1"/>
+	</style>
+	<!--  Style Cycles  -->
+	<styleCycle id="styleCycleDefault">
+		<cycle id="cycle_263">
+			<style id="style_styleCycleDefault" labelInside="preferred"/>
+		</cycle>
+	</styleCycle>
+	<styleCycle id="styleCycleRepository">
+		<cycle>
+			<style color="#1192E8"/>
+			<style color="#005D5D"/>
+			<style color="#9F1853"/>
+			<style color="#FA4D56"/>
+			<style color="#570408"/>
+			<style color="#198038"/>
+			<style color="#002D9C"/>
+			<style color="#EE538B"/>
+			<style color="#B28600"/>
+			<style color="#009D9A"/>
+			<style color="#012749"/>
+			<style color="#8A3800"/>
+			<style color="#A56EFF"/>
+			<style color="#ECE6D0"/>
+			<style color="#454647"/>
+			<style color="#5CCA88"/>
+			<style color="#D05334"/>
+			<style color="#CC7FE4"/>
+			<style color="#E1BC1D"/>
+			<style color="#ED4B4B"/>
+			<style color="#1CCDCD"/>
+			<style color="#5C7148"/>
+			<style color="#E18B0E"/>
+			<style color="#092672"/>
+			<style color="#5A645E"/>
+			<style color="#9B0000"/>
+			<style color="#CFACE3"/>
+			<style color="#969191"/>
+			<style color="#3FEB7C"/>
+			<style color="#6929C4"/>
+		</cycle>
+		<cycle>
+			<style pattern="26"/>
+			<style pattern="1"/>
+			<style pattern="12"/>
+			<style pattern="3"/>
+			<style pattern="29"/>
+			<style pattern="6"/>
+			<style pattern="14"/>
+			<style pattern="7"/>
+			<style pattern="18"/>
+			<style pattern="17"/>
+			<style pattern="22"/>
+			<style pattern="9"/>
+			<style pattern="20"/>
+			<style pattern="10"/>
+			<style pattern="21"/>
+			<style pattern="27"/>
+			<style pattern="19"/>
+			<style pattern="23"/>
+			<style pattern="13"/>
+			<style pattern="4"/>
+			<style pattern="25"/>
+			<style pattern="28"/>
+			<style pattern="5"/>
+			<style pattern="15"/>
+			<style pattern="2"/>
+			<style pattern="24"/>
+			<style pattern="11"/>
+			<style pattern="16"/>
+			<style pattern="8"/>
+		</cycle>
+		<cycle>
+			<style size="5pt" symbol="circle"/>
+			<style size="5pt" symbol="square"/>
+			<style size="5pt" symbol="cross"/>
+			<style glyph-sides="3" size="5pt" symbol="polygon"/>
+			<style size="5pt" symbol="plus"/>
+			<style glyph-angle="90" glyph-aspect="0.5" size="5pt" symbol="circle"/>
+			<style glyph-angle="45" size="5pt" symbol="square"/>
+			<style glyph-sides="5" size="5pt" symbol="flower"/>
+			<style size="5pt" symbol="bowtie"/>
+			<style glyph-angle="90" glyph-aspect="0.5" size="5pt" symbol="square"/>
+			<style glyph-angle="180" glyph-sides="3" size="5pt" symbol="polygon"/>
+			<style glyph-aspect="0.5" size="5pt" symbol="circle"/>
+			<style glyph-sides="5" size="5pt" symbol="polygon"/>
+			<style glyph-sides="8" size="5pt" symbol="star"/>
+			<style glyph-aspect="0.5" size="5pt" symbol="square"/>
+			<style glyph-sides="3" size="5pt" symbol="flower"/>
+			<style glyph-angle="90" size="5pt" symbol="bowtie"/>
+			<style glyph-angle="90" size="5pt" symbol="line"/>
+			<style glyph-angle="90" glyph-aspect="0.5" glyph-sides="4" size="5pt" symbol="polygon"/>
+			<style size="5pt" symbol="line"/>
+			<style glyph-angle="270" glyph-sides="3" size="5pt" symbol="polygon"/>
+			<style size="5pt" symbol="arrow"/>
+			<style glyph-angle="90" glyph-sides="3" size="5pt" symbol="polygon"/>
+		</cycle>
+		<cycle>
+			<style/>
+			<style stroke-dasharray="12pt,2pt,2pt,10pt,2pt,2pt"/>
+			<style stroke-dasharray="8pt,8pt"/>
+			<style stroke-dasharray="10pt,2pt,2pt,2pt"/>
+			<style stroke-dasharray="3pt,6pt"/>
+			<style stroke-dasharray="12pt,2pt,2pt,2pt,2pt,2pt,2pt,2pt"/>
+			<style stroke-dasharray="6pt,3pt,6pt"/>
+			<style stroke-dasharray="8pt,1pt,8pt,7pt,2pt,7pt"/>
+			<style stroke-dasharray="6pt,2pt,3pt,5pt,2pt,2pt"/>
+			<style stroke-dasharray="15pt,2pt,6pt,2pt"/>
+			<style stroke-dasharray="5pt,5pt"/>
+			<style stroke-dasharray="8pt,2pt,4pt,2pt"/>
+			<style stroke-dasharray="3pt,2pt"/>
+			<style stroke-dasharray="12pt,5pt,3pt,5pt"/>
+			<style stroke-dasharray="6pt,3pt,3pt,3pt"/>
+			<style stroke-dasharray="12pt,3pt"/>
+		</cycle>
+	</styleCycle>
+</visualization></chart></chartTitle></heading></command><textBlock text="Log"><line>OMSEND TAG=['statside'].</line></textBlock></outputTree>

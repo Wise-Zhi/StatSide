@@ -1,0 +1,1176 @@
+"""自己画的终端：样子和手感照着 Claude Code 的终端，是一个普通的独立窗口，位置大小由用户定。
+
+只管显示和打字，不懂 SPSS，也不懂 AI。界面整个跑在自己的线程里，别的线程随时可以调下面这些方法，不会被卡住。
+
+    t = Terminal(); t.on_menu(f); t.open(rect)
+    t.show(log, busy="正在想")          # 每次都给整份聊天，自己算出哪些是新的
+    q = t.take()                        # 用户按了回车的话，没有就是 None
+"""
+
+from __future__ import annotations
+
+import ctypes
+import gc
+import queue
+import re
+import threading
+import time
+import unicodedata
+from collections import deque
+from ctypes import wintypes
+from typing import NamedTuple
+
+from . import connect, dock
+from .display import prompt, units
+from .lang import L
+
+SPEED, CAP = 60.0, 8.0          # 每秒出几个字；再长的话也大约这么多秒出完，越往后越快
+CODE = "\x01"                   # 以它开头的一行是 SPSS 语法
+GLYPHS = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"          # 转圈的符号
+LONG = 800                      # 粘贴的字比这多，输入框里只放一个占位，发送时换回来
+MOST = 8                        # 输入框最多长到几行，菜单最多列几条
+KEEP = 400                      # 屏幕上最多留多少条
+LATIN, CHINESE = ("Cascadia Mono", "Consolas", "Courier New"), ("Microsoft YaHei", "DengXian", "NSimSun")
+START = (820, 600)              # 没给位置时开多大（100% 缩放下的像素），放在屏幕中间
+SIZE = 14                       # 100% 缩放下英文字的像素
+
+THEMES = {
+    "dark": dict(bg="#191B1F", fg="#E6E9ED", dim="#A6AFBA", rule="#636E7C", band="#233449", said="#F4F8FF", accent="#90C5FF", pick="#BBC6FF", select="#244F75", thumb="#535E6C",
+                 ask="#90C5FF", answer="#77DFC5", metric="#F6CA87", block="#23282F", command="#92C7FF", sub="#69D8C0", key="#F2C583", text="#B5D89F", note="#AAB3BF"),
+    "light": dict(bg="#FFFFFF", fg="#21262C", dim="#536171", rule="#87929F", band="#E4EFFB", said="#12233A", accent="#0957A8", pick="#4639A7", select="#ACD1F7", thumb="#9EACB8",
+                  ask="#064B97", answer="#006451", metric="#874808", block="#F2F5F8", command="#732789", sub="#006653", key="#914508", text="#2F692F", note="#546272"),
+}
+
+u32, imm = ctypes.WinDLL("user32", use_last_error=True), ctypes.WinDLL("imm32")
+u32.GetFocus.restype = wintypes.HWND
+u32.SetForegroundWindow.argtypes = [wintypes.HWND]
+u32.MonitorFromRect.argtypes, u32.MonitorFromRect.restype = [ctypes.POINTER(wintypes.RECT), wintypes.DWORD], wintypes.HMONITOR
+imm.ImmGetContext.argtypes, imm.ImmGetContext.restype = [wintypes.HWND], ctypes.c_void_p
+imm.ImmReleaseContext.argtypes = [wintypes.HWND, ctypes.c_void_p]
+imm.ImmGetCompositionStringW.argtypes = [ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+imm.ImmSetCompositionFontW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+
+
+class Gone(RuntimeError):
+    """窗口已经没了。"""
+
+
+# ---------- 一行字怎么断、怎么上色（不碰界面，好测） ----------
+
+def wide(c: str) -> bool:
+    return unicodedata.east_asian_width(c) in "WF"
+
+
+def chinese(text: str) -> list[bool]:
+    """每个字用不用中文字体。引号、省略号跟着旁边的字走。"""
+    out = [wide(c) for c in text]
+    for i, c in enumerate(text):
+        if c in "“”‘’…—·":
+            out[i] = any(0 <= j < len(text) and wide(text[j]) for j in (i - 1, i + 1))
+    return out
+
+
+NO_START = set("，。、；：？！）】》”’…,.;:?!)]}%")  # 不能在一行开头
+NO_END = set("（【《“‘([{")                            # 不能在一行末尾
+
+
+def sizes(text: str, width) -> list[int]:
+    """每个字占多宽。引号跟着旁边的字变宽，单独拿出来量会量窄。"""
+    han = width("中")
+    return [width("中" + c) - han if zh and not wide(c) else width(c) for c, zh in zip(text, chinese(text))]
+
+
+def fold(text: str, room: int, first: int, rest: int, width) -> list[str]:
+    """按像素断行。中文随处可断，英文在空格处断；标点不落在行首。first、rest 是第一行和后面各行已经占掉的宽。"""
+    size = sizes(text, width)
+    lines, line, used = [], [], first  # line 里是（字，宽）
+    text_of = lambda some: "".join(x for x, _ in some)
+    for m in re.finditer(units(text) + r"|\s+|[^\s\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]+|.", text):
+        word, w = m[0], sum(size[m.start():m.end()])
+        if used + w <= room:
+            line.append((word, w))
+            used += w
+            continue
+        if word.isspace():  # 行末的空格不带到下一行
+            if line:
+                lines.append(text_of(line))
+                line, used = [], rest
+            continue
+        carry: list[tuple[str, int]] = []
+        while len(line) > 1 and len(carry) < 3 and not line[-1][0].isspace() and ((carry or [(word, w)])[0][0][0] in NO_START or line[-1][0][-1] in NO_END):
+            carry.insert(0, line.pop())
+        if text_of(line).strip():
+            lines.append(text_of(line).rstrip())
+            line, used = carry, rest + sum(n for _, n in carry)
+        if used + w <= room:
+            line.append((word, w))
+            used += w
+            continue
+        for c, n in zip(word, size[m.start():m.end()]):  # 比一整行还长的网址、路径：硬断
+            if used + n > room and line:
+                lines.append(text_of(line))
+                line, used = [], rest
+            line.append((c, n))
+            used += n
+    return [*lines, text_of(line)]
+
+
+COMMAND = re.compile(r"\s*([A-Z][A-Z-]*(?![\w.])(?:\s+(?!(?:BY|TO|WITH|ALL|INTO|AND|OR)\b)[A-Z][A-Z-]+(?!\w)(?!\s*=))?(?:\s+(?:COPY|ACTIVATE|CLOSE|NAME)\b)?)", re.I)
+TOKEN = re.compile(r"(?P<text>'[^']*'?|\"[^\"]*\"?)|(?P<note>/\*.*?(?:\*/|$))|(?P<sub>/\s*[A-Za-z][\w-]*)|(?P<key>\b[A-Z][A-Z-]{1,}\b(?!\d)(?!\w))")
+
+
+def colours(line: str, start: bool) -> list[str]:
+    """SPSS 语法一行里每个字的颜色。start：这一行是不是一条命令的开头。"""
+    out = ["fg"] * len(line)
+    if start and line.lstrip().startswith("*"):
+        return ["note"] * len(line)
+    at = 0
+    m = COMMAND.match(line) if start else None
+    if m and m[1] == m[1].upper():
+        out[m.start(1):m.end(1)] = ["command"] * (m.end(1) - m.start(1))
+        at = m.end(1)
+    for m in TOKEN.finditer(line, at):
+        out[m.start():m.end()] = [m.lastgroup] * (m.end() - m.start())
+    return out
+
+
+HANG = re.compile(r"\s*(?:(?:\d{1,2}[.、)]?|[·•⎿❯-])\s+)?")
+
+
+class Para(NamedTuple):
+    """屏幕上的一段。kind：said 用户的话，text AI 的话，code 语法，gap 空行。"""
+    kind: str
+    lead: str       # 第一行前面的符号
+    text: str
+    start: bool = False
+    end: str = ""   # 语法块的第一行 a、最后一行 z，上下多留一点
+
+    def draw(self, room: int, width, cell: int) -> list[tuple[str, tuple]]:
+        """拆成（字，标签）。自动换的行打上 soft，复制时去掉。"""
+        base = {"said": ("band", "said"), "code": ("block",)}.get(self.kind, ())
+        mark = {"text": "answer", "said": "ask"}.get(self.kind, "dim")
+        out = [(c, (*base, mark, *(("zh",) if wide(c) else ()))) for c in self.lead]
+        text = self.text
+        ink = colours(text, self.start) if self.kind == "code" else ["fg"] * len(text) if self.kind == "text" else ["said"] * len(text)
+        if self.kind == "text" and text.lstrip().startswith("⎿"):
+            ink[text.index("⎿")] = "dim"
+        if self.kind == "text" and text.lstrip().startswith("└ "):
+            ink = ["metric"] * len(text)
+        if self.kind == "text" and re.match(r"\s*(?:已做 \d+ 项检验|\d+ tests so far) ·", text):
+            ink = ["dim"] * len(text)
+        head = len(HANG.match(text)[0]) if self.kind != "code" else len(text) - len(text.lstrip()) + 2
+        lead_cells = sum(2 if wide(c) else 1 for c in self.lead)
+        pad = " " * (min(lead_cells + head, max(2, room // cell // 2)))
+        i, zh = 0, chinese(text)
+        first = lead_cells * cell
+        # 开头的缩进不参与断行
+        lines = fold(text[head:] if self.kind != "code" else text.lstrip(), room, first + width(text[:head] if self.kind != "code" else text[:len(text) - len(text.lstrip())]), len(pad) * cell, width)
+        lines[0] = (text[:head] if self.kind != "code" else text[:len(text) - len(text.lstrip())]) + lines[0]
+        for n, line in enumerate(lines):
+            if n:
+                while i < len(text) and text[i].isspace() and not line.startswith(text[i]):  # 断行时去掉的空格
+                    out.append((text[i], (*base, "hid")))
+                    i += 1
+                out += [("\n", (*base, "zh", "soft")), *((" ", (*base, "soft")) for _ in pad)]
+            for c in line:
+                out.append((c, (*base, ink[i], *(("zh",) if zh[i] else ()))))
+                i += 1
+        end = tuple(f"pad{x}" for x in self.end)
+        return [(c, (*t, *end)) for c, t in out] + [("\n", (*base, "zh", *end))]
+
+
+OPTION = re.compile(r"\s{1,8}(\d{1,2})(?:[.、)]\s*|\s+)\S")
+HINT = re.compile(r"\besc\b|\b1\s*[-–]\s*\d", re.I)
+
+
+def choices(all_: list[Para]) -> list[tuple[int, str]]:
+    """最后一段话是不是以带编号的选项结尾：每个选项在第几段、编号是什么。"""
+    out: list[tuple[int, str]] = []
+    for i in range(len(all_) - 1, -1, -1):
+        p = all_[i]
+        if p.kind == "gap":
+            continue
+        m = OPTION.match(p.lead + p.text) if p.kind == "text" else None
+        if m:
+            out.insert(0, (i, m[1]))
+        elif p.kind != "text" or not (p.text.startswith("  ") or (not out and HINT.search(p.text))):
+            break  # 选项下面缩进的是说明，最后可以有一行按键提示
+    return out if len(out) > 1 and [int(n) for _, n in out] == list(range(1, len(out) + 1)) else []
+
+
+def paras(entries) -> list[Para]:
+    out: list[Para] = []
+    for who, lines in entries:
+        if out:
+            out.append(Para("gap", "", ""))
+        if who == "我":
+            for i, x in enumerate("\n".join(lines).split("\n")):
+                out.append(Para("said", "      " if i else prompt(True), x))
+            continue
+        start, first = True, who == "AI"
+        for i, x in enumerate(lines):
+            if x.startswith(CODE):
+                x = x[1:].rstrip()
+                before, after = i and lines[i - 1].startswith(CODE), i + 1 < len(lines) and lines[i + 1].startswith(CODE)
+                if not before:
+                    start = True
+                    if first:
+                        out.append(Para("text", prompt(False), L("SPSS 语法", "SPSS syntax")))
+                        first = False
+                    if out[-1].kind != "gap":
+                        out.append(Para("gap", "", ""))
+                out.append(Para("code", "  ", x, start, ("" if before else "a") + ("" if after else "z")))
+                start = not x.strip() or x.endswith(".") or (start and x.lstrip().startswith("*") and x.endswith("."))
+                if not after and i + 1 < len(lines) and lines[i + 1].strip() and not lines[i + 1].lstrip().startswith("⎿"):
+                    out.append(Para("gap", "", ""))
+                continue
+            for y in x.split("\n"):
+                if not y.strip():
+                    if out and out[-1].kind != "gap" and not first:
+                        out.append(Para("gap", "", ""))
+                    continue
+                y = y.lstrip() if y.lstrip().startswith("⎿") else y[2:] if y.startswith("  ") else y  # 左边两格我们自己留
+                # 统计量与结论左边对齐，分支线仍留在提示符一侧。
+                lead = "    " if y.startswith("└ ") else "      " if re.match(r"(?:已做 \d+ 项检验|\d+ tests so far) ·", y) else "  "
+                out.append(Para("text", prompt(False) if first else lead, y.rstrip()))
+                first = False
+        while out and out[-1].kind == "gap":
+            out.pop()
+    return out
+
+
+def joined(old: list, new: list) -> tuple[list, bool]:
+    """新的一份聊天接在屏幕上已有的后面。返回（现在该显示的，是不是换了一份聊天）。前面太旧被去掉的，屏幕上还留着。"""
+    if not old or new[:1] == old[:1]:
+        return new, not old and len(new) > 1
+    for k in range(1, len(old)):
+        n = len(old) - k
+        if new and old[k] == new[0] and old[k:][:len(new)] == new[:n]:
+            return (old[:k] + new)[-KEEP:], False
+    return new, True
+
+
+class Pace:
+    """出字的快慢：先匀速，字多就慢慢加快。"""
+
+    def __init__(self):
+        self.v0, self.v1, self.at, self.owed = SPEED, SPEED, 0.0, 0.0
+
+    def more(self, n: int, now: float, fresh: bool) -> None:
+        v = SPEED if fresh else self.speed(now)
+        self.v0, self.v1, self.at = v, max(SPEED, 2 * n / CAP - v), now
+        if fresh:
+            self.owed = 0.0
+
+    def speed(self, now: float) -> float:
+        return self.v0 + (self.v1 - self.v0) * min(1.0, max(0.0, (now - self.at) / CAP))
+
+    def due(self, now: float, dt: float) -> int:
+        self.owed += self.speed(now) * min(dt, 0.25)
+        n = int(self.owed)
+        self.owed -= n
+        return n
+
+
+# ---------- 窗口 ----------
+
+class Terminal:
+    def __init__(self, title: str = "AI Assistant", theme: str = "dark", size: int = SIZE):
+        self.title, self.theme, self.size = title, theme, size
+        self.jobs: queue.SimpleQueue = queue.SimpleQueue()
+        self.lock = threading.Lock()
+        self.sent: deque = deque()      # 用户发了、还没被取走的
+        self.taken: list[str] = []      # 取走了、还没出现在聊天里的
+        self.box, self.busy, self.esc = "", "", False
+        self.sensitive = False  # 正在输入密钥，连格式不正确的输入也不能记到历史
+        self.error: BaseException | None = None
+        self.thread: threading.Thread | None = None
+        self.ready, self.still = threading.Event(), threading.Event()
+        self.still.set()
+        self.closed = False
+        self.hwnd = 0
+        self.menu_of = self.switch = None
+        self.label = ""
+        self.place: tuple | None = None
+
+    # ---------- 给别的线程调的 ----------
+
+    def open(self, rect: tuple | None = None, focus: bool = True) -> None:
+        """rect：左、上、宽、高，屏幕上的真实像素，连边框；None 就开在屏幕中间。focus=False 是测试用的：不抢焦点，没有标题栏，不进任务栏。"""
+        if self.alive():
+            return self.front()
+        self.closed, self.error = False, None
+        self.ready.clear()
+        self.thread = threading.Thread(target=self._life, args=(rect, focus), name="terminal", daemon=True)
+        self.thread.start()
+        if not self.ready.wait(15) or self.error:
+            raise Gone(f"terminal did not open: {self.error!r}")
+
+    def close(self) -> None:
+        if self.thread and self.thread.is_alive():
+            self.jobs.put(lambda ui: ui.quit())
+            if threading.current_thread() is not self.thread:
+                self.thread.join(5)
+        self.closed = True
+
+    def alive(self) -> bool:
+        return bool(self.thread and self.thread.is_alive() and self.ready.is_set() and not self.closed)
+
+    def rect(self) -> tuple | None:
+        """现在的位置（最小化、最大化时是之前的），关了以后也还问得到。"""
+        return self.place
+
+    def front(self) -> None:
+        self._do(lambda ui: ui.front())
+
+    def show(self, entries, busy: str = "", early=None, menu=(), status: str = "", typing: str | None = None) -> None:
+        got = [(who, tuple(lines)) for who, lines in entries]
+        early = tuple(early or ())
+        self._check()
+        if busy and not self.busy:
+            self.esc = False
+        self.busy = busy
+        self.still.clear()
+        self._do(lambda ui: ui.show(got, busy, early, tuple(menu), status, typing))
+
+    def take(self) -> str | None:
+        with self.lock:
+            if not self.sent:
+                return None
+            q = self.sent.popleft()
+            self.taken.append(self.visible(q))
+            return q
+
+    def visible(self, q: str) -> str:
+        return "[API Key]" if self.sensitive or connect.contains_key(q) else q
+
+    def typed(self) -> str:
+        return self.box
+
+    def stopped(self) -> bool:
+        return self.esc
+
+    def wait_shown(self, timeout: float = 30) -> bool:
+        end = time.monotonic() + timeout
+        while self.alive() and time.monotonic() < end:
+            if self.still.wait(0.1):
+                return True
+        return self.still.is_set()
+
+    def on_menu(self, callback) -> None:
+        self.menu_of = callback
+
+    def on_switch(self, callback, label: str = "") -> None:
+        self.switch, self.label = callback, label
+        if self.alive():
+            self._do(lambda ui: ui.layout())
+
+    def _check(self) -> None:
+        if not self.alive():
+            raise Gone(f"terminal is closed: {self.error!r}" if self.error else "terminal is closed")
+
+    def _do(self, f) -> None:
+        self._check()
+        self.jobs.put(f)
+
+    # ---------- 界面线程 ----------
+
+    def _life(self, rect, focus) -> None:
+        ui = None
+        try:
+            u32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))  # 只管这个线程，高分屏上字才清楚
+        except AttributeError:
+            pass
+        try:
+            while not self.jobs.empty():
+                self.jobs.get()
+            ui = _Window(self, rect, focus)
+            self.ready.set()
+            ui.root.mainloop()
+        except BaseException as e:
+            self.error = e.with_traceback(None)  # 带着现场的话，Tk 的东西会被别的线程收走
+        finally:
+            self.closed = True
+            if ui:
+                ui.drop()
+            ui = None
+            gc.collect()  # Tk 的东西必须在自己的线程里收走，不然退出时会崩
+            self.still.set()
+            self.ready.set()
+
+class _Window:
+    """只在界面线程里用。"""
+
+    def __init__(self, t: Terminal, rect, focus):
+        import tkinter as tk
+        from tkinter import font
+        self.t, self.tk, self.fonts = t, tk, font
+        self.root = r = tk.Tk(className="statside")
+        r.withdraw()
+        r.title(t.title)
+        self.icon = tk.PhotoImage(master=r, width=32, height=32)  # 深色方块里一个 ❯
+        self.icon.put("#1e1e1e", to=(0, 0, 32, 32))
+        for i in range(8):
+            self.icon.put("#7cb7ff", to=(10 + i, 8 + i, 15 + i, 9 + i))
+            self.icon.put("#7cb7ff", to=(10 + i, 23 - i, 15 + i, 24 - i))
+        r.iconphoto(True, self.icon)
+        r.report_callback_exception = self.broke
+        self.dpi, self.scale = 0, 1.0
+        self.c = THEMES[t.theme]
+        r.configure(bg=self.c["bg"])
+        self.entries: list = []         # 已经定下来的聊天
+        self.all: list[Para] = []       # 该显示的全部段落
+        self.flat: list[list] = []      # 每段拆好的字
+        self.rows: list[int] = []       # 每段几行
+        self.at_para, self.at_char = 0, 0
+        self.slow: set[int] = set()     # 要一个字一个字出的段
+        self.stick, self.pace, self.then = True, Pace(), time.monotonic()
+        self.busy, self.since = "", 0.0
+        self.status, self.under = "", ()
+        self.menu: list[tuple[str, str]] = []
+        self.chosen, self.shut, self.asked = 0, "", ""
+        self.past: list[str] = []
+        self.pasted: dict[str, str] = {}  # 占位 → 原文
+        self.back, self.draft = 0, ""
+        self.room, self.sized, self.last = 0, None, None
+        self.high, self.overflow = 1, False
+        self.options: list[tuple[int, str]] = []  # 最后一段话里带编号的选项：（第几段，编号）
+        self.picked = -1
+        self.widths: dict = {}
+        self.answers: queue.SimpleQueue = queue.SimpleQueue()
+
+        self.clip = tk.Frame(r, bd=0)  # 聊天最后总有一个空行，用它遮掉
+        self.view = tk.Text(self.clip, bd=0, highlightthickness=0, padx=0, pady=0, wrap="none", cursor="arrow", takefocus=0, exportselection=False, undo=False, state="disabled")
+        self.inp = tk.Text(r, bd=0, highlightthickness=0, padx=0, pady=0, wrap="char", exportselection=False, undo=True, maxundo=200, height=1)
+        self.mark = tk.Label(r, text="❯", bd=0, padx=0, pady=0, anchor="nw")
+        self.lines = [tk.Frame(r, bd=0), tk.Frame(r, bd=0)]
+        self.glyph = tk.Label(r, bd=0, padx=0, pady=0, anchor="w")
+        small = lambda: tk.Text(r, bd=0, highlightthickness=0, padx=0, pady=0, wrap="none", takefocus=0, state="disabled", cursor="arrow", height=1)
+        self.work, self.wait, self.foot, self.link = small(), small(), small(), small()
+        self.link.configure(cursor="hand2")
+        self.said = ""
+        self.bar = tk.Frame(r, bd=0, cursor="arrow")
+        self.keys()
+        if rect and focus and not u32.MonitorFromRect(ctypes.byref(wintypes.RECT(rect[0], rect[1], rect[0] + rect[2], rect[1] + rect[3])), 0):
+            rect = None  # 上次在另一块屏幕上，现在拔掉了
+        if not rect:
+            a = dock.work_area(dock.user32.GetForegroundWindow() or 0)
+            k = u32.GetDpiForSystem() / 96
+            w, h = min(round(START[0] * k), a.right - a.left), min(round(START[1] * k), a.bottom - a.top)
+            rect = ((a.left + a.right - w) // 2, (a.top + a.bottom - h) // 2, w, h)
+        x, y, w, h = rect
+        r.overrideredirect(not focus)
+        r.geometry(f"{w}x{h}+{x}+{y}")
+        r.update_idletasks()
+        t.hwnd = int(r.wm_frame(), 16)
+        if not focus:  # 工具窗口，不激活
+            u32.SetWindowLongW(wintypes.HWND(t.hwnd), -20, u32.GetWindowLongW(wintypes.HWND(t.hwnd), -20) | 0x08000080)
+        dock.dwmapi.DwmSetWindowAttribute(wintypes.HWND(t.hwnd), 20, ctypes.byref(ctypes.c_int(t.theme == "dark")), 4)  # 标题栏也用深色
+        self.dress(u32.GetDpiForWindow(wintypes.HWND(t.hwnd)))
+        r.minsize(round(300 * self.scale), round(220 * self.scale))
+        r.protocol("WM_DELETE_WINDOW", self.quit)
+        r.deiconify()
+        r.update_idletasks()
+        dock.user32.SetWindowPos(t.hwnd, None, x, y, w, h, dock.SWP_NOZORDER | dock.SWP_NOACTIVATE)
+        r.update_idletasks()
+        self.look()
+        if t.box:  # 关掉再打开，没发的话还在
+            self.fill(t.box)
+        if focus:
+            self.front()
+        self.beat()
+
+    # ---------- 样子 ----------
+
+    def dress(self, dpi: int) -> None:
+        """按屏幕缩放定字号。中文字正好是英文的两倍宽，才能上下对齐。"""
+        self.dpi, self.scale = dpi or 96, (dpi or 96) / 96
+        have = set(self.fonts.families(self.root))
+        first = lambda names: next((n for n in names if n in have), names[-1])
+        self.en = self.fonts.Font(self.root, family=first(LATIN), size=-round(self.t.size * self.scale))
+        self.cell = self.en.measure("0")
+        self.zh = self.fonts.Font(self.root, family=first(CHINESE), size=-2 * self.cell)
+        self.tall = max(self.zh.metrics("linespace"), self.en.metrics("linespace"))
+        self.widths.clear()
+        c, one = self.c, max(1, round(self.scale))
+        for w in (self.view, self.inp, self.work, self.wait, self.foot, self.link):
+            w.configure(font=self.en, bg=c["bg"], fg=c["fg"], insertbackground=c["fg"], insertwidth=2 * one, selectbackground=c["select"], selectforeground=c["fg"], inactiveselectbackground=c["select"])
+            for name in ("said", "fg", "dim", "accent", "pick", "command", "sub", "key", "text", "note", "ask", "answer", "metric"):
+                w.tag_configure(name, foreground=c[name])
+            w.tag_configure("band", background=c["band"])
+            w.tag_configure("block", background=c["block"])
+            w.tag_configure("zh", font=self.zh)
+            w.tag_configure("hid", elide=True)
+            w.tag_configure("pada", spacing1=round(6 * self.scale))
+            w.tag_configure("padz", spacing3=round(6 * self.scale))
+            w.tag_configure("on", foreground=c["pick"])
+            w.tag_raise("on")
+            w.tag_raise("sel")
+        self.mark.configure(bg=c["bg"], font=self.en, fg=c["ask"])
+        self.glyph.configure(bg=c["bg"], font=self.en, fg=c["accent"])
+        for w in self.lines:
+            w.configure(bg=c["rule"])
+        self.clip.configure(bg=c["bg"])
+        self.bar.configure(bg=c["thumb"])
+        self.sized = None
+
+    def width(self, text: str) -> int:
+        """一串字有多宽（像素）。"""
+        n = 0
+        for c, zh in zip(text, chinese(text)):
+            if (c, zh) not in self.widths:
+                self.widths[c, zh] = (self.zh if zh else self.en).measure(c)
+            n += self.widths[c, zh]
+        return n
+
+    def count(self, w, what: str, end: str) -> int:
+        return int(self.root.tk.call(w._w, "count", "-update", f"-{what}", "1.0", end) or 0)  # 不加 -update 是估的
+
+    def layout(self) -> None:
+        """从下往上摆：状态、输入框、等着的话、转圈；剩下的给聊天。聊天短的时候输入框紧跟在后面，和终端一样。"""
+        W, H = self.root.winfo_width(), self.root.winfo_height()
+        if W < 50 or H < 50:
+            return
+        side, bar = round(10 * self.scale), round(6 * self.scale)
+        room = max(self.cell * 16, W - 2 * side - bar)
+        if (room, self.dpi) != self.sized:
+            self.sized, self.room = (room, self.dpi), room
+            self.again()
+        t, gap, one = self.tall, round(5 * self.scale), max(1, round(self.scale))
+        rows = min(MOST, self.count(self.inp, "displaylines", "end-1c") + 1)
+        self.footer()
+        foot = max(1, int(self.foot.index("end-1c").split(".")[0])) * t
+        waiting = self.waiting()
+        below = gap + one + gap + rows * t + gap + one + gap + foot + gap + waiting * t + (2 * t + t // 2 if self.busy else t // 2)
+        full = self.count(self.view, "ypixels", "end-1c linestart")
+        space = max(t, H - below - gap)
+        tall = min(full, space)
+        y = gap
+        self.high = max(1, tall)
+        self.clip.place(x=side, y=y, width=room, height=self.high)
+        self.view.place(x=0, y=0, width=room, height=self.high + self.en.metrics("linespace"))
+        y += tall
+        if self.busy:
+            y += t
+            self.glyph.place(x=side, y=y, width=2 * self.cell, height=t)
+            self.work.place(x=side + 2 * self.cell, y=y, width=room - 2 * self.cell, height=t)
+            y += t + t // 2
+        else:
+            self.glyph.place_forget()
+            self.work.place_forget()
+            y += t // 2 if full else 0
+        if waiting:
+            self.wait.place(x=side, y=y, width=room, height=waiting * t)
+            y += waiting * t
+        else:
+            self.wait.place_forget()
+        y += gap
+        self.lines[0].place(x=side, y=y, width=room, height=one)
+        y += one + gap
+        self.mark.place(x=side, y=y + (t - self.en.metrics("linespace")) // 2, width=2 * self.cell)
+        self.inp.place(x=side + 2 * self.cell, y=y, width=room - 2 * self.cell, height=rows * t)
+        y += rows * t + gap
+        self.lines[1].place(x=side, y=y, width=room, height=one)
+        y += one + gap
+        link = self.width(self.t.label)
+        self.foot.place(x=side, y=y, width=max(1, room - (link + 2 * self.cell if link and not self.menu else 0)), height=foot)
+        if link and not self.menu:
+            self.put(self.link, [(self.t.label, "accent")])
+            self.link.place(x=side + room - link, y=y, width=link, height=t)
+        else:
+            self.link.place_forget()
+        self.overflow = full > tall + 1
+        self.root.update_idletasks()  # 新的大小先生效，不然下面会按旧的高度滚
+        self.grown()
+
+    def grown(self) -> None:
+        """聊天变长以后滚到底。"""
+        if self.stick or not self.overflow:
+            self.view.yview_moveto(1.0 if self.overflow else 0.0)
+        self.thumb()
+
+    def thumb(self) -> None:
+        a, b = self.view.yview()
+        h = self.high
+        if not self.overflow or b - a >= 0.999:
+            return self.bar.place_forget()
+        size = max(round(24 * self.scale), round(h * (b - a)))
+        top = round((h - size) * a / max(1e-6, 1 - (b - a)))
+        w = round(5 * self.scale)
+        self.bar.place(x=self.root.winfo_width() - w - round(2 * self.scale), y=round(5 * self.scale) + top, width=w, height=size)
+
+    def put(self, w, runs, clear: bool = True) -> None:
+        """往小块文字里写。runs 是（字，标签…）。"""
+        w.configure(state="normal")
+        if clear:
+            w.delete("1.0", "end")
+        for text, *tags in runs:
+            for piece, zh in _runs(text):
+                w.insert("end", piece, (*tags, *(("zh",) if zh else ())))
+        w.configure(state="disabled")
+
+    def waiting(self) -> int:
+        with self.t.lock:
+            some = [*self.t.taken, *self.t.sent]
+        rows = [self.t.visible(q).replace("\n", " ") for q in some[-3:]]
+        self.put(self.wait, [x for i, q in enumerate(rows) for x in (("\n" if i else "", "zh"), ("❯ " + self.short(q, self.room - 3 * self.cell), "dim"))])
+        return len(rows)
+
+    def short(self, text: str, room: int) -> str:
+        if room < self.width("…"):
+            return ""
+        if self.width(text[:room]) <= room:  # 每个字至少一个像素
+            return text[:room]
+        used, n = self.width("…"), 0
+        while used + (w := self.width(text[n])) <= room:
+            used, n = used + w, n + 1
+        return text[:n] + "…"
+
+    def footer(self) -> None:
+        room = self.room - 2 * self.cell
+        if self.menu:
+            top = max(0, min(self.chosen - MOST // 2, len(self.menu) - MOST))
+            some = self.menu[top:top + MOST]
+            col = min(max(self.width(a) for a, _ in some) + 3 * self.cell, room * 3 // 5)
+            runs = []
+            for i, (a, b) in enumerate(some, top):
+                tag, a = "pick" if i == self.chosen else "dim", self.short(a, col - self.cell)
+                fill = " " * max(1, (col - self.width(a)) // self.cell)
+                runs += [("\n", "zh")] if i > top else []
+                runs += [("❯ " if i == self.chosen else "  ", tag), (a + fill + self.short(b, room - col), tag)]
+            return self.put(self.foot, runs)
+        rows = [self.short(x.strip(), room) for x in self.under] or [self.short(self.status.strip(), room - (self.width(self.t.label) + 2 * self.cell if self.t.label else 0))]
+        self.put(self.foot, [x for i, q in enumerate(rows) for x in (("\n" if i else "", "zh"), ("  " + q, "dim"))])
+
+    # ---------- 聊天内容 ----------
+
+    def show(self, entries, busy, early, menu, status, typing) -> None:
+        with self.t.lock:
+            self.t.taken.clear()
+        merged, new = joined(self.entries, entries)
+        want = paras([*merged, *([("AI", early)] if early else [])])
+        last = max((i for i, p in enumerate(want) if p.kind == "said"), default=-1)
+        same = 0
+        while same < min(len(want), len(self.all)) and want[same] == self.all[same]:
+            same += 1
+        if new:
+            self.stick = True
+        self.entries = merged
+        self.change(want, same, set() if new else {i for i in range(max(same, last + 1), len(want)) if want[i].kind != "said"})
+        if busy and not self.busy:
+            self.since = time.monotonic()
+        self.busy, self.status, self.under = busy, status, menu
+        if typing is not None and typing != self.text():
+            self.fill(typing)
+        if busy:
+            self.pick(-1)
+        self.options = [] if busy or early else choices(self.all)
+        self.spin()
+        self.layout()
+
+    def pick(self, k: int) -> None:
+        """在第 k 个选项前面画上 ❯。-1 是都不选。"""
+        v = self.view
+        if k == self.picked or (k >= 0 and self.at_para < len(self.all)):
+            return
+        v.configure(state="normal")
+        for j, sign in ((self.picked, " "), (k, "❯")):
+            if 0 <= j < len(self.options):
+                i = self.options[j][0]
+                n = 1 + sum(self.rows[:i])
+                if self.all[i].lead == "  " and v.get(f"{n}.0") in " ❯":
+                    v.insert(f"{n}.1", sign)
+                    v.delete(f"{n}.0")
+                v.tag_remove("on", f"{n}.0", f"{n + self.rows[i]}.0")
+                if sign == "❯":
+                    v.tag_add("on", f"{n}.0", f"{n + self.rows[i]}.0")
+                    v.see(f"{n}.0")
+        v.configure(state="disabled")
+        self.picked = k
+
+    def change(self, want: list[Para], same: int, slow: set[int]) -> None:
+        """从第 same 段起换成新的。还没出完的接着出；正在写的那段变长了，已经出来的字留着。"""
+        if want == self.all and len(self.flat) == len(want):
+            if self.at_para >= len(self.flat) and self.t.jobs.empty():
+                self.t.still.set()
+            return
+        self.pick(-1)
+        self.options = []
+        was_idle = self.at_para >= len(self.all)
+        kept = 0
+        if same < len(self.all) and same < len(want):
+            a, b = self.all[same], want[same]
+            if (a.kind, a.lead) == (b.kind, b.lead) and a.kind == "text":
+                n = 0
+                while n < min(len(a.text), len(b.text)) and a.text[n] == b.text[n]:
+                    n += 1
+                shown = len(self.flat[same]) if self.at_para > same else self.at_char if self.at_para == same else 0
+                kept = min(n, sum("soft" not in t for _, t in self.flat[same][:shown]) - len(a.lead))
+        if self.at_para > same or (self.at_para == same and self.at_char):
+            self.wipe(same)
+        self.all = self.all[:same] + want[same:]
+        self.flat = self.flat[:same] + [p.draw(self.room, self.width, self.cell) for p in want[same:]] if self.room else [[] for _ in want]
+        self.rows = [sum(c == "\n" for c, _ in f) for f in self.flat]
+        self.slow = {i for i in self.slow if i < same} | slow
+        if kept > 0 and self.at_para == same:
+            i = n = 0
+            while i < len(self.flat[same]) and n < kept + len(want[same].lead):
+                n += "soft" not in self.flat[same][i][1]
+                i += 1
+            self.emit(self.flat[same][:i])
+            self.at_char = i
+        left = sum(len(f) for f in self.flat[self.at_para:]) - self.at_char
+        if left:
+            self.t.still.clear()
+            self.pace.more(left, time.monotonic(), was_idle)
+            if was_idle:
+                self.then = time.monotonic()
+        self.step(0)
+
+    def wipe(self, para: int) -> None:
+        self.view.configure(state="normal")
+        self.view.delete(f"{1 + sum(self.rows[:para])}.0", "end-1c")
+        self.view.configure(state="disabled")
+        self.at_para, self.at_char = para, 0
+
+    def emit(self, some: list) -> None:
+        """写到最后。同样标签的连成一串写，快。"""
+        self.view.configure(state="normal")
+        i = 0
+        while i < len(some):
+            j = i
+            while j < len(some) and some[j][1] == some[i][1]:
+                j += 1
+            self.view.insert("end-1c", "".join(c for c, _ in some[i:j]), some[i][1])
+            i = j
+        self.view.configure(state="disabled")
+
+    def step(self, n: int) -> bool:
+        """出 n 个字；不用慢慢出的整段放出来，语法一行一行出。"""
+        some, moved = [], False
+        while self.at_para < len(self.flat):
+            f, i = self.flat[self.at_para], self.at_para
+            if i in self.slow and self.all[i].kind == "text":
+                if n <= 0:
+                    break
+                k = min(n, len(f) - self.at_char)
+                while self.at_char + k < len(f) and (f[self.at_char + k][1] and ("soft" in f[self.at_char + k][1] or "hid" in f[self.at_char + k][1]) or f[self.at_char + k][0] == "\n"):
+                    k += 1  # 换行和缩进不算字
+            elif i in self.slow and self.all[i].kind == "code":
+                if n < 1:
+                    break
+                k = len(f) - self.at_char
+            else:
+                k = len(f) - self.at_char
+            some += f[self.at_char:self.at_char + k]
+            n -= k if i in self.slow else 0
+            if self.all[i].kind == "code" and i in self.slow and n < 0:
+                self.pace.owed += n  # 一行整个出来，后面要等一等
+                n = 0
+            self.at_char += k
+            if self.at_char >= len(f):
+                self.at_para, self.at_char = self.at_para + 1, 0
+            moved = True
+        if some:
+            self.emit(some)
+        if self.at_para >= len(self.flat):
+            self.slow.clear()
+            if self.t.jobs.empty():
+                self.t.still.set()
+        return moved
+
+    def rush(self) -> None:
+        """剩下的一次放出来。"""
+        self.slow.clear()
+        if self.step(0):
+            self.layout()
+
+    def again(self) -> None:
+        """宽度变了，整个重排。"""
+        if not self.all:
+            return
+        top = self.view.yview()[0]
+        on = self.picked
+        self.picked = -1
+        done, part = self.at_para, self.at_char
+        real = sum("soft" not in t for _, t in self.flat[done][:part]) if done < len(self.flat) else 0
+        self.view.configure(state="normal")
+        self.view.delete("1.0", "end")
+        self.view.configure(state="disabled")
+        self.flat = [p.draw(self.room, self.width, self.cell) for p in self.all]
+        self.rows = [sum(c == "\n" for c, _ in f) for f in self.flat]
+        self.emit([x for f in self.flat[:done] for x in f])
+        if done < len(self.flat):
+            i = n = 0
+            while n < real:
+                n += "soft" not in self.flat[done][i][1]
+                i += 1
+            self.emit(self.flat[done][:i])
+            self.at_char = i
+        self.pick(on)
+        if not self.stick:
+            self.view.yview_moveto(top)
+
+    # ---------- 一直在跑的 ----------
+
+    def beat(self) -> None:
+        if self.t.closed:
+            return
+        now = time.monotonic()
+        try:
+            for _ in range(50):
+                self.t.jobs.get_nowait()(self)
+        except queue.Empty:
+            pass
+        if self.gone:
+            return
+        while not self.answers.empty():
+            self.menu_came(*self.answers.get())
+        if self.at_para < len(self.flat):
+            if self.step(self.pace.due(now, now - self.then)):
+                self.grown() if self.overflow else self.layout()
+                self.root.update_idletasks()
+        elif self.t.jobs.empty():
+            self.t.still.set()
+        self.then = now
+        if self.busy:
+            self.spin()
+        self.look()
+        if not self.gone:
+            self.root.after(15 if self.at_para < len(self.flat) else 30, self.beat)
+
+    gone = False
+
+    def spin(self) -> None:
+        if not self.busy:
+            return
+        s = time.monotonic() - self.since
+        self.glyph.configure(text=GLYPHS[int(s / 0.08) % len(GLYPHS)])
+        took = f"{int(s)}s" if s < 60 else f"{int(s) // 60}m {int(s) % 60}s"
+        text = f"{self.busy.rstrip('….')}… ({took} · {L('esc 中断', 'esc to interrupt')})"
+        if text != self.said:
+            self.said = text
+            self.put(self.work, [(self.short(text, self.room - 2 * self.cell), "dim")])
+
+    def look(self) -> None:
+        """窗口大小、所在屏幕的缩放变了就重排。"""
+        h = self.t.hwnd
+        if dock.user32.IsIconic(h):
+            return
+        if not dock.user32.IsZoomed(h):
+            a = dock.outer_rect(h)
+            self.t.place = (a.left, a.top, a.right - a.left, a.bottom - a.top)
+        dpi = dock.user32.GetDpiForWindow(h)
+        if dpi and dpi != self.dpi:
+            self.dress(dpi)
+            self.last = None
+        size = (self.root.winfo_width(), self.root.winfo_height())
+        if size != self.last:
+            self.last = size
+            self.layout()
+
+    def front(self) -> None:
+        if dock.user32.IsIconic(self.t.hwnd):
+            dock.user32.ShowWindow(self.t.hwnd, 9)
+        u32.SetForegroundWindow(self.t.hwnd)
+        self.root.focus_force()
+        self.inp.focus_set()
+
+    def quit(self) -> None:
+        self.gone = self.t.closed = True
+        self.root.quit()
+
+    def drop(self) -> None:
+        try:
+            self.root.destroy()
+        except Exception:
+            pass
+        self.t.hwnd = 0
+        self.__dict__.clear()
+
+    def broke(self, kind, e, trace) -> None:
+        """界面自己出错：说出来，不要变成一个不会动的窗口。"""
+        self.t.error = e.with_traceback(None)
+        self.quit()
+
+    # ---------- 打字 ----------
+
+    def keys(self) -> None:
+        i, v, r = self.inp, self.view, self.root
+        i.bind("<Return>", self.enter)
+        i.bind("<KP_Enter>", self.enter)
+        i.bind("<Shift-Return>", lambda e: self.type("\n"))
+        i.bind("<Control-j>", lambda e: self.type("\n"))
+        i.bind("<Tab>", lambda e: self.choose(False) if self.menu else "break")
+        i.bind("<Up>", lambda e: self.updown(-1))
+        i.bind("<Down>", lambda e: self.updown(1))
+        i.bind("<Escape>", self.escape)
+        i.bind("<<Modified>>", self.modified)
+        i.bind("<<Paste>>", self.paste)
+        i.bind("<FocusIn>", lambda e: self.ime())
+        for w in (i, v, self.wait, self.foot):
+            w.bind("<<Copy>>", self.copy)
+        for w in (i, v, r, self.wait, self.foot, self.mark):
+            w.bind("<MouseWheel>", self.wheel)
+            w.bind("<Control-MouseWheel>", lambda e: self.zoom(2 if e.delta > 0 else -2))
+        for w in (i, v, r):
+            for key, step in (("equal", 2), ("plus", 2), ("KP_Add", 2), ("minus", -2), ("KP_Subtract", -2), ("0", 0)):
+                w.bind(f"<Control-{key}>", lambda e, by=step: self.zoom(by))
+        i.bind("<Prior>", lambda e: self.page(-1))
+        i.bind("<Next>", lambda e: self.page(1))
+        i.bind("<Control-End>", lambda e: self.bottom())
+        v.bind("<ButtonRelease-1>", lambda e: self.root.after_idle(self.inp.focus_set))
+        v.bind("<Key>", lambda e: None if e.state & 4 else (self.inp.focus_set(), self.type(e.char) if e.char and e.char.isprintable() else None, "break")[-1])
+        for w in (self.mark, self.foot, self.wait, self.work, self.clip):
+            w.bind("<ButtonRelease-1>", lambda e: self.inp.focus_set())
+        self.link.bind("<Button-1>", lambda e: (self.t.switch and threading.Thread(target=self.t.switch, daemon=True).start(), "break")[-1])
+        self.bar.bind("<B1-Motion>", self.drag)
+        self.bar.bind("<Button-1>", lambda e: setattr(self, "grab", e.y))
+
+    def composing(self) -> bool:
+        """输入法还在拼：这时的回车是选字，不是发送。"""
+        h = u32.GetFocus()
+        c = imm.ImmGetContext(h) if h else None
+        if not c:
+            return False
+        try:
+            return imm.ImmGetCompositionStringW(c, 8, None, 0) > 0
+        finally:
+            imm.ImmReleaseContext(h, c)
+
+    def ime(self) -> None:
+        """拼音串用和正文一样大的字，显示在光标那里。"""
+        class LOGFONTW(ctypes.Structure):
+            _fields_ = [("height", ctypes.c_long), *((n, ctypes.c_long) for n in ("width", "esc", "orient", "weight")), ("flags", ctypes.c_byte * 8), ("face", ctypes.c_wchar * 32)]
+        h = u32.GetFocus()
+        c = imm.ImmGetContext(h) if h else None
+        if c:
+            f = LOGFONTW(height=-2 * self.cell, weight=400, face=self.zh.actual("family")[:31])
+            imm.ImmSetCompositionFontW(c, ctypes.byref(f))
+            imm.ImmReleaseContext(h, c)
+
+    def text(self) -> str:
+        """输入框里的话，占位换回原文。"""
+        s = self.inp.get("1.0", "end-1c")
+        for sign, full in self.pasted.items():
+            s = s.replace(sign, full)
+        return s
+
+    def brief(self, s: str) -> str:
+        if len(s) <= LONG and s.count("\n") < 4 * MOST:
+            return s
+        sign = next((k for k, v in self.pasted.items() if v == s), "")
+        if not sign:
+            n, lines = len(self.pasted) + 1, s.count("\n")
+            sign = L(f"[粘贴的文字 #{n} · {len(s)} 字]", f"[Pasted text #{n} +{lines} lines]" if lines else f"[Pasted text #{n} · {len(s)} characters]")
+            self.pasted[sign] = s
+        return sign
+
+    def type(self, s: str) -> str:
+        if self.inp.tag_ranges("sel"):
+            self.inp.delete("sel.first", "sel.last")
+        self.inp.insert("insert", s)
+        self.inp.see("insert")
+        return "break"
+
+    def fill(self, s: str) -> None:
+        previous = self.text()
+        forget = previous and (self.t.sensitive or connect.contains_key(previous))
+        self.inp.delete("1.0", "end")
+        if forget:
+            self.inp.edit_reset()
+            self.pasted = {k: v for k, v in self.pasted.items() if v not in previous}
+            self.draft = ""
+        self.inp.insert("1.0", self.brief(s))
+        self.inp.mark_set("insert", "end")
+        self.modified()
+
+    def modified(self, e=None) -> None:
+        if e and not self.inp.edit_modified():
+            return
+        self.inp.edit_modified(False)
+        self.t.box, s = self.text(), self.inp.get("1.0", "end-1c")
+        if s:
+            self.pick(-1)
+        self.inp.tag_remove("zh", "1.0", "end")
+        for n, line in enumerate(s.split("\n"), 1):
+            at = 0
+            for piece, zh in _runs(line):
+                if zh:
+                    self.inp.tag_add("zh", f"{n}.{at}", f"{n}.{at + _units(piece)}")
+                at += _units(piece)
+        self.ask_menu(s)
+        self.layout()
+        self.inp.see("insert")
+
+    def paste(self, e=None) -> str:
+        try:
+            s = self.root.clipboard_get()
+        except self.tk.TclError:
+            return "break"
+        return self.type(self.brief(s.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")))
+
+    def enter(self, e=None) -> str:
+        if self.composing():
+            return "break"
+        if self.menu:
+            return self.choose(True)
+        return self.send()
+
+    def send(self) -> str:
+        s = self.text().strip()
+        if not s and self.picked >= 0:
+            s = self.options[self.picked][1]
+        elif s and not self.t.sensitive and not connect.contains_key(s):
+            self.past = [x for x in self.past if x != s] + [s]
+        if not s:
+            return "break"
+        self.pick(-1)
+        self.options = []  # 答过了，等新的问题
+        self.back, self.draft, self.stick = 0, "", True
+        with self.t.lock:
+            self.t.sent.append(s)
+        self.slow.clear()
+        self.step(0)
+        self.fill("")
+        return "break"
+
+    def escape(self, e=None) -> str:
+        if self.composing():
+            return "break"
+        if self.menu:
+            self.menu, self.shut = [], self.text()
+            self.layout()
+        elif self.picked >= 0:
+            self.pick(-1)
+        else:
+            self.t.esc = self.t.esc or bool(self.t.busy)
+            self.rush()
+        return "break"
+
+    def updown(self, by: int) -> str | None:
+        if self.menu:
+            self.chosen = (self.chosen + by) % len(self.menu)
+            self.layout()
+            return "break"
+        if self.options and not self.t.box and not self.back and self.at_para >= len(self.all):
+            self.pick((self.picked + by) % len(self.options) if self.picked >= 0 else 0 if by > 0 else len(self.options) - 1)
+            self.thumb()
+            return "break"
+        edge = "1.0" if by < 0 else "end-1c"
+        if self.inp.compare("insert display linestart", "!=", f"{edge} display linestart"):
+            return None  # 在多行里正常上下移动
+        if self.t.sensitive or connect.contains_key(self.text()):
+            return "break"
+        mine = self.past or ["\n".join(x) for who, x in self.entries if who == "我"]
+        if by < 0 and self.back < len(mine):
+            self.draft = self.draft if self.back else self.text()
+            self.back += 1
+        elif by > 0 and self.back:
+            self.back -= 1
+        else:
+            return "break"
+        self.shut = mine[-self.back] if self.back else ""
+        self.fill(mine[-self.back] if self.back else self.draft)
+        return "break"
+
+    # ---------- / 和 @ ----------
+
+    def ask_menu(self, s: str) -> None:
+        if not self.t.menu_of or not s or s[0] not in "/@／＠" or "\n" in s or s == self.shut:
+            self.menu, self.asked = [], ""
+            return
+        self.asked = s
+        out, ask = self.answers, self.t.menu_of
+
+        def run() -> None:  # 找文件可能慢，不能卡住打字
+            try:
+                out.put((s, [(str(a), str(b)) for a, b in ask({"／": "/", "＠": "@"}.get(s[0], s[0]) + s[1:])]))
+            except Exception:
+                out.put((s, []))
+        threading.Thread(target=run, daemon=True).start()
+
+    def menu_came(self, s: str, rows: list) -> None:
+        if s == self.asked:
+            self.menu, self.chosen = rows, 0
+            self.layout()
+
+    def choose(self, go: bool) -> str:
+        pick = self.menu[self.chosen][0]
+        self.menu, self.asked = [], ""
+        self.shut = pick if pick.startswith("/") else pick + " "
+        self.fill(self.shut)
+        return self.send() if go and pick.startswith("/") else "break"
+
+    # ---------- 看上面的 ----------
+
+    def zoom(self, by: int) -> str:
+        """只重排这一扇终端，不改 SPSS 的全局字体。"""
+        size = max(11, min(28, self.t.size + by)) if by else SIZE
+        if size != self.t.size:
+            self.t.size = size
+            self.dress(self.dpi)
+            self.said = None
+            self.layout()
+            self.ime()
+        return "break"
+
+    def wheel(self, e) -> str:
+        self.view.yview_scroll(round(-e.delta / 120 * 3 * self.tall), "pixels")
+        return self.looked()
+
+    def page(self, by: int) -> str:
+        self.view.yview_scroll(by * max(self.tall, self.high - 2 * self.tall), "pixels")
+        return self.looked()
+
+    def bottom(self) -> str:
+        self.view.yview_moveto(1.0)
+        return self.looked()
+
+    def drag(self, e) -> None:
+        h = self.high
+        a, b = self.view.yview()
+        self.view.yview_moveto(a + (e.y - self.grab) / max(1, h - self.bar.winfo_height()) * (1 - (b - a)))
+        self.looked()
+
+    def looked(self) -> str:
+        """往上翻了就别再拽回来，翻到底又接着跟。"""
+        self.stick = self.view.yview()[1] >= 0.9999
+        self.thumb()
+        return "break"
+
+    def copy(self, e=None) -> str:
+        for w in (self.inp, self.view):
+            at = w.tag_ranges("sel")
+            if at:
+                s = _hard(w, str(at[0]), str(at[1])) if w is self.view else w.get(*at)
+                if s:
+                    self.root.clipboard_clear()
+                    self.root.clipboard_append(s)
+                break
+        return "break"
+
+
+def _units(s: str) -> int:
+    return len(s) + sum(c > "\uffff" for c in s)  # Tk 把表情符号算成两个字
+
+
+def _runs(text: str) -> list[tuple[str, bool]]:
+    out: list[tuple[str, bool]] = []
+    for c, zh in zip(text, chinese(text)):
+        if out and out[-1][1] == zh:
+            out[-1] = (out[-1][0] + c, zh)
+        else:
+            out.append((c, zh))
+    return out
+
+
+def _hard(w, a: str, b: str) -> str:
+    """选中的字，去掉自动换行和它带的缩进。"""
+    out, on = [], "soft" in w.tag_names(a)
+    for kind, value, _ in w.dump(a, b, text=True, tag=True):
+        if value == "soft":
+            on = kind == "tagon"
+        elif kind == "text" and not on:
+            out.append(value)
+    return "\n".join(x.rstrip() for x in "".join(out).split("\n")).strip("\n")
