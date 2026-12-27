@@ -105,6 +105,7 @@ def _check(s, text: str, want: list[str]) -> tuple[bool | None, str]:
 
 
 def make(s, setup: dict, where: Path, model: str = "", word: bool = False) -> Package:
+    s.ensure_reportable(setup)
     use = s._included(setup)
     if not use:
         raise DataError(L("还没有按现在的设置做过分析。", "Nothing has been run with the current settings yet."))

@@ -81,6 +81,7 @@ class Box(tools.Box):
         self.q, self.results, self.steps, self.set, self.report, self.wants, self.facts = q, [], [], [], None, None, [q]
         self.tries, self.edited = 0, []
         self.may_code = False
+        self.scope_block = ""
 
     @property
     def root(self) -> Path:
@@ -145,7 +146,21 @@ class Box(tools.Box):
         self.set = [(self.desk.why, after == self.before)]
         return out | {"reverse_confirmed": self.desk.sure}
 
+    def _check_scope(self, *questions: str) -> None:
+        # Tool arguments can omit a restriction in the original user turn.
+        if self.scope_block:
+            raise DataError(self.scope_block)
+        for q in (self.q, *questions):
+            if issue := self.desk._scope_issue(q):
+                self.scope_block = issue
+                raise DataError(issue)
+
     def analyse(self, question: str, steps: list) -> dict:
+        self._check_scope(question)
+        if issue := self.desk.s.sample_issue(self.q) or ai.plan_issue(self.q, steps, self.desk.s.profile, self.desk.setup):
+            self.scope_block = issue
+            self.desk.s.hold_analysis()
+            raise DataError(issue)
         if self.q != question and any(s.get("method") == "ttest" for s in steps):
             steps = plan.retain_contrast(self.desk.s.ds, self.desk.setup, steps, self.q)
         mine = free.asks_first(steps)
@@ -167,7 +182,7 @@ class Box(tools.Box):
         except plan.SpssSaid as e:
             raise self.stuck(e) from None
         steps = self.last_steps
-        self.desk.note(question, steps, [(x["title"], x["sentences"], x.get("tests"), x.get("tables", "")) for x in out["results"]])
+        self.desk.note(self.q or question, steps, [(x["title"], x["sentences"], x.get("tests"), x.get("tables", "")) for x in out["results"]])
         self.steps += steps
         self.results += out["results"]
         lines = [y for x in self.results if "tables" not in x for y in x["sentences"]]  # Show the results as soon as they are available while the assistant writes the explanation.
@@ -197,6 +212,7 @@ class Box(tools.Box):
                                       "You have tried several times; do not try again. Tell the user plainly that SPSS could not produce this, why, and what they can do instead (another analysis SPSS can do, or what to install or use). Never estimate the result yourself."))
 
     def make_package(self) -> dict:
+        self._check_scope()
         self.wants = ("pack",)
         return {"waiting": L("已经在问用户包里放什么了。这一轮到此为止，不用再说什么。", "The user is being asked what to include. Stop here and say nothing more.")}
 
@@ -246,6 +262,11 @@ class Box(tools.Box):
 
     def propose_plan(self, items: list, cannot: list | None = None) -> dict:
         """Try generating syntax for each step before showing it to the user. Send failed steps back to the assistant for revision."""
+        self._check_scope(*(x["question"] for x in items))
+        if issue := self.desk.s.sample_issue(self.q) or ai.plan_issue(self.q, [step for x in items for step in x["steps"]], self.desk.s.profile, self.desk.setup):
+            self.scope_block = issue
+            self.desk.s.hold_analysis()
+            raise DataError(issue)
         shown = []
         for i, x in enumerate(items, 1):
             mine = free.asks_first(x["steps"])
@@ -266,10 +287,16 @@ class Box(tools.Box):
         return {"waiting": L("方案已经给用户看了，等他同意。这一轮到此为止，不用再说什么。", "The user has the plan and needs to agree. Stop here and say nothing more.")}
 
     def write_report(self) -> dict:
+        self._check_scope()
+        if issue := self.desk._export_issue(self.q):
+            self.scope_block = issue
+            raise DataError(issue)
         self.wants = ("word", bool(desk.WORD.search(self.q)))
         return {"waiting": L("程序会问用户要不要写成文件，然后去写。这一轮到此为止，不用再说什么。", "The program will ask the user about the file and then write it. Stop here and say nothing more.")}
 
     def call(self, name: str, args: dict) -> tuple[dict, bool]:
+        if self.scope_block:
+            return {"error": self.scope_block}, True
         if self.wants:
             return {"waiting": L("在等用户回答，这一轮到此为止。", "Waiting for the user's answer. Stop here.")}, False
         out, bad = super().call(name, args)

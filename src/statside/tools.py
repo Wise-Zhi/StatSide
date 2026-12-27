@@ -85,6 +85,8 @@ def columns(d) -> dict:
 def people(step: dict) -> dict:
     """Report the actual sample size for each variable separately because the AI can mistake degrees of freedom for sample size."""
     t = step.get("table") or {"head": [], "rows": []}
+    if "residual_n" in t:
+        return {L("全部", "all"): t["residual_n"]}
     if pairs := t.get("pair_counts"):
         if len({n for a, b, n in pairs}) == 1:
             return {L("全部", "all"): pairs[0][2]}
@@ -97,7 +99,7 @@ def people(step: dict) -> dict:
             return {}
         noted = re.findall(r"\b[nN] = (\d+)", source)
         return {L("全部", "all"): int(noted[0])} if len(set(noted)) == 1 else {}
-    out, name, split = {}, "", "df" in head  # Results with df compare groups. Sum the group sizes.
+    out, name, split = {}, "", "df" in head or "%" in head  # Sum group and frequency rows for each variable.
     for r in t["rows"]:
         name = r[0] or name
         if r[i].isdigit():
@@ -178,10 +180,11 @@ class Box:
         d = self._need()
         if ai.CHEATING.search(question):
             raise DataError(ai.CHEATING_REPLY)
-        p = d.s.prepare(question, d.setup, steps)
+        p = d.s.prepare(question, d.setup, steps, request=getattr(self, "q", ""))
         got = d.s.run({"id": p["id"], "setup": d.setup})
         self.last_steps = d.s.plans[p["id"]]["steps"]
         return {"results": [{"title": s["title"], "sentences": x["lines"] or [x["verdict"]], "notes": x["notes"], "people": people(x), "groups": groups(x), "not_answered": self._gaps(step),
+                             "sample_audit": x.get("sample_audit", {}),
                              **({"contrasts": x["table"]["contrasts"]} if (x.get("table") or {}).get("contrasts") else {}),
                              **({"tables": x["text"], "tests": x["tests"], "comparisons": x["compared"], "higher_lower": x["order"]} if x.get("free") else {}), **({"roles": s["roles"]} if s.get("roles") else {})}
                             for step, s, x in zip(steps, p["steps"], got["steps"])],

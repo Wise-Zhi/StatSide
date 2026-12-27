@@ -263,8 +263,20 @@ class _NameIssue(ValueError):
 
 
 def _mentions(question: str, profile: dict, setup: dict) -> list[dict]:
+    return _match_request(question, profile, setup)[0]
+
+
+# Session.sample_issue checks the original request. In analysis text these
+# qualifiers specify neither a field (e.g. "cases") nor a descriptive method.
+_FULL_SAMPLE = re.compile(
+    r"(?:(?<![不别])用|使用|基于|在)?(?:全(?:部)?样本|所有(?:人(?!口)|样本|受访者))(?:中|里)?|不分男女|"
+    r"\b(?:(?:use|using|in|for|across|on|with) )?(?:the )?"
+    r"(?:(?:full|entire|whole) (?:sample|dataset|data set)|all (?:cases|participants|respondents))\b", re.ASCII)
+
+
+def _match_request(question: str, profile: dict, setup: dict) -> tuple[list[dict], str]:
     """Match in request order, preferring longer names. Ask the user to disambiguate names shared by multiple fields."""
-    q = question.lower()
+    q = _FULL_SAMPLE.sub(lambda match: " " * len(match[0]), question.lower())
     for a, b in (("women|girls|females", "female"), ("men|boys|males", "male")):
         q = re.sub(rf"(?<![a-z0-9_])(?:{a})(?![a-z0-9_])", b, q)
 
@@ -314,10 +326,13 @@ def _mentions(question: str, profile: dict, setup: dict) -> list[dict]:
     # If social anxiety is absent, do not substitute anxiety or expand a reliability request to all scales.
     for span in matches(_EQUIVALENT):
         hits.setdefault(span, {})
-    found, end = {}, -1
+    # Keep the text around each match for direction and target checks. A field name
+    # containing e.g. "control" or "average" should not itself select a method.
+    parts, found, end = [], {}, 0
     for (start, stop), choices in sorted(hits.items(), key=lambda item: (item[0][0], -item[0][1])):
         if start < end:
             continue
+        parts.extend((q[end:start].replace("@", " "), "@"))
         end = stop
         if not choices:
             raise _NameIssue(L(f"找不到对应“{q[start:stop]}”的字段。请用问卷里的名称或量表编号。",
@@ -328,7 +343,290 @@ def _mentions(question: str, profile: dict, setup: dict) -> list[dict]:
                                f"“{q[start:stop]}” matches several fields ({keys}). Use a scale ID or variable name."))
         for key, entry in choices.items():
             found.setdefault(key, entry)
-    return list(found.values())
+    parts.append(q[end:].replace("@", " "))
+    return list(found.values()), " ".join("".join(parts).split())
+
+
+# Complete method names are stronger evidence than isolated offline caution words.
+_NON_TEMPLATE = re.compile(
+    r"偏相关|秩和检验|肯德尔|单样本|单[侧尾]检验|重复测量|多因素方差分析|双因素方差分析|"
+    r"逻辑回归|逻辑斯蒂|逻辑斯谛|二(?:元|项|分类)回归|有序回归|分层回归|逐步回归|非线性|泊松|协方差分析|"
+    r"重测信度|折半信度|因子分析|中介效应|调节效应|"
+    r"\b(?:logistic|logit|probit|binary regression|poisson|non[- ]?linear regression|stepwise regression|"
+    r"kendall|wilcoxon|mann[- ]whitney|kruskal|spearman[-– ]brown|(?:semi[- ]?)?partial correlations?|"
+    r"one[- ](?:sample|tailed|sided)|single[- ]sample|repeated[- ]measures?|two[- ]way anova|manova|ancova|"
+    r"factor analysis|mediation|moderation|test[- ]retest|split[- ]half)\b", re.ASCII)
+
+_OFFLINE_CAUTION = re.compile(
+    r"控制|协变量|校正|调整|混杂|秩和|非参数检验|单[侧尾]|多因素|双因素|麦克唐纳|ω|"
+    r"\b(?:partial|semi[- ]?partial|control(?:ling|led|s)?|adjust(?:ing|ed)?|covariates?|holding .+ constant|"
+    r"ordinal|multinomial|cox|non[- ]?linear|stepwise|hierarchical|mixed[- ]effects?|multilevel|ridge|lasso|"
+    r"fisher|two[- ]way|factorial|omega)\b", re.ASCII)
+
+
+def _negated(q: str) -> bool:
+    """Negating an equal-variance assumption is a valid independent t request."""
+    q = re.sub(r"(?:do not assume|don['’]t assume|not assuming|without assuming) equal variances?"
+               r"|equal variances? (?:are |is )?not assumed|(?:不要|无需)假[定设](?:等方差|方差相等)", "", q)
+    return bool(re.search(r"\b(?:not|never|avoid|skip|no|without|rather than|instead of|[a-z]+n['’]t)\b"
+                          r"|不要|无需|不需要|勿|不想|不是|(?<!分)别对|(?:不再?|(?<!分)别)(?:做|算|用|分析|比较|看|跑|进行|检验)", q, re.ASCII))
+
+
+def _summary_targets_known(q: str, count: int) -> bool:
+    """Only expand a generic summary when no unrecognised target remains."""
+    # A count can describe a list of named fields, but cannot supply missing names.
+    if count:
+        numbers = {word: n for n, word in enumerate("零一二三四五六七八九十")} | {"两": 2}
+        quantity = r"(?:这|共)?([一二两三四五六七八九十]|\d+)(?:个|项|种)"
+        for word in re.findall(quantity, q):
+            if str(numbers.get(word, word)) != str(count):
+                return False
+        q = re.sub(quantity, "", q)
+    rest = re.sub(
+        r"\b(?:please|can|could|would|you|i|me|my|our|help|give|show|report|run|do|get|check|calculate|compute|"
+        r"tell|find|test|what(?:['’]s)?|how|is|are|the|a|an|of|for|in|on|and|all|each|every|both|these|this|"
+        r"reliability|reliable|analysis|internal|consistency|cronbach(?:['’]s)?|alpha|coefficients?|"
+        r"describe|descriptives?|statistics|stats|averages?|means?|standard deviations?|sd|frequenc(?:y|ies)|demographics?|"
+        r"basic|information|sample|data|dataset|variables?|fields?|scales?|scores?|total|questionnaire)\b"
+        r"|请|帮我|给我|我想|一下|看看?|做个?|算|计算|检验|检查|分析|报告|所有|全部|每个|各个?|分别|"
+        r"量表|问卷|变量|数据|得分|总分|信度|可靠性?|内部|一致性|系数|克隆巴赫|α|"
+        r"描述性?|统计|平均[分值]?|均值|标准差|样本(?:情况)?|基本情况|基本信息|人口学|特征|的|和|与|以及|"
+        r"怎么样|如何|好不好|是多少|吗|呢",
+        "", q, flags=re.ASCII)
+    return not re.search(r"\w", rest)
+
+
+def _regression_roles(q: str, fields: list[dict]) -> tuple[dict, list[dict]] | None:
+    """Require a single outcome on the correct side of a directional phrase."""
+    if len(fields) < 2 or q.count("@") != len(fields):
+        return None
+    if re.search(r"一元|单元|简单|\bsimple\b", q, re.ASCII) and len(fields) != 2:
+        return None
+    if re.search(r"多元|\bmultiple\b", q, re.ASCII) and len(fields) < 3:
+        return None
+    # Use the same list grammar for multiple predictors on either side.
+    xs = r"@(?:(?:and|,and|[,，、+&和与及])@)*"
+    q = re.sub(r"\b(?:(?:total|mean|average) )?scores?\b|\bsignificantly\b|量表|总分|得分|平均分", "", q, flags=re.ASCII)
+    q = re.sub(r"\s+", "", q).strip("。.?？!！")
+    q = re.sub(r"^(?:please|can|could|does|do|is|will|would|you|we|whatisthe|the|use|using|how|"
+               r"请|帮我|看|用|使用|通过|分析|研究|做|进行|[，,:：])+", "", q)
+    q = re.sub(r"(?:吗|呢|如何|怎么样|显著吗|是否显著)$", "", q)
+    # Remove a model description at either end, leaving the directional clause intact.
+    model = (r"(?:(?:run|fit|perform|conduct)?a?(?:simple|multiple)?(?:linear)?regression"
+             r"|(?:做|进行|使用|采用|用)?(?:一元|多元|简单)?(?:线性)?回归(?:分析)?)")
+    q = re.sub(rf"^{model}[，,:：]?", "", q)
+    q = re.sub(rf"[，,]?{model}$", "", q)
+    q = re.sub(r"^(?:用|使用|以|using)(?=@)", "", q)
+    active = (rf"{xs}(?:(?:can|could|to)?predicts?|affects?|influences?|impacts?|"
+              rf"(?:是否)?(?:能否|能不能|会不会|可以|能|会|来)?(?:显著)?(?:预测|影响))@"
+              rf"|(?:effect|impact|influence)of{xs}on@|{xs}对@(?:的|有|有没有|是否有)?影响")
+    passive = (rf"(?:regress|of)?@on{xs}|predict(?:ing)?@(?:from|using|with){xs}"
+               rf"|@(?:is|be)?(?:predicted|affected|influenced)(?:by|from){xs}"
+               rf"|@(?:是否|能否|会不会|会|能)?(?:受到?|被|由){xs}(?:的)?(?:影响|预测)")
+    # Require both role labels, and exactly one field on the outcome side.
+    outcome = r"(?:因变量|结果变量|outcome|dependentvariable)"
+    predictor = r"(?:自变量|预测变量|predictors?|independentvariables?)"
+    link = r"(?:是|为|is|are|[:：=])?"
+    y_role = rf"(?:{outcome}{link}@|以?@(?:作为?|为|as){outcome})"
+    x_role = rf"(?:{predictor}{link}{xs}|以?{xs}(?:作为?|为|as){predictor})"
+    join = r"(?:[，,;；]|and|和|与)?"
+    if re.fullmatch(active, q) or re.fullmatch(rf"{x_role}{join}{y_role}", q):
+        return fields[-1], fields[:-1]
+    if re.fullmatch(passive, q) or re.fullmatch(rf"{y_role}{join}{x_role}", q):
+        return fields[0], fields[1:]
+    return None
+
+
+_T_TEST = re.compile(r"t\s*检验|\bt[- ]?tests?\b", re.ASCII)
+_PAIRED_T = re.compile(r"\bt(?:tests?)?\b|t\s*检验", re.ASCII)
+
+
+def _method_cues(q: str) -> set[str]:
+    """Collect explicit method cues without choosing a default from the field types."""
+    methods = set()
+    if re.search(r"卡方|χ[²2]|chi[- ]?squar", q):
+        methods.add("chisq")
+    if re.search(r"spearman|斯[皮庇]尔曼|斯皮尔门", q):
+        methods.add("spearman")
+    if "chisq" not in methods and re.search(r"pearson|皮尔[逊森]", q):
+        methods.add("pearson")
+    if not methods.intersection({"spearman", "pearson"}) and re.search(r"相关(?!样本)|correlat", q):
+        methods.add("correlation")
+    if re.search(r"影响|预测|回归|predict|affect|influenc|effect of|impact|regress", q):
+        methods.add("regression")
+    if re.search(r"配对|成对样本|相关样本|\b(?:paired|matched[- ]pairs?|dependent[- ]samples?)\b", q, re.ASCII):
+        methods.add("paired")
+    if ("paired" not in methods and _T_TEST.search(q)) or re.search(
+            r"独立样本|等方差|韦尔奇|\b(?:independent[- ]samples?|welch|pooled)\b", q, re.ASCII):
+        methods.add("ttest")
+    if re.search(r"方差分析|anova", q):
+        methods.add("anova")
+    if re.search(r"信度|可靠|一致性|alpha|α|reliab|internal consistency", q):
+        methods.add("reliability")
+    if re.search(r"描述|基本情况|基本信息|人口学|descri|demographic|frequenc", q):
+        methods.add("descriptives")
+    return methods
+
+
+def _score_aliases(profile: dict, setup: dict) -> dict[str, str]:
+    """A generated score column can refer to a scale unless a raw field owns the name."""
+    raw = {v["name"].lower() for v in profile["variables"]}
+    scores = {s["id"].lower() + "_score": s["id"].lower() for s in setup.get("scales", [])}
+    return {key: scale for key, scale in scores.items() if key not in raw}
+
+
+def _step_keys(values, aliases: dict[str, str]) -> set[str]:
+    values = [values] if isinstance(values, str) else values
+    if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+        return set()
+    return {aliases.get(k, k) for k in map(str.lower, values)}
+
+
+def _same_regression(step: dict, roles: tuple[dict, list[dict]], aliases: dict[str, str]) -> bool:
+    """Compare predictor sets independently of order, keeping the outcome separate."""
+    y, xs = roles
+    return (_step_keys(step.get("outcome"), aliases) == {y["key"].lower()}
+            and _step_keys(step.get("predictors"), aliases) == {x["key"].lower() for x in xs})
+
+
+def plan_issue(question: str, steps: list[dict], profile: dict, setup: dict) -> str:
+    """Flag a clear conflict between one request and one proposed fixed template.
+
+    Leave clarification, custom syntax, mixed requests and structural validation
+    to the caller. An empty result does not certify the plan.
+    """
+    if not isinstance(steps, list) or len(steps) != 1 or not isinstance(steps[0], dict):
+        return ""
+    step = steps[0]
+    method = step.get("method")
+    if not isinstance(method, str) or method not in METHODS:
+        return ""
+    try:
+        fields, q = _match_request(question, profile, setup)
+    except _NameIssue:
+        return ""
+    cues = _method_cues(q)
+    # A contrast between two scores does not imply a choice between methods.
+    wording = re.sub(r"@\s*(?:vs\.?|versus)\s*@", "@ @", q)
+    if len(cues) > 1 or _negated(q) or re.search(
+            r"语法|自定义|或者|还是|然后|再做|分别|同时|区别|另[外做]|"
+            r"\b(?:syntax|custom|or|then|also|versus|vs|difference between)\b", wording, re.ASCII):
+        return ""
+    cue = next(iter(cues), "")
+    unsupported = _NON_TEMPLATE.search(q)
+    # A second named method can share a cue (e.g. two regression models).
+    if unsupported and (re.search(r"(?<!非)线性回归|\blinear(?: regression)? (?:and|with)|\band linear regression", q, re.ASCII)
+                        or cue in {"spearman", "pearson"} and re.search(r"kendall|肯德尔", q)):
+        return ""
+    # A covariate can be a valid regression predictor. A plain correlation,
+    # however, cannot implement a request to control for another variable.
+    correlation = cue in {"correlation", "spearman", "pearson"} or (not cue and method == "correlation")
+    adjusted_corr = correlation and re.search(
+        r"控制|调整|校正|协变量|\b(?:control(?:ling|led)? for|adjust(?:ing|ed)?|covariates?)\b", q, re.ASCII)
+    if adjusted_corr or unsupported:
+        return L("这个固定分析步骤无法完成指定的方法或调整。请核对方法，无法满足时请先追问。",
+                 "This fixed step cannot perform the requested method or adjustment. Check the method or ask for clarification.")
+    if cue in {"spearman", "pearson"}:
+        # The fixed correlation template defaults to Pearson when kind is omitted.
+        kind = "spearman" if step.get("kind") == "spearman" else "pearson"
+        if method != "correlation" or kind != cue:
+            name = cue.title()
+            return L(f"问题指定了 {name} 相关，请核对相关方法。", f"The request specifies {name} correlation. Please check the method.")
+    if cue == "paired" and _PAIRED_T.search(q) and method != "paired":
+        return L("问题指定了配对样本 t 检验，请核对方法。", "The request specifies a paired t test. Please check the method.")
+    if cue == "regression" and (roles := _regression_roles(q, fields)):
+        if method != "regression" or not _same_regression(step, roles, _score_aliases(profile, setup)):
+            y, xs = roles
+            names = ", ".join(x["key"] for x in xs)
+            return L(f"请核对回归方向。应使用 {names} 预测 {y['key']}。",
+                     f"Check the regression roles. Use {names} to predict {y['key']}.")
+    return ""
+
+
+def _export_subject(question: str) -> str:
+    """Remove report wording around the analysis, retaining directional phrases."""
+    q = re.sub(r"^(?:请|帮我|把|将|导出|生成|写成|写一份|写个|写)+", "", question.strip())
+    q = re.sub(r"^(?:please )?(?:write(?: up)?|make|generate|export|create|save|include|report) "
+               r"(?:(?:a|the) )?(?:(?:word report|report|results?) (?:of|on|for|with) (?:the )?)?", "", q, flags=re.I)
+    q = re.sub(r"(?:写[进入到]|放[进入到]|导出到|写成|生成)?\s*(?:word\s*)?报告|"
+               r"\b(?:(?:in|into|to|as) )?(?:(?:a|the) )?(?:word |analysis )?reports?\b|\bword\b", "", q, flags=re.I)
+    return q.strip(" 。.?!？！")
+
+
+def export_issue(question: str, plans: list, profile: dict, setup: dict) -> str:
+    """Check an export request against all available [question, steps] pairs.
+
+    The exporter writes the whole report. Use recorded steps, never the wording
+    of a previous question, to establish which analyses it can include.
+    """
+    subject = _export_subject(question)
+    if not subject:
+        return ""
+    profile, setup = profile or {"variables": []}, setup or {}
+    try:
+        fields, q = _match_request(subject, profile, setup)
+    except _NameIssue as exc:
+        return str(exc)
+    cues = _method_cues(q)
+    if (_NON_TEMPLATE.search(q) or _OFFLINE_CAUTION.search(q)
+            or re.search(r"中介|调节|结构方程|聚类|mediat|moderat|structural equation|cluster", q)
+            or ("spearman" not in cues and re.search(r"秩相关|等级相关|非参数|rank[- ]correlat|non[- ]?parametric", q))):
+        return L("无法确认现有结果包含指定的方法或调整。请先完成所需分析，再导出报告。",
+                 "I cannot verify the requested method or adjustment in the available results. Run the requested analysis before exporting.")
+    if re.search(r"\b[sq]\d+\b", q, re.ASCII):
+        return L("有未识别的编号。请核对要导出的量表或变量。", "Please check the scale or variable IDs requested for export.")
+    if not cues and not fields:
+        return ""
+
+    mismatch = L("报告会包含全部现有结果，无法按指定的方法或变量导出。请先核对分析结果，或明确要求导出全部结果。",
+                 "The report includes all available results. I cannot match it to the requested methods or variables. Check the analyses or ask to export all results.")
+    if _negated(q):
+        return mismatch
+    # An explicit pair with an unresolved member cannot be verified by matching
+    # just the other member to any result in the report.
+    if len(fields) < 2 and cues.intersection({"correlation", "pearson", "spearman", "paired", "chisq"}):
+        if re.search(r"\bbetween .+ and\b|@\s*(?:和|与|跟|and\b|with\b)|(?:和|与|跟|and\b)\s*@", q, re.ASCII):
+            return mismatch
+    steps = []
+    for pair in plans or []:
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2 or not isinstance(pair[1], (list, tuple)):
+            return mismatch
+        steps.extend(pair[1])
+    if not steps or (len(steps) > 1 and re.search(r"上一次|上次|最后|最近|\b(?:last|latest|most recent)\b", q)):
+        return mismatch
+
+    aliases = _score_aliases(profile, setup)
+    wanted = {x["key"].lower() for x in fields}
+    roles = None
+    if "regression" in cues and fields:
+        clause = re.sub(r"的?(?:线性)?回归(?:分析)?(?:结果)?$|的?结果$|的$", "", q)
+        roles = _regression_roles(clause, fields)
+        if not roles and re.search(r"预测|影响|因变量|自变量|predict|outcome|dependent variable|@ on @", q):
+            return mismatch
+
+    actual = set()
+    for step in steps:
+        if not isinstance(step, dict) or not isinstance(step.get("method"), str) or step["method"] not in METHODS:
+            return mismatch
+        method = step["method"]
+        if method == "correlation" and "correlation" not in cues:
+            method = "spearman" if step.get("kind") == "spearman" else "pearson"
+        actual.add(method)
+        if roles and (method != "regression" or not _same_regression(step, roles, aliases)):
+            return mismatch
+        if method == "ttest":
+            if re.search(r"welch|韦尔奇|不假[定设]等方差", q) and step.get("row") != "welch":
+                return mismatch
+            if re.search(r"pooled|(?<!不)假[定设]等方差", q) and step.get("row") != "pooled":
+                return mismatch
+        if wanted:
+            # Fields from two different analyses cannot establish a match.
+            keys = ("outcome", "predictors") if method == "regression" else ("targets", "group")
+            used = set().union(*(_step_keys(step.get(key), aliases) for key in keys))
+            exact = len(wanted) > 1 or method in {"descriptives", "reliability"}
+            if not wanted.issubset(used) or (exact and used != wanted):
+                return mismatch
+    return mismatch if cues and actual != cues else ""
 
 
 def ask_offline(question: str, profile: dict, setup: dict) -> dict:
@@ -336,31 +634,81 @@ def ask_offline(question: str, profile: dict, setup: dict) -> dict:
     def no(reply: str) -> dict:
         return {"reply": reply, "steps": []}
 
+    from .scope import issue
+    if problem := issue(question, profile, setup):
+        return no(problem)
+
     if re.search(r"中介|调节|因子分析|结构方程|聚类|mediat|moderat|factor analysis|structural equation|cluster", question, re.I):
         return no(L("中介、调节、因子分析需要连接 AI · /model", "Mediation, moderation and factor analysis need an AI · /model"))
     try:
-        m = _mentions(question, profile, setup)
+        m, q = _match_request(question, profile, setup)
     except _NameIssue as exc:
         return no(str(exc))
     scales = [s["id"] for s in setup.get("scales", [])]
     cat, con = [x for x in m if x["groups"]], [x for x in m if not x["groups"]]
 
-    if re.search(r"信度|可靠|一致性|alpha|α|reliab|internal consistency", question, re.I):
-        targets = [x["key"] for x in m if x["key"] in scales] or scales
+    if _negated(q):
+        return no(L("我先不做分析。请直接说想做哪一种分析、用哪些变量。",
+                    "I will hold off. Which analysis and variables do you want to use?"))
+    if _NON_TEMPLATE.search(q) or _OFFLINE_CAUTION.search(q):
+        return no(L("离线模式无法按这个方法或条件分析。请确认要用的检验和变量。",
+                    "I cannot apply that method or adjustment offline. Which test and variables do you want?"))
+
+    if re.search(r"\b[sq]\d+\b", q, re.ASCII):
+        return no(L("有未识别的编号。请核对量表编号或变量名。", "I could not identify every ID. Please check the scale IDs or variable names."))
+    methods = _method_cues(q)
+    if len(methods) > 1:
+        return no(L("听到了多种分析方法，请一次指定一种。", "I heard several methods. Please request one at a time."))
+    requested = next(iter(methods), "")
+    if requested != "spearman" and re.search(r"非参数|non[- ]?parametric", q):
+        return no(L("请指定非参数检验的名称。", "Which nonparametric test do you want?"))
+    if requested != "spearman" and re.search(r"秩相关|等级相关|rank[- ]correlat", q):
+        return no(L("请确认是否要用 Spearman 秩相关。", "Do you want Spearman rank correlation?"))
+    compare = re.search(r"比较|差别|差异|不同|compare|differ|\b(?:vs|versus)\b", q, re.ASCII)
+
+    if requested == "regression":
+        roles = _regression_roles(q, m)
+        if not roles or roles[0]["groups"] or any(x["groups"] not in (0, 2) for x in roles[1]):
+            return no(L("请说明用哪些变量预测哪个连续分数。离线线性回归的预测变量可以是连续或二分类变量。",
+                        "Which continuous score should I predict, and from which variables? Offline linear regression accepts continuous or binary predictors."))
+        y, xs = roles
+        return {"reply": L(f"看{'、'.join(x['title'] for x in xs)}能不能预测{y['title']}，用线性回归。横断面问卷只能说“预测”，不能证明因果。", f"To see whether {', '.join(x['title'] for x in xs)} can predict {y['title']}, I use linear regression. A one-time survey can only show prediction, not cause."),
+                "steps": [{"method": "regression", "outcome": y["key"], "predictors": [x["key"] for x in xs]}]}
+
+    if requested == "paired":
+        if cat or len(con) != 2 or not _PAIRED_T.search(q):
+            return no(L("配对 t 检验需要同一批人的两个连续分数。请确认检验和两个变量名。",
+                        "For a paired t test I need two continuous scores from the same people. Please confirm the test and both fields."))
+        return {"reply": L("用配对样本 t 检验比较同一批人的两个分数。", "I will compare the two scores from the same people with a paired t test."),
+                "steps": [{"method": "paired", "targets": [x["key"] for x in con]}]}
+
+    # Bare "sample" and "average" are descriptive cues only outside an explicit test.
+    summary = requested == "descriptives" or (not requested and not compare and re.search(r"样本|平均|均值|\b(?:sample|averages?|means?)\b", q, re.ASCII))
+    targets = [x["key"] for x in m]
+    if (summary or requested == "reliability") and not _summary_targets_known(q, len(targets)):
+        return no(L("没能确认所有名称。请用数据里的变量名或量表编号。", "I could not identify every target. Please use the original field names or scale IDs."))
+    if requested == "reliability":
+        if any(key not in scales for key in targets):
+            return no(L("信度分析需要量表。请指定量表名称或编号。", "Reliability needs a scale. Which scale name or ID should I use?"))
+        targets = targets or scales
         if not targets:
             return no(L("还没有认出量表，没法做信度分析。", "I have not recognised any scale, so I cannot check reliability."))
         return {"reply": L("看同一个量表的题目是否测的是同一件事，用 Cronbach's α。", "To see whether the items of a scale measure the same thing, I use Cronbach's α."), "steps": [{"method": "reliability", "targets": targets}]}
-    t_request = cat and con and re.search(r"独立样本|等方差|韦尔奇|welch|pooled|t\s*检验|\bt[- ]test\b", question, re.I)
-    if not t_request and re.search(r"描述|样本|基本情况|基本信息|人口学|平均|descri|\bsample\b|average|demographic|frequenc", question, re.I):
-        targets = [x["key"] for x in m] or [v["name"] for v in profile["variables"] if v["role"] == "demographic"] + scales
+    if summary:
+        targets = targets or [v["name"] for v in profile["variables"] if v["role"] == "demographic"] + scales
         if targets:
             return {"reply": L("先看人数、比例和平均分。", "First the counts, percentages and means."), "steps": [{"method": "descriptives", "targets": targets}]}
     if not m:
         return no(L("我没听出是哪些变量。可以这样问：“男生和女生的焦虑有差别吗？”", "I could not tell which variables you mean. You can ask like this: “Do men and women differ in anxiety?”"))
-    if re.search(r"影响|预测|回归|predict|affect|influenc|effect of|impact|regress", question, re.I) and len(con) >= 2 and not cat:
-        *xs, y = [x["key"] for x in con]
-        return {"reply": L(f"看{'、'.join(x['title'] for x in con[:-1])}能不能预测{con[-1]['title']}，用线性回归。横断面问卷只能说“预测”，不能证明因果。", f"To see whether {', '.join(x['title'] for x in con[:-1])} can predict {con[-1]['title']}, I use linear regression. A one-time survey can only show prediction, not cause."),
-                "steps": [{"method": "regression", "outcome": y, "predictors": xs}]}
+    corr = requested in {"correlation", "pearson", "spearman"}
+    if corr and (cat or len(con) < 2):
+        return no(L("相关分析需要至少两个连续分数。请确认变量。", "Correlation needs at least two continuous scores. Which variables should I use?"))
+    if requested == "chisq" and (con or len(cat) != 2):
+        return no(L("卡方检验需要两个分类变量。请确认变量。", "Which two categorical variables should I use for the chi-square test?"))
+    if (requested == "ttest" and (len(cat) != 1 or cat[0]["groups"] != 2 or not con)
+            or requested == "anova" and (len(cat) != 1 or cat[0]["groups"] < 3 or not con)
+            or cat and con and len(cat) != 1):
+        return no(L("请确认分组变量、要比较的连续分数和检验方法。", "Please confirm one grouping variable, the scores to compare and the test."))
     if cat and con:
         g = cat[0]
         method = "ttest" if g["groups"] == 2 else "anova"
@@ -369,5 +717,11 @@ def ask_offline(question: str, profile: dict, setup: dict) -> dict:
     if len(cat) == 2:
         return {"reply": L("两个都是分类变量，看它们有没有关联，用卡方检验。", "Both are categories. To see whether they are related, I use a chi-square test."), "steps": [{"method": "chisq", "targets": [x["key"] for x in cat]}]}
     if len(con) >= 2:
+        if compare and not corr:
+            return no(L("想比较两个分数的差异，还是看它们的相关性？请指定检验方法。",
+                        "Do you want to compare scores or check their correlation? Please specify the test."))
+        if requested == "spearman":
+            return {"reply": L("用 Spearman 秩相关看这些分数的等级是否一起变化。", "I will use Spearman correlation to see how the ranks of these scores vary together."),
+                    "steps": [{"method": "correlation", "kind": "spearman", "targets": targets}]}
         return {"reply": L("都是连续分数，看它们是不是一起变化，用 Pearson 相关。", "These are all scores. To see whether they change together, I use Pearson correlation."), "steps": [{"method": "correlation", "targets": [x["key"] for x in con]}]}
     return no(L(f"只听出了“{m[0]['title']}”。你想拿它和什么比较，或看它和什么的关系？", f"I only caught “{m[0]['title']}”. What should it be compared with or related to?"))

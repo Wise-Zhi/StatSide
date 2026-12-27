@@ -40,8 +40,9 @@ class Cell:
 
 
 class Table:
-    def __init__(self, e: ET.Element):
+    def __init__(self, e: ET.Element, command: str = ""):
         self.element = e
+        self.command = command
         self.kind = e.get("subType", "")
         self.cells = list(self._walk(e, ()))
         self.notes = [n.get("text", "") for n in e.iter(NS + "note")]
@@ -228,17 +229,49 @@ def _reliability(tabs, refs, extra):
     return (L("有量表的信度偏低。", "At least one scale has low reliability.") if low else L("信度可以接受（一般以 .70 为界）。", "Reliability is acceptable (the usual cut-off is .70).")), lines, low, table
 
 
+def _correlation_cells(t: Table, kind):
+    """Both procedures emit 'Correlations'. Verify the procedure and the statistic at each coordinate."""
+    if kind in (None, "pearson") and t.command == "Correlations":
+        labels = {"皮尔逊相关性", "Pearson Correlation"}
+    elif kind == "spearman" and t.command == "Non Par Corr":
+        labels = {"相关系数", "Correlation Coefficient"}
+    else:
+        raise ValueError
+
+    cells = {}
+    for c in t.cells:
+        if kind == "spearman":
+            method, row, label, col = c.path
+            if method not in {"斯皮尔曼 Rho", "Spearman's rho"}:
+                raise ValueError
+        else:
+            row, label, col = c.path
+        if label in labels:
+            stat = "r"
+        elif re.match(P, label):
+            stat = "p"
+        elif re.fullmatch(N, label):
+            stat = "n"
+        else:
+            raise ValueError
+        key = row, col, stat
+        if key in cells:
+            raise ValueError
+        cells[key] = c.value
+    return cells
+
+
 def _correlation(tabs, refs, extra):
-    t = _table(tabs, "Correlations")
+    cells = _correlation_cells(_only_table(tabs, "Correlations"), extra)
     sym = "rs" if extra == "spearman" else "r"
     lines, hits, ns, pairs = [], 0, [], []
     grid = [[""] * len(refs) for _ in refs]
     for i, a in enumerate(refs):
         grid[i][i] = "—"
         for j, b in enumerate(refs[i + 1:], i + 1):
-            pick = lambda pat: next(c.value for c in t.cells if a.column in c.path[:-1] and c.path[-1] == b.column
-                                    and re.search(pat, c.path[-2]) and c.value is not None)
-            r, p, n = pick(r"相关|Correlation"), pick(P), pick(N)
+            r, p, n = (cells[a.column, b.column, stat] for stat in ("r", "p", "n"))
+            if None in (r, p, n):
+                raise ValueError
             hits += p < 0.05
             how = L(f"呈显著{'正' if r > 0 else '负'}相关" if p < 0.05 else "相关不显著",
                     f"was significantly {'positively' if r > 0 else 'negatively'} correlated with" if p < 0.05 else "was not significantly correlated with")
@@ -623,6 +656,13 @@ def _regression(tabs, refs, extra):
     model = L("，", ", ").join([f"R² = {bare(summary.get(last=r'^(R 方|R Square)$'))}", L("调整后", "adjusted") + f" R² = {bare(adj)}", stat, pval(p)]) + L("。", ".")
     table = make_table(L(f"{_and([r.title for r in xs])}对{y.title}的回归分析", f"Regression of {y.title} on {_and([r.title for r in xs])}") if len(xs) < 4 else L(f"{y.title}的回归分析", f"Regression Analysis of {y.title}"),
                        [VAR, "B", "SE", "β", "t", "p", "VIF"], rows, L(f"因变量为{y.title}。", f"Outcome: {y.title}."), model, *codes)
+    # Read the listwise n from the residual statistics. The ANOVA df is not an n.
+    ns = {c.value for t in tabs if t.kind == "Residuals Statistics"
+          for c in t.cells if c.path and re.fullmatch(N, c.path[-1]) and c.value is not None}
+    if len(ns) == 1:
+        n = next(iter(ns))
+        if n >= 0 and n == int(n):
+            table["residual_n"] = int(n)
     if p >= 0.05:
         return L("模型整体不显著。", "The model as a whole is not significant."), lines, [L("模型不成立时，不要单独解释某个自变量。", "When the model does not hold, do not interpret single predictors."), *notes], table
     return L(f"模型成立，{len(xs)} 个自变量里有 {hits} 个显著。", f"The model holds; {hits} of {len(xs)} predictors are significant."), lines, [*notes, L("横断面问卷的回归只能说“预测”，不能证明因果。", "Regression on a one-time survey can only show prediction, not cause.")], table
@@ -747,7 +787,10 @@ def _mine(xml: bytes, spec: dict) -> dict:
 def read(xml: bytes, specs: list[dict]) -> dict:
     """specs comes from plan.build and lists the method, variables, and command count for each step."""
     root = _tree(xml)
-    commands = [(c.get("command", ""), [Table(t) for t in c.iter(NS + "pivotTable")]) for c in root.iter(NS + "command")]
+    commands = []
+    for c in root.iter(NS + "command"):
+        name = c.get("command", "")
+        commands.append((name, [Table(t, name) for t in c.iter(NS + "pivotTable")]))
     problems, active = [], []
     for _, tabs in commands:
         for t in tabs:
@@ -766,7 +809,8 @@ def read(xml: bytes, specs: list[dict]) -> dict:
         while need and k < len(commands):
             name, tabs = commands[k]
             k += 1
-            if name in COMMANDS[s["method"]]:
+            # An unidentified correlation table still occupies its step. Never borrow the next one's output.
+            if name in COMMANDS[s["method"]] or (s["method"] == "correlation" and any(t.kind == "Correlations" for t in tabs)):
                 mine += tabs
                 need -= 1
         try:
@@ -777,6 +821,11 @@ def read(xml: bytes, specs: list[dict]) -> dict:
                                          for t in mine if t.kind and t.kind not in {"Notes", "Warnings"}))
             out.append({"verdict": verdict, "lines": lines, "notes": notes, "table": table, "sources": sources})
         except (KeyError, StopIteration, IndexError, TypeError, ValueError):
-            out.append({"verdict": L("结果已在 SPSS 的输出窗口里，但我没能自动读懂，请直接看表格。", "The result is in the SPSS Output Viewer, but I could not read it. Please look at the tables there."), "lines": [], "notes": [], "table": None})
+            if s["method"] == "correlation":
+                verdict = L("无法确认 SPSS 表中的相关系数与指定的方法相符。请在输出窗口核对系数类型和数值。",
+                            "I could not verify the correlation coefficient for the requested method. Please check its type and value in the SPSS Output Viewer.")
+            else:
+                verdict = L("结果已在 SPSS 的输出窗口里，但我没能自动读懂，请直接看表格。", "The result is in the SPSS Output Viewer, but I could not read it. Please look at the tables there.")
+            out.append({"verdict": verdict, "lines": [], "notes": [], "table": None})
     warn = [L(f"SPSS 里设置了{a}，结果只反映这个设置下的数据。", f"SPSS has this setting on: {a}. The results only reflect the data under it.") for a in dict.fromkeys(active)]
     return {"steps": out, "problems": [] if any(x.get("free") for x in out) else list(dict.fromkeys(problems)), "settings": warn}

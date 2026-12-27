@@ -2,6 +2,7 @@
 
 import re
 
+from . import sample_audit
 from .lang import L
 
 # SPSS colors the rest of the line after * as a comment. Mark questions with a vertical bar only in chat and keep the theme's body text colors.
@@ -32,21 +33,33 @@ def review_output(run: dict) -> list[str]:
     """Show available tables, sample sizes, and case selection records for the latest batch. Leave unfamiliar syntax for the user to verify."""
     got = run["result"]
     lines = [L("核对最近一次输出", "Check the last output")]
+    if question := run.get("request") or run.get("question"):
+        lines.append(L("原问题  ", "Request  ") + " ".join(question.split()))
+    if run.get("updated"):
+        lines.append(L("本次原表与上一次不同。请核对数据和设置。", "The table changed since the previous run. Check the data and settings."))
     for step, item in zip(run["steps"], got["steps"]):
         table, sources = item.get("table"), item.get("sources", [])
         if not sources or not table:
             lines += ["", L("这一步需要在 SPSS 查看器中手动核对。", "Check this step manually in the SPSS Viewer.")]
             continue
         lines += ["", table["title"], L("  原表  ", "  OMS  ") + " · ".join(sources)]
+        if facts := sample_audit.summary(item, detailed=True):
+            lines.extend(("  " + facts).splitlines())
         if step["method"] in {"ttest", "anova"} and table["head"][2:3] == ["n"]:
             groups = []
-            for row in table["rows"]:
+            counts = item.get("sample_audit", {}).get("counts", [])
+            multi = sum(bool(row[0]) for row in table["rows"]) > 1
+            for index, row in enumerate(table["rows"]):
                 if row[0] and groups:
                     lines.append("  " + " · ".join(groups))
                     groups = []
-                if row[0]:
+                if row[0] and multi:
                     groups.append(row[0])
-                groups.append(f"{row[1]} n = {row[2]}")
+                expected = ""
+                if len(counts) == len(table["rows"]):
+                    n = counts[index]["expected"]
+                    expected = L(f"（预计 {n}）", f" (expected {n})")
+                groups.append(f"{row[1]} n = {row[2]}{expected}")
             if groups:
                 lines.append("  " + " · ".join(groups))
         lines += ["  " + x for x in item.get("notes", [])]
@@ -60,7 +73,8 @@ def review_output(run: dict) -> list[str]:
         if len(item["lines"]) > 3:
             lines.append(L("  其余结果见 /paper", "  See /paper for remaining results"))
     lines.extend([*got["settings"], *got["problems"]])
-    return lines + ["", L("请按分析计划核对原表。输入“看语法”查看命令。", "Check the tables against your plan. Type “show syntax” for the commands.")]
+    return lines + ["", L("依据分析时的记录。人数相同也可能是不同的人。", "Based on saved output. Equal counts do not establish case identity."),
+                    L("请按分析计划核对原表。输入“看语法”查看命令。", "Check the tables against your plan. Type “show syntax” for the commands.")]
 
 
 # Match only statistical sentences generated here. Preserve all other text, including post hoc comparisons, macros, and model output.

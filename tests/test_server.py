@@ -30,7 +30,13 @@ def dirty(tmp_path) -> bytes:
 @pytest.fixture
 def live(tmp_path, monkeypatch):
     ran = []
-    monkeypatch.setattr(spss, "run", lambda syntax, link: ran.append(syntax) or (ROOT / "tests/spss27/sav_ttest.xml").read_bytes())
+    def recorded(syntax, link):
+        ran.append(syntax)
+        # A fixture from the unmodified survey is not a valid result for the altered data.
+        name = "dirty_cleaned" if "SELECT IF (statside_keep = 1)" in syntax else "dirty_all"
+        return (ROOT / "tests/oms_scope" / (name + ".xml")).read_bytes()
+
+    monkeypatch.setattr(spss, "run", recorded)
     s = Session()
     p = s.open("问卷.sav", dirty(tmp_path), {"path": "", "name": "数据集1", "cases": 326, "variables": 26})
     setup = {"clean": [], "scales": p["scales"], "missing": [{"variable": m["variable"], "value": m["value"]} for m in p["missing_codes"]]}
@@ -102,6 +108,20 @@ def test_changing_rules_after_seeing_results_is_recorded(live, tmp_path):
     c = s.ask({"question": ASK, "setup": later})
     s.run({"id": c["id"]})
     assert "看过结果" in words(s.report({"setup": later})[1])
+
+
+def test_exclusion_with_same_or_smaller_total_can_still_have_wrong_group_counts(live):
+    s, setup, _ = live
+    setup["clean"] = [{"id": "same", "value": None}]
+    wrong = (ROOT / "tests/oms_scope/dirty_all.xml").read_bytes()
+    s.runner = lambda *_: wrong
+    request = s.ask({"question": ASK, "setup": setup})
+    # The stale table has 323 valid observations, exactly as many as the number of
+    # retained rows. The intended comparison actually has 320 nonmissing scores.
+    assert request["sample"]["kept"] == 323
+    with pytest.raises(DataError, match="不一致"):
+        s.run(request)
+    assert not s.done and s.analysis_hold
 
 
 def test_renaming_a_scale_is_not_a_rule_change(live):

@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-from . import ai, clean, free, plan, report, results, spss
+from . import ai, clean, free, plan, report, results, sample_audit, scope, spss
 from .data import DataError, Dataset, drop_derived, load, to_sav_bytes
 from .lang import L
 from .local_http import content_length, discard
@@ -34,10 +34,26 @@ def _rules(setup: dict) -> str:
                        pick(setup.get("scales"), "id", "items", "reverse", "min", "max", "score")])
 
 
+def _record_id(run: dict) -> bytes:
+    """Bind the displayed steps to their question and executed plan. Keep this value in memory."""
+    fields = [run.get(k) for k in ("question", "request", "steps", "syntax", "rules", "setup", "titles")]
+    return sha256(json.dumps([fields, run["result"]["steps"]], sort_keys=True, ensure_ascii=False).encode()).digest()
+
+
+def _record_intact(run: dict) -> bool:
+    try:
+        return (run["_record_id"] == _record_id(run)
+                and len(run["_oms"]) == len(run["batches"])
+                and tuple(sha256(b).digest() for b in run["_oms"]) == run["_oms_checks"])
+    except (KeyError, ValueError, TypeError):
+        return False
+
+
 def _sections(question: str, title: str, s: dict) -> list[dict]:
     """Format one report item. AI-generated analyses may produce several tables. Transpose wide, short tables such as the main independent-samples t-test table. If they still do not fit, refer readers to the Viewer."""
     if not s.get("free"):
-        return [{"question": question, "title": title, "lines": s["lines"], "notes": s["notes"] or ([] if s["lines"] else [s["verdict"]]), "table": s.get("table")}]
+        facts = sample_audit.summary(s)
+        return [{"question": question, "title": title, "lines": [*s["lines"], *([facts] if facts else [])], "notes": s["notes"] or ([] if s["lines"] else [s["verdict"]]), "table": s.get("table")}]
     turned = lambda t: t if len(t["head"]) <= 9 or len(t["rows"]) > 8 else t | {"head": ["", *(r[0] for r in t["rows"])], "rows": [[h, *(r[i] for r in t["rows"])] for i, h in enumerate(t["head"][1:], 1)]}
     fit = [t for t in map(turned, s["tables"]) if len(t["head"]) <= 9 and len(t["rows"]) <= 40]
     lost = len(s["tables"]) - len(fit)
@@ -126,6 +142,9 @@ class Session:
         self.link: dict | None = None  # One-click execution requires data read from SPSS.
         self.plans: dict[str, dict] = {}
         self.done: dict[str, dict] = {}  # Completed analyses for the report
+        self.analysis_hold = False
+        self.sample_pending = False
+        self.unreadable = False
         self.content = b""  # Data file as opened, for the reproducibility package
         self.first: dict[str, str] = {}  # Rules in effect when results first appeared for each dataset. Retain them across reloads.
 
@@ -137,7 +156,63 @@ class Session:
         profile["saved"] = self.memory.recall(ds, profile["missing_codes"])
         with self.lock:
             self.ds, self.profile, self.link, self.plans, self.done, self.content = ds, profile, link, {}, {}, content
+            self.analysis_hold = False
+            self.sample_pending = False
+            self.unreadable = False
         return profile
+
+    def hold_analysis(self, sample=False) -> None:
+        """Invalidate outstanding actions without erasing earlier completed records."""
+        with self.lock:
+            self.analysis_hold = True
+            self.unreadable = False
+            self.sample_pending |= sample
+            self.plans.clear()
+
+    def sample_issue(self, request: str) -> str:
+        """Only the user's own explicit decision can resolve a previous sample restriction."""
+        if not self.sample_pending:
+            return ""
+        full = re.search(r"全样本|全部样本|所有(?:人|样本|受访者)|不分男女|"
+                         r"\b(?:(?:full|entire|whole) (?:sample|dataset|data set)|all (?:cases|participants|respondents))\b", request, re.I)
+        negative = re.search(r"不要|不想|不用|不应|不能|不取|别用|排除|并非|不是|"
+                             r"\b(?:no|not|never|without|except|exclude|\w+n['’]t)\b", request, re.I)
+        if full and not negative:
+            return ""
+        return L("上次的样本筛选还没有解决。请先打开只含目标样本的数据，或明确说“用全样本”并重述分析问题。",
+                 "The earlier filter is unresolved. Open data containing only the intended cases, or repeat the question and explicitly request the full sample.")
+
+    def hold_message(self) -> str:
+        if not self.analysis_hold:
+            return ""
+        if self.unreadable:
+            return L("没能自动读懂这次的 SPSS 原表，没有可用结果。请在查看器中手动核对。不会沿用上次的数字。",
+                     "I could not read the SPSS table for this request. No result is available. Check the Viewer manually. Previous results are hidden.")
+        if self.sample_pending:
+            return L("这次筛选请求没有可用结果。未完成筛选，请勿沿用上一题的数字。",
+                     "No result is available for this filter request. The filter was not applied. Do not reuse earlier results.")
+        return L("这次请求没有可用结果，不能沿用上次的数字。请明确样本和分析方法后再分析。",
+                 "No result is available for this request. Do not reuse previous numbers. Specify the sample and method and run again.")
+
+    def review_issue(self, record: dict) -> str:
+        for key in ("request", "question"):
+            if issue := scope.issue(record.get(key) or "", self.profile or {}, record["setup"]):
+                return issue
+        if not _record_intact(record):
+            return L("原问题、分析计划或统计结果与保存的记录不一致。请重新分析。",
+                     "The request, analysis plan or results differ from the saved record. Run the analysis again.")
+        try:
+            sample_audit.verify(self.ds, record)
+        except DataError as error:
+            return str(error)
+        return ""
+
+    def ensure_reportable(self, setup: dict) -> None:
+        if issue := self.hold_message():
+            raise DataError(issue)
+        for record in self._included(setup):
+            if issue := self.review_issue(record):
+                raise DataError(issue)
 
     def open_from_spss(self, d: dict) -> dict:
         info, content = spss.read_active(str(d.get("name") or ""))
@@ -155,6 +230,9 @@ class Session:
             raise DataError(L("数据已经换过了，请重新提问。", "The data has changed. Please ask again."))
         if not self.link:
             raise DataError(L("这份数据不是从 SPSS 里读取的，不能一键运行。", "This data was not read from SPSS, so it cannot be run directly."))
+        recovering = self.analysis_hold
+        self.analysis_hold = True
+        self.unreadable = False
         self.trial(saved)
         oms, digest = [], []  # Keep these only in completed records in done. Exclude them from plans, API responses, and reports.
 
@@ -172,10 +250,36 @@ class Session:
         with self.lock:
             if self.plans.get(str(d["id"])) is not saved:
                 raise DataError(L("运行时数据换过了，请重新提问。", "The data changed while running. Please ask again."))
+            sample_audit.attach(self.ds, saved, out)
+            if (recovering or self.done) and any(not x.get("free") and not x.get("table") for x in out["steps"]):
+                self.unreadable = True
+                raise DataError(self.hold_message())
+            repeated = []
+            for pid, previous in self.done.items():
+                # An explicit rerun by ID replaces its own result. A second plan
+                # must never add conflicting numbers to the same report.
+                if pid == str(d["id"]):
+                    continue
+                if (saved["rules"] == previous["rules"] and saved["steps"] == previous["steps"]
+                        and (saved.get("request") or saved["question"]) == (previous.get("request") or previous["question"])
+                        and not any(step["method"] == "syntax" for step in saved["steps"])):
+                    if previous["digest"] != digest:
+                        raise DataError(L("相同问题和设置得到了不一致的原表。请检查数据和 SPSS 设置，再重新读取数据。",
+                                          "The same question and settings produced different tables. Check the data and SPSS settings, then reload."))
+                    repeated.append(pid)
+            for pid in repeated:
+                self.done.pop(pid)
             self.first.setdefault(self.ds.filename, saved["rules"])
-            self.done.pop(str(d["id"]), None)
-            self.done[str(d["id"])] = {**saved, "result": out, "digest": digest, "_oms": tuple(oms), "_oms_checks": checks}
-        return out | {"report": self._report_size(d.get("setup") or saved["setup"])}
+            replaced = self.done.pop(str(d["id"]), None)
+            record = {**saved, "result": out, "digest": digest, "_oms": tuple(oms), "_oms_checks": checks,
+                      "_display_specs": saved["specs"]}
+            if replaced and replaced["digest"] != digest:
+                record["updated"] = True
+            record["_record_id"] = _record_id(record)
+            self.done[str(d["id"])] = record
+            self.analysis_hold = False
+            self.sample_pending = False
+        return deepcopy(out) | {"report": self._report_size(d.get("setup") or saved["setup"])}
 
     def reword(self, setup: dict) -> bool:
         """After a language change, regenerate results for the current settings from the original output. Leave all results unchanged on any mismatch."""
@@ -186,13 +290,18 @@ class Session:
                 for pid, run in self.done.items():
                     if run["rules"] != rules:
                         continue
+                    if not _record_intact(run):
+                        return False
                     built = plan.build(self.ds, setup, run["steps"], run["question"], limit=len(run["steps"]))
                     if built["sample"] != run["sample"] or _rules(run["setup"]) != rules:
                         return False
                     out = _read_batches(_replay(run, built))
                     if not _complete(run["result"], out):
                         return False
-                    changed[pid] = run | {"result": out, "titles": [s["title"] for s in built["steps"]], "scoring": built["scoring"]}
+                    sample_audit.attach(self.ds, built | {"setup": setup, "steps": run["steps"]}, out)
+                    changed[pid] = run | {"result": out, "titles": [s["title"] for s in built["steps"]], "scoring": built["scoring"],
+                                          "_display_specs": built["specs"]}
+                    changed[pid]["_record_id"] = _record_id(changed[pid])
             except Exception:  # Never rerun analyses to compensate for incomplete records, invalid plans, or corrupt OMS output.
                 return False
             self.done.update(changed)  # Replace values at existing keys to preserve completion order.
@@ -257,6 +366,7 @@ class Session:
     def report(self, d: dict) -> tuple[str, bytes]:
         ds, _ = self._need()
         setup = d.get("setup", {})
+        self.ensure_reportable(setup)
         use = self._included(setup)
         if not use:
             raise DataError(L("还没有按现在的设置运行过分析，先运行一个再生成报告。", "Nothing has been run with the current settings yet. Run an analysis before making the report."))
@@ -275,7 +385,7 @@ class Session:
                         "method": "mean" if s.get("score") == "mean" else "sum"} for s in setup.get("scales", []) if s["name"] in used],
             "missing": [{"variable": ds.var(m["variable"]).label or m["variable"], "value": m["value"]}
                         for m in setup.get("missing", []) if m["variable"] in missing],
-            "sections": [x for r in use for t, s in zip(r["titles"], r["result"]["steps"]) for x in _sections(r["question"], t, s)],
+            "sections": [x for r in use for t, s in zip(r["titles"], r["result"]["steps"]) for x in _sections(r.get("request") or r["question"], t, s)],
             # Combine the syntax and include data preparation statements only once.
             "syntax": free.named(free.unstyled(combined["syntax"]), (self.link or {}).get("name") or free.DATA),
         })
@@ -313,27 +423,50 @@ class Session:
 
     def ask(self, d: dict) -> dict:
         ds, profile = self._need()
-        setup, question = d.get("setup", {}), str(d.get("question", "")).strip()[:2000]
+        setup, question = d.get("setup", {}), str(d.get("question", "")).strip()
         if not question:
             raise DataError(L("请先写下想分析什么。", "Please write what you want to analyse first."))
         plan.Context(ds, setup)  # Report invalid settings to the user before contacting the model.
+        if issue := scope.issue(question, profile, setup) or self.sample_issue(question):
+            self.hold_analysis(sample=True)
+            return {"reply": issue, "steps": [], "syntax": "", "by": "rule"}
+        question = question[:2000]
         if ai.CHEATING.search(question):
+            self.hold_analysis()
             return {"reply": ai.CHEATING_REPLY, "steps": [], "syntax": "", "by": "rule"}
         if self.config.ready:
-            out = ai.ask_model(self.config, question, ai.describe(profile, setup), d.get("history", []),
+            # The sidebar appends even locally refused turns to its history.
+            history, blocked = [], False
+            for turn in d.get("history", [])[-6:]:
+                if turn.get("role") != "assistant":
+                    blocked = bool(scope.issue(str(turn.get("content", "")), profile, setup))
+                if not blocked:
+                    history.append(turn)
+            out = ai.ask_model(self.config, question, ai.describe(profile, setup), history,
                                lambda steps: plan.build(ds, setup, steps, question))
             by = "ai"
         else:
             out, by = ai.ask_offline(question, profile, setup), "offline"
         if not out["steps"]:
+            self.hold_analysis()
             return {"reply": out["reply"], "steps": [], "syntax": "", "by": by}
+        if by == "ai" and (issue := ai.plan_issue(question, out["steps"], profile, setup)):
+            self.hold_analysis()
+            return {"reply": issue, "steps": [], "syntax": "", "by": "rule"}
         return {"reply": out["reply"], "by": by, **self.prepare(question, setup, out["steps"])}
 
-    def prepare(self, question: str, setup: dict, steps: list[dict], limit: int = plan.MAX_STEPS) -> dict:
+    def prepare(self, question: str, setup: dict, steps: list[dict], limit: int = plan.MAX_STEPS, *, request: str = "") -> dict:
         """Generate and store syntax for subsequent execution by ID only."""
-        ds, _ = self._need()
+        ds, profile = self._need()
+        if issue := scope.issue(question, profile, setup) or scope.issue(request, profile, setup) or self.sample_issue(request or question):
+            self.hold_analysis(sample=True)
+            raise plan.PlanError(issue)
         setup, steps = deepcopy(setup), deepcopy(steps)  # The desktop app may rename items or adjust scoring in place.
-        built = plan.build(ds, setup, steps, question, limit)
+        try:
+            built = plan.build(ds, setup, steps, question, limit)
+        except plan.PlanError:
+            self.hold_analysis()
+            raise
         for step, spec in zip(steps, built["specs"]):
             if spec.get("contrast"):
                 step.update(deepcopy(spec["contrast"]))
@@ -341,6 +474,8 @@ class Session:
         pid = secrets.token_urlsafe(8)
         self.plans[pid] = {"syntax": built["syntax"], "specs": built.pop("specs"), "batches": built.pop("batches"), "head": built.pop("head"), "question": question, "sample": built["sample"], "steps": steps,
                            "setup": setup, "rules": _rules(setup), "scoring": built["scoring"], "titles": [s["title"] for s in built["steps"]]}
+        if request:
+            self.plans[pid]["request"] = request
         return {"id": pid, **deepcopy(built)}
 
     def export(self) -> tuple[str, bytes]:

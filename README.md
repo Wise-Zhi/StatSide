@@ -1,6 +1,6 @@
 # StatSide · AI assistant for SPSS
 
-> **Preview limitation.** For subgroup analyses, work on a separately saved copy containing only the intended cases. Verify the sample size, selected variables and method against the SPSS output. A request such as “women only” can be missed by the original offline parser.
+> **Check earlier subgroup analyses before reuse.** Earlier previews could drop restrictions such as “women only”. This version stops on recognized restrictions it cannot apply. For a subgroup, open a copy containing only the intended cases. [What went wrong and how to check](docs/sample-checks.md).
 
 [中文说明](README.zh-CN.md) · [Download preview source](https://github.com/Wise-Zhi/StatSide/archive/refs/heads/main.zip) · [Setup](#from-source) · [Word example](sample/welch-en.docx) · [Evidence](docs/evidence.md)
 
@@ -39,7 +39,7 @@ The [English example](src/statside/sample/en/practice_data.sav) includes [a ques
 | --- | --- |
 | `Are anxiety and social support related?` | Direction, correlation and p value |
 | `Do men and women differ in anxiety?` | Independent-samples t test and effect size |
-| `/check` | Recent SPSS table names, group sizes and row selection when available |
+| `/check` | Original question, SPSS tables, expected and reported counts, group order and t-test row when available |
 | `show the syntax` | The commands for the latest analysis |
 | `/paper` | Full result wording, including group means |
 | `write the report` | Export a Word report next to your data |

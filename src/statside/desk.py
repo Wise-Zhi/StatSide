@@ -27,7 +27,7 @@ from contextlib import contextmanager
 from ctypes import wintypes
 from pathlib import Path
 
-from . import __version__, ai, calling, chats, clean, connect, dock, find, flow, free, lang, look, naming, plan, process, results, sense, single, spss, word
+from . import __version__, ai, calling, chats, clean, connect, dock, find, flow, free, lang, look, naming, plan, process, results, sample_audit, scope, sense, single, spss, word
 from .data import DataError, load, to_sav_bytes
 from .display import EDITOR_MARK, brief, pair, prompt, review_output, units
 from .inside import _name
@@ -871,6 +871,9 @@ class Desk:
     def keep(self) -> None:
         """Save the chat without interrupting the session if saving fails."""
         if self.key:
+            self.chat["analysis_hold"] = self.s.analysis_hold
+            self.chat["sample_pending"] = self.s.sample_pending
+            self.chat["unreadable"] = self.s.unreadable
             self.chat |= {"data": self.data.get("path") or "", "log": [list(x) for x in self.log], "setup": self.setup, "sure": self.sure, "why": self.why, "full": self.full,
                           "choices": self.choices, "agreed": self.agreed, "lang": lang.now}
             try:
@@ -1119,6 +1122,10 @@ class Desk:
             return False
         self.chat, self.setup, self.sure, self.why, self.full = old, old["setup"], old["sure"], old["why"], old["full"]
         self.s.done.clear()
+        self.s.plans.clear()
+        self.s.analysis_hold = bool(old.get("analysis_hold") or self._history_issue())
+        self.s.sample_pending = bool(old.get("sample_pending"))
+        self.s.unreadable = bool(old.get("unreadable"))
         self._last_test = None
         if not self._contrast_warning():
             self._restore_contrasts()
@@ -1241,6 +1248,10 @@ class Desk:
             return self.work(L("稍等", "One moment"), cmd, q)
         self.back = [*self.back, (list(self.log), copy.deepcopy(self.setup), self.sure, self.why, self.choices, self.agreed, self.pending)][-10:]
         self.live, self.choices = self.choices, []
+        if self.key and (issue := self._scope_issue(q)):
+            # Do not put the refused request in the title, background or model recap.
+            return self.work(L("稍等", "One moment"), lambda: self.say(issue),
+                             L("筛选样本（仅本地处理）", "Filter cases (handled locally)"))
         job = self.wants_file(q)
         if self.asked and not job:
             job = self.asked[0] if YES.fullmatch(q) or re.fullmatch(r"要|是的?|写吧?|下载吧?|同意，?下载|agree( and download)?|download( it)?", q, re.I) else self.asked[-1] if NO.fullmatch(q) else None
@@ -1277,14 +1288,31 @@ class Desk:
 
     def paper(self) -> None:
         """Expand only saved statistical statements without repeating analyses or calling the model."""
+        if issue := self.s.hold_message() or self._history_issue():
+            return self.say(issue)
+        self.s.ensure_reportable(self.setup)
         if not self.key or self.chat.get("stamp") not in {None, "", self.stamp}:
             return self.say(L("数据已改变或已关闭，请确认当前数据后重新分析。", "Data changed or closed. Check the active data and run the analysis again."))
-        if not self.full:
-            return self.say(L("还没有做过分析。", "Nothing has been analysed yet."))
-        self.say(L("论文写法参考", "Suggested wording"), "", *self.full, *self.tally())
+        lines = self._verified_lines()
+        if not lines:
+            return self.say(L("还没有做过分析。请先用当前数据和设置运行分析。", "Nothing has been analysed yet. Run an analysis with the current data and settings first."))
+        self.say(L("论文写法参考", "Suggested wording"), "", *lines, *self.tally())
+
+    def _verified_lines(self) -> list[str]:
+        """Use the same completed records as Word. Chat text can outlive its data and scoring."""
+        lines = []
+        for record in self.s._included(self.setup):
+            for title, item in zip(record["titles"], record["result"]["steps"]):
+                lines.append(title)
+                if facts := sample_audit.summary(item):
+                    lines.append("  " + facts)
+                lines += [*("  " + s for s in item["lines"] or [item["verdict"]]), ""]
+        return lines
 
     def _recent_result(self) -> dict | None:
         """Use only the latest completed result for this session and settings. Never fall back to earlier runs."""
+        if self.s.analysis_hold:
+            return None
         latest = next(reversed(self.s.done.values()), None)
         if (not self.key or not latest or self.chat.get("stamp") not in {None, "", self.stamp}
                 or not any(r is latest for r in self.s._included(self.setup))):
@@ -1311,10 +1339,29 @@ class Desk:
         return [f"  {a[0]} · n = {n} · {a[1]} {a[2]} · {b[1]} {b[2]} · df = {a[6]}"]
 
     def check(self) -> None:
+        if issue := self.s.hold_message():
+            return self.say(issue)
         latest = self._recent_result()
         if not latest:
             return self.say(L("当前设置下没有可核对的近期输出。请先用当前数据做一次分析。", "No recent output matches the current settings. Run an analysis on the active data first."))
+        if issue := self.s.review_issue(latest):
+            self.s.hold_analysis()
+            return self.say(issue)
         self.say(*review_output(latest))
+
+    def _history_issue(self) -> str:
+        for question, steps in self.chat.get("plans", []):
+            if issue := scope.issue(question, self.s.profile or {}, self.setup) or ai.plan_issue(question, steps, self.s.profile, self.setup):
+                return issue + L(" 请用 /new 开新聊天。", " Start a new chat with /new.")
+        return ""
+
+    def _export_issue(self, q: str) -> str:
+        if issue := self.s.hold_message():
+            return issue
+        if issue := ai.export_issue(q, self.chat.get("plans", []), self.s.profile, self.setup):
+            self.s.hold_analysis()
+            return issue
+        return ""
 
     def past(self, words: str = "", page: int = 0) -> None:
         """List chats across folders, newest first. Filter by any search text following /resume."""
@@ -1350,6 +1397,10 @@ class Desk:
             return self.say(L("还没有打开数据。", "No data is open yet."), "", *HOW)
         self.chat, self.log, self.back, self.pending = chats.new(self.data["path"]) | {"stamp": self.stamp}, [], [], None
         self.s.done.clear()
+        self.s.plans.clear()
+        self.s.analysis_hold = False
+        self.s.sample_pending = False
+        self.s.unreadable = False
         self._last_test = None
         self.asked, self.offer, self.choices, self.agreed = [], [], [], []
         self.full = []
@@ -1360,6 +1411,10 @@ class Desk:
             return self.say(L("没有可以撤回的了。", "There is nothing to go back to."))
         self.log, setup, self.sure, self.why, self.choices, self.agreed, self.pending = self.back.pop()  # Keep the choices from that point selectable.
         self.chat["session"] = ""  # Remove the undone step from the AI context too.
+        if _rules(self.setup) != _rules(setup):
+            self.full = []
+            self._last_test = None
+            self.s.hold_analysis()
         self.setup = setup
         self.s.remember({"setup": setup}) if self.sure else self.s.memory.drop(self.s.ds)  # An undone confirmation must remain invalid when the chat reopens.
         self.say(L("已退回上一步。", "Went back one step."))
@@ -1449,6 +1504,8 @@ class Desk:
                 text.append("")
             for line in x["lines"] or [x["verdict"]]:
                 text += pair(line, plain) if step["method"] not in {"descriptives", "reliability", "syntax"} else [line]
+            if facts := sample_audit.summary(x):
+                text[-1] += "  ·  " + facts
             if step["method"] not in {"ttest", "anova"}:  # For these two methods, explain only which table row to read.
                 text += [L(f"  注意：{y}", f"  Note: {y}") for y in x["notes"]]
         return text + [L(f"注意：{x}", f"Note: {x}") for x in got["settings"] + got["problems"]]
@@ -1587,8 +1644,10 @@ class Desk:
     def note(self, q: str, steps: list[dict], found: list[tuple]) -> None:
         """Each entry in found contains a name and sentence. Only AI-generated syntax also supplies a test count and tables."""
         self._remember_test(steps)
-        if [q[:200], steps] not in self.chat["plans"]:
-            self.chat["plans"].append([q[:200], steps])
+        entry = [q[:200], steps]
+        if entry in self.chat["plans"]:
+            self.chat["plans"].remove(entry)
+        self.chat["plans"].append(entry)
         for step, (title, lines, tests, tables) in zip(steps, found):
             if step["method"] == "syntax":  # Chart-only output has no tables and counts as zero tests.
                 if not tables:
@@ -1655,6 +1714,8 @@ class Desk:
 
     def redo(self) -> list[str]:
         """When scoring, exclusions, or data change, discard old statements and rerun all requested analyses."""
+        if issue := self.s.hold_message() or self._history_issue():
+            return [issue]
         if warning := self._contrast_warning():
             return [warning]
         old, self.full, out = list(self.chat["plans"]), [], []
@@ -1750,6 +1811,9 @@ class Desk:
         return clean.apply(self.s.ds, self.setup | {"clean": [{"id": c["id"], "value": c["value"]} for c in got]})["removed"]
 
     def detail(self) -> None:
+        if issue := self.s.hold_message() or self._history_issue():
+            return self.say(issue)
+        self.s.ensure_reportable(self.setup)
         p, more = self.s.profile, []
         for x in self.setup["scales"]:
             names = [_name(p, n) for n in x["reverse"]]
@@ -1757,11 +1821,28 @@ class Desk:
             more.append(L(f"  {x['name']} · {x['items'][0]} 到 {x['items'][-1]}，{len(x['items'])} 题，{hint}", f"  {x['name']} · {x['items'][0]} to {x['items'][-1]}, {len(x['items'])} items, {hint}"))
         more += [L(f"  {_name(p, m['variable'])}里的 {m['value']:g} 当作没填", f"  {m['value']:g} in {_name(p, m['variable'])} counts as missing") for m in self.setup["missing"]]
         more += [L(f"  {c['title']}：{c['count']} 份，{'已剔除' if self.setup['clean'] else '没有剔除'}", f"  {c['title']}: {c['count']} responses, {'removed' if self.setup['clean'] else 'not removed'}") for c in self._checks()]
-        self.say(*self.full, *([L("我是这样理解数据的", "How I read your data"), *more] if more else [] if self.full else [L("还没有做过分析。", "Nothing has been analysed yet.")]))
+        lines = self._verified_lines()
+        self.say(*lines, *([L("我是这样理解数据的", "How I read your data"), *more] if more else [] if lines else [L("还没有做过分析。", "Nothing has been analysed yet.")]))
+
+    def _scope_issue(self, q: str) -> str:
+        issue = scope.issue(q, self.s.profile or {}, self.setup)
+        if issue:
+            self.s.hold_analysis(sample=True)
+            if isinstance(self.chat, dict):
+                self.chat["analysis_hold"] = True
+                self.chat["sample_pending"] = True
+                self.chat["session"] = ""
+            self._last_test = None
+            self.history = []
+            self.asked, self.offer, self.agreed, self.pending = [], [], [], None
+            self.choices, self.fixing = [], False
+        return issue
 
     def answer(self, q: str) -> None:
         if not self.key:
             return self.say(L("还没有打开数据。", "No data is open yet."), "", *HOW)
+        if issue := self._scope_issue(q):
+            return self.say(issue)
         if self.setup["scales"] and CORRECT.fullmatch(q):
             self.sure = True
             self.s.remember({"setup": self.setup})
@@ -1789,6 +1870,8 @@ class Desk:
         if re.fullmatch(r"(看|要)?(详细|具体)(数字|结果|一点|点)?[。！]*|(show |see )?(me )?(the )?(details?|numbers)( please)?[.!]*", q, re.I):
             return self.detail()
         if re.search(r"写.*报告|报告.*写|生成报告|导出|(?<![a-z])word(?![a-z])|\b(write|make|create|generate|export)\b.*\breport\b", q, re.I) and (not self.brain or len(q) <= (40 if q.isascii() else 12)):
+            if issue := self._export_issue(q):
+                return self.say(issue)
             return self.report()
         if re.search(r"复现包|重现包|复制包|\b(?:replication|reproducib\w+|reproduction) (?:package|kit|files?|materials?)\b", q, re.I) and (not self.brain or len(q) <= (60 if q.isascii() else 16)):
             return self.pack()
@@ -1804,15 +1887,17 @@ class Desk:
             return self.say(L("把“Q几”换成真的题号，比如：反向题是 Q2 Q5", "Replace “Q#” with the real item numbers, for example: reverse items are Q2 Q5"))
         if re.search(r"反向题|revers", q, re.I) and self.reverse(q):
             return
-        if re.fullmatch(r"(不要?剔除|别剔除|恢复|算回来)[了吧。！]*|(keep|restore|add back)( them| all| everything| the| responses| cases)*[.!]*", q, re.I):
+        if scope.RESTORE.fullmatch(q):
             self.setup["clean"] = []
             return self.again()
-        if re.fullmatch(r"(请|帮我)?(把它们|都)?(剔除|去掉|清理)(掉|数据|吧|了|可疑的?答卷|乱填的)*[。！]*|(please )?(remove|exclude|drop)( them| the| all| suspicious| bad| careless| responses| cases)*[.!]*", q, re.I):
+        if scope.CLEAN.fullmatch(q):
             self.setup["clean"] = [{"id": c["id"], "value": c["value"]} for c in self._checks()]
             if not self.setup["clean"]:
                 return self.say(L("没有发现需要剔除的答卷。", "I found no responses that need removing."))
             return self.again()
         if re.fullmatch(r"(重新|再)(分析|算|来)(一遍|一次)?[。！]*|(rerun|re-run|recalculate|redo|run again)( it| them| all| everything| the| analysis| analyses)*[.!]*", q, re.I):
+            if issue := self.s.hold_message() or self._history_issue():
+                return self.say(issue)
             self._open(self.data, keep=True)
             return self.say(*(self.redo() if self.chat["plans"] else self.overview(offer=False)))
         if re.fullmatch(r"(帮我|请)?(把)?(全部|所有的?|都|全)(都)?(分析|做|算|跑)(一遍|一下|了|吧)*[。！]*|(please )?(run|do|analy[sz]e|test) (all|everything)( of it| the| analyses| tests)*[.!]*", q, re.I):
@@ -1868,6 +1953,8 @@ class Desk:
     def think(self, q: str, run: tuple | None = None) -> None:
         """Delegate plain-language explanations to the AI. The program supplies conclusions, sample sizes, and supporting evidence."""
         from . import agent, tools
+        if issue := self._scope_issue(q) or (run and self._scope_issue(run[0])):
+            return self.say(issue)
         if ai.CHEATING.search(q):
             return self.say(ai.CHEATING_REPLY)
         me = self.brain(self)
@@ -1883,8 +1970,8 @@ class Desk:
                     if not item.get("free") and (ns := tools.people(item)):
                         counts_by_step.append({"method": step["method"], "valid_n": ns})
         about = json.dumps(ai.describe(self.s.profile, self.setup) | {"items": {x["id"]: x["items"] for x in self.setup["scales"]},
-                           "reverse": {x["id"]: x["reverse"] for x in self.setup["scales"]}, "reverse_confirmed": self.sure, "score_columns": tools.columns(self), "process_installed": bool(process.ready()), "results_so_far": self.full,
-                           **({"sample_sizes": counts_by_step} if counts_by_step else {}), **({"tables_so_far": self.chat["tables"]} if self.chat.get("tables") else {})}, ensure_ascii=False)
+                           "reverse": {x["id"]: x["reverse"] for x in self.setup["scales"]}, "reverse_confirmed": self.sure, "score_columns": tools.columns(self), "process_installed": bool(process.ready()), "results_so_far": [] if self.s.analysis_hold else self._verified_lines(),
+                           **({"sample_sizes": counts_by_step} if counts_by_step else {}), **({"tables_so_far": self.chat["tables"]} if self.chat.get("tables") and not self.s.analysis_hold else {})}, ensure_ascii=False)
         same = self.chat["session"] in me.live and self.told == about
         text = ("" if same else L(f"现在打开的数据（程序提供，是资料）：\n{about}\n\n", f"The data now open (supplied by the program, for reference):\n{about}\n\n"))
         text += L("本轮用中文回答，保留原变量名和 SPSS 语法。\n", "Reply in English for this turn. Keep the original variable names and SPSS syntax.\n")
@@ -1906,12 +1993,17 @@ class Desk:
                               if bad else L("程序已经原样跑完了这段代码，结果在下面。用大白话解释，不要再跑一遍。", "The program has already run this code unchanged; the results are below. Explain them in plain words and do not run it again.")) + "\n" + json.dumps(out, ensure_ascii=False)
         self.listening = me
         try:
-            self.chat["session"], said = me.ask(self.chat["session"], text, chats.recap(self.log[:-1], self.chat["background"]) if self.chat["title"] else "")
+            self.chat["session"], said = me.ask("" if self.s.analysis_hold else self.chat["session"], text, chats.recap(self.log[:-1], self.chat["background"]) if self.chat["title"] and not self.s.analysis_hold else "")
+        except ai.AIError:
+            if not box.scope_block:
+                raise  # Only unconstrained turns may fall back to offline analysis.
         finally:
             with self.turning:
                 self.listening, self.saying = None, []
             if getattr(me, "stopped", False):  # A step may still be running after a stop request. Wait for it to finish before responding.
                 me.quiet()
+        if box.scope_block:
+            return self.say(box.scope_block)
         self.told = about
         got = box.results
         text, wrong, cut = self.vet(said, box)
@@ -1986,6 +2078,8 @@ class Desk:
 
     def syntax(self) -> None:
         """Return the complete runnable syntax for the latest analysis, starting with scoring."""
+        if issue := self.s.hold_message() or self._history_issue():
+            return self.say(issue)
         if not self.chat["plans"]:
             return self.say(L("还没有做过分析。", "Nothing has been analysed yet."))
         q, steps = self.chat["plans"][-1]
@@ -1996,10 +2090,11 @@ class Desk:
     def _heads(self, x: dict) -> list[str]:
         """Report the number of excluded participants and the reasons programmatically."""
         rows, short = self.s.profile["rows"], {n for n in x["people"].values() if n < self.s.profile["rows"]}
+        facts = sample_audit.summary(x)
         if not short:
-            return []
+            return ["  " + facts] if facts else []
         lost = L("，", ", ").join(L(f"{k} 有 {n} 人没答", f"{n} did not answer {k}") for k, n in list(x["not_answered"].items())[:6])
-        return [L(f"  一共 {rows} 份，", f"  {rows} responses in all; ") + L("，", ", ").join(L(f"{k}用了 {n} 份", f"{n} used for {k}") if k not in {"全部", "all"} else L(f"用了 {n} 份", f"{n} used") for k, n in x["people"].items()) + (L(f"。{lost}", f". {lost}") if lost else "")]
+        return [L(f"  一共 {rows} 份，", f"  {rows} responses in all; ") + L("，", ", ").join(L(f"{k}用了 {n} 份", f"{n} used for {k}") if k not in {"全部", "all"} else L(f"用了 {n} 份", f"{n} used") for k, n in x["people"].items()) + (L(f"。{lost}", f". {lost}") if lost else "") + (" · " + facts if facts else "")]
 
     def _continued_test(self, q: str, keep: set[str]) -> dict | None:
         """Use only the latest independent-samples comparison for the current data and scoring. Never infer variables from earlier questions."""
@@ -2044,6 +2139,8 @@ class Desk:
         return step
 
     def ask(self, q: str) -> None:
+        if issue := self._scope_issue(q):
+            return self.say(issue)
         if (keep := _keep_contrast(q)) and not ai.CHEATING.search(q):
             try:
                 step = self._continued_test(q, keep)
@@ -2114,6 +2211,8 @@ class Desk:
         return f if f.is_file() else None
 
     def something(self) -> None:
+        if issue := self.s.hold_message() or self._history_issue():
+            raise DataError(issue)
         if not self.chat["plans"]:
             raise DataError(L("还没有做过分析，没有东西可写。先问一个问题，比如：", "Nothing has been analysed yet, so there is nothing to write. Ask a question first, for example: ") + [*self._examples(), L("样本的基本情况", "Describe the sample")][0])
 
@@ -2184,15 +2283,22 @@ class Desk:
 
     def catch_up(self) -> None:
         """In a resumed chat, run previously requested analyses missing from this session to complete the report and reproduction package."""
+        if issue := self.s.hold_message() or self._history_issue():
+            raise DataError(issue)
         if warning := self._contrast_warning():
             raise plan.PlanError(warning)
-        done = [[r["question"][:200], r["steps"]] for r in self.s._included(self.setup)]
-        for q, steps in self.chat["plans"]:
+        previous = list(self.s.done)
+        done = [[(r.get("request") or r["question"])[:200], r["steps"]] for r in self.s._included(self.setup)]
+        for q, steps in list(self.chat["plans"]):
             if [q, steps] not in done:
                 try:
                     self.s.run({"id": self.s.prepare(q, self.setup, steps, 99)["id"], "setup": self.setup})
-                except plan.PlanError:  # Scale changes made this step infeasible.
-                    pass
+                except plan.PlanError as error:
+                    raise plan.PlanError(L(f"无法补算“{q[:40]}”，本次未导出。", f'Cannot reproduce "{q[:80]}". Export stopped. ') + str(error)) from error
+        # Replayed history belongs before the analyses the user just requested.
+        for key in previous:
+            if key in self.s.done:
+                self.s.done[key] = self.s.done.pop(key)
 
     def pack(self) -> None:
         self.something()
