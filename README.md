@@ -1,14 +1,18 @@
 # StatSide · AI assistant for SPSS
 
-[中文说明](README.zh-CN.md) · [Download v0.1.2 source](https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.1.2.zip) · [Setup](#from-source) · [Practice survey](#try-the-practice-survey) · [Verification](#verification)
+> **Preview limitation.** For subgroup analyses, work on a separately saved copy containing only the intended cases. Verify the sample size, selected variables and method against the SPSS output. A request such as “women only” can be missed by the original offline parser.
+
+[中文说明](README.zh-CN.md) · [Download preview source](https://github.com/Wise-Zhi/StatSide/archive/refs/heads/main.zip) · [Setup](#from-source) · [Word example](sample/welch-en.docx) · [Evidence](docs/evidence.md)
 
 Ask a question in the **SPSS Syntax Editor**, run the analysis in your local copy of SPSS, and trace the numbers in your Word report back to the original output. Use English or Chinese in the same session. A separate terminal is optional.
 
 > Compare anxiety by gender using Welch's t test, Female minus Male.
 
-![StatSide in the SPSS 27 Syntax Editor answering a Chinese request for Welch's t test, female minus male](docs/syntax-editor.png)
+See the [English Word report](sample/welch-en.docx) from an offline replay of this question, including the scoring rules, group statistics and SPSS syntax.
 
-*SPSS 27 running the Chinese equivalent of the question above, offline. R2.sav is a copy of the synthetic survey. [See the group order and selected row in /check](docs/syntax-check.png).*
+![English question and Welch result inside the SPSS 27 Syntax Editor](docs/editor-en.png)
+
+*Live SPSS 27 Syntax Editor with the English practice dataset. The built-in templates ran offline. [Check the row and groups](docs/editor-check-en.png) · [Inspect the syntax](docs/editor-syntax-en.png) · [See the whole window with local menus](docs/editor-en-full.png).*
 
 **Windows x64 · Source preview 0.1.2.** Full analyses require a licensed local copy of IBM SPSS Statistics and its Python 3 components. Live checks focused on SPSS 27. Other versions need verification. StatSide is an independent project with no IBM affiliation.
 
@@ -47,7 +51,7 @@ With the Welch request at the top of this page, expect 175 female and 148 male o
 
 One installation supports both languages. Ask in either language, or type `Reply in English` or `用中文回答`. Fields, group labels and table names keep their original wording.
 
-The Syntax Editor marks your questions with `▌ You` and responses with `● AI`. Both use the current SPSS theme. Starting the assistant leaves other syntax windows and their color settings unchanged. The optional terminal supports Ctrl plus the mouse wheel for zoom. See [a real terminal window](docs/terminal.png) replaying recorded results from the Chinese practice survey.
+The Syntax Editor marks your questions with `▌ You` and responses with `● AI`. Both use the current SPSS theme. Starting the assistant leaves other syntax windows and their color settings unchanged. The optional terminal supports Ctrl plus the mouse wheel for zoom. [See the optional terminal](docs/terminal-en.png) and [its row check](docs/check-en.png) replaying recorded SPSS output.
 
 ## Privacy and interpretation
 
@@ -68,6 +72,8 @@ uv run --locked statside --register
 The self-test runs offline. The last command registers this environment in your existing SPSS profiles. It stops if it finds a conflicting extension. Keep the project and its environment in place. Open SPSS yourself and run `STATSIDE.` whenever you need it. Before moving, updating or removing the project, run `uv run --locked statside --unregister` in the original folder. To try it without registering, skip the last line and run `uv run --locked statside` after opening SPSS.
 
 ## Verification
+
+The [walkthrough test](tests/test_walkthrough.py) enters the question in English and Chinese, checks the submitted syntax, replays a saved SPSS 27 output table and compares the Word text to the published examples. It runs without a live SPSS session or model. See [how to check each claim](docs/evidence.md).
 
 Run `uv run --locked --with scipy==1.17.1 python validation/run.py all` for the numerical checks against the supplied synthetic data and recorded SPSS output. These checks require neither SPSS nor a live model. See the [validation guide](validation/README.md) for scope and limitations.
 

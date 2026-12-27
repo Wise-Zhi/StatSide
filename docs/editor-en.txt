@@ -1,0 +1,27 @@
+▌ You Open Demo.sav
+
+● AI  Demo.sav  326 responses · 26 variables
+
+    Anxiety         Q1–Q10   reversed Q3 Q7
+    Social support  Q11–Q22  no candidates flagged
+
+  Are the reversed items right?
+    1  Yes
+    2  No
+
+▌ You correct
+
+● AI  Noted.
+
+▌ You Compare anxiety by gender using Welch’s t test, Female minus
+      Male.
+
+● AI  No clear difference in Anxiety, Welch (equal variances not
+      assumed) between Female and Male
+    └ t(319.663) = 1.438  ·  p = .151, mean difference (Female −
+    Male) = 1.191, 95% CI [−0.438, 2.820]  ·  Cohen’s d = 0.16
+
+─────────────────────────────────────────────────
+>
+─────────────────────────────────────────────────
+  No AI connected · /model  |  326 responses  |  /paper results  |…

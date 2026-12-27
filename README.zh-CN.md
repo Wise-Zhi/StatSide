@@ -1,6 +1,8 @@
 # StatSide · SPSS 统计助手
 
-[English](README.md) · [下载 0.1.2 源码](https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.1.2.zip) · [安装](#从源码运行) · [使用指南](docs/usage.md) · [示例报告](sample/示例报告.docx) · [验证方法](validation/README.md)
+> **预览版提示**　如需分析子样本，请先另存一份只包含目标个案的数据，核对样本量、变量和分析方法。早期离线解析可能漏掉「只看女生」这样的限制。
+
+[English](README.md) · [下载预览源码](https://github.com/Wise-Zhi/StatSide/archive/refs/heads/main.zip) · [安装](#从源码运行) · [使用指南](docs/usage.md) · [示例报告](sample/示例报告.docx) · [验证方法](validation/README.md)
 
 在 **SPSS 语法编辑器**里用中文或英文提问。确认计分规则后，本机 SPSS 执行分析。你可以查看语法、对照原表，再导出 Word 报告和可复跑的语法。
 
@@ -10,9 +12,11 @@
 
 *SPSS 27 实机截图。R2.sav 是随附模拟数据的副本。这里未连接模型，输入 `/check` 可[查看所用检验行和组别顺序](docs/syntax-check.png)。*
 
+对照这道题的 [中文 Word](sample/welch-zh.docx) 与 [英文 Word](sample/welch-en.docx)。[双语回放测试](tests/test_walkthrough.py)从提问开始，使用保存的 SPSS 27 输出，检查组序、检验行、语法和导出正文。详见[功能与验证范围](docs/evidence.md)。
+
 ## 第一次使用
 
-1. [下载源码 ZIP](https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.1.2.zip)，解压后[从源码注册一次](#从源码运行)。注册不会启动 SPSS。本版不提供 Windows 安装包，请跳过 `install.ps1`。
+1. [下载源码 ZIP](https://github.com/Wise-Zhi/StatSide/archive/refs/heads/main.zip)，解压后[从源码注册一次](#从源码运行)。注册不会启动 SPSS。本版不提供 Windows 安装包，请跳过 `install.ps1`。
 2. 自己打开 SPSS。安装时已开着的 SPSS 需先保存工作再重启。在空白语法窗口输入 `STATSIDE.`，选中这一行，按 **Ctrl+R**。末尾是英文句点。
 3. 在 `>` 后输入 `1` 留在语法编辑器，或输入 `2` 打开独立终端，按回车确认。首次设置 AI 服务时可以选**跳过**，无须 API Key。
 
