@@ -1,6 +1,6 @@
 [project]
 name = "statside"
-version = "0.2.0.dev0"
+version = "0.2.0"
 description = "AI assistant that runs SPSS for you, inside SPSS"
 requires-python = ">=3.12,<3.13"
 dependencies = [

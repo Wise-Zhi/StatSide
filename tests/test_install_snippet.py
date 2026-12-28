@@ -1,4 +1,4 @@
-"""Protect the published SPSS installer and keep it out of candidate setup."""
+"""Keep both languages and the SPSS installer on the same reviewed release."""
 import ast
 import hashlib
 import html
@@ -12,11 +12,11 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
-# SHA-256 of the exact v0.1.2 files at b70076f6a6310e74529fc0fc964e9c01fbb4a931.
-# A source archive or shallow checkout may not have the tag available.
-BLOCK_SHA256 = "5f88591584a09b9cf99b0f0e25e44766b834a22e2bd341196d9b823914e194ec"
-INSTALLER_SHA256 = "74e5a65b6a64b4d738c2db3b2de70d4b6f9b4dc5d70224610673e54492f8dc45"
-INSTALLER_URL = "https://raw.githubusercontent.com/Wise-Zhi/StatSide/v0.1.2/docs/install-0.1.2.py"
+BLOCK_SHA256 = "f640c7e2d86a736fb3440b9f3e1c1bee3fc5a99ead3b0e792da34e0fd562301b"
+INSTALLER_SHA256 = "9363f98ca99087a134d31e75815270e6b3e34258a1a9eb44ad6b9b57827e1c02"
+INSTALLER_URL = "https://raw.githubusercontent.com/Wise-Zhi/StatSide/v0.2.0/docs/install-0.2.0.py"
+DOWNLOAD_URL = "https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.2.0.zip"
+RELEASE_URL = "https://github.com/Wise-Zhi/StatSide/releases/tag/v0.2.0"
 SOURCE_SETUP = """uv sync --locked --python 3.12
 uv run --locked statside --self-test
 uv run --locked statside --register"""
@@ -34,14 +34,20 @@ def published_program():
 
 def test_bootstrap_is_pinned_and_spss_python_38_compatible(published_program):
     ast.parse(published_program, feature_version=(3, 8))
-    installer = (DOCS / "install-0.1.2.py").read_bytes()
+    installer = (DOCS / "install-0.2.0.py").read_bytes()
     assert hashlib.sha256(installer).hexdigest() == INSTALLER_SHA256
     code = installer.decode("utf-8")
     ast.parse(code, feature_version=(3, 8))
     assert f'pin = "{INSTALLER_SHA256}"' in published_program
     assert f'url = "{INSTALLER_URL}"' in published_program
-    assert 'SOURCE_URL = "https://codeload.github.com/Wise-Zhi/StatSide/zip/refs/tags/v0.1.2"' in code
-    assert 'SOURCE_SHA256 = "12b8af22990c21528fb48c75730940c5e1e660f95097046f40fd53e12dd107c1"' in code
+    assert 'SOURCE_URL = "https://codeload.github.com/Wise-Zhi/StatSide/zip/refs/tags/v0.2.0"' in code
+    assert 'SOURCE_SHA256 = "f648c8ebb019cb89e2949ef73612cb19b992278b49020b48ed18e91861ca900c"' in code
+
+
+def test_old_versioned_bootstrap_is_unchanged():
+    # Existing copies of the old block must still match their own archived pin.
+    old = (DOCS / "install-0.1.2.py").read_bytes()
+    assert hashlib.sha256(old).hexdigest() == "74e5a65b6a64b4d738c2db3b2de70d4b6f9b4dc5d70224610673e54492f8dc45"
 
 
 def test_changed_download_stops_before_execution(monkeypatch, published_program):
@@ -60,25 +66,24 @@ def test_changed_download_stops_before_execution(monkeypatch, published_program)
 
 
 @pytest.mark.parametrize("name", ["README.md", "README.zh-CN.md", "docs/index.html", "docs/zh.html"])
-def test_candidate_setup_does_not_send_users_to_the_old_release(name):
+def test_setup_uses_the_exact_new_block(name, published_program):
     text = (ROOT / name).read_text(encoding="utf-8")
-    assert SOURCE_SETUP in text
-    # The version can appear in a warning, but setup must not link to the tag or live manuals.
+    block = "BEGIN PROGRAM Python3.\n" + published_program + "\nEND PROGRAM."
+    assert html.unescape(text).count(block) == 1
+    assert text.count("BEGIN PROGRAM Python3.\nimport hashlib") == 1
+    if name.endswith(".md"):
+        assert SOURCE_SETUP in text
     decoded = unquote(html.unescape(text)).lower()
-    for old in (
-        "begin program python3.", "install.sps", "install-0.1.2.py", "v0.1.2.zip", "/v0.1.2",
-        "/archive/", "/releases", "/refs/tags/", "codeload.github.com", "/blob/main/readme",
-        "/blob/main/docs/installation.md", "wise-zhi.github.io/statside/",
-    ):
+    for old in ("install-0.1.2.py", "v0.1.2.zip", "/releases/tag/v0.1.2", "0.2.0.dev0", "{{statside_install_block}}"):
         assert old not in decoded
 
 
 @pytest.mark.parametrize("name,status,model,error", [
-    ("index.html", "Unreleased", "online model",
+    ("index.html", "pre-release", "online model",
      "Network error. This analysis did not finish. Check your connection and try again."),
-    ("zh.html", "尚未发布", "在线模型", "网络异常，未完成本次分析。请检查网络后重试。"),
+    ("zh.html", "预发布版", "在线模型", "网络异常，未完成本次分析。请检查网络后重试。"),
 ], ids=["en", "zh"])
-def test_candidate_pages_describe_and_copy_source_setup(name, status, model, error):
+def test_pages_describe_and_copy_spss_setup(name, status, model, error, published_program):
     page = (DOCS / name).read_text(encoding="utf-8")
     body = page.split("<body>", 1)[1]
     hero = body.split('<section class="wrap hero"', 1)[1].split("</section>", 1)[0]
@@ -90,11 +95,14 @@ def test_candidate_pages_describe_and_copy_source_setup(name, status, model, err
     ))
     assert page.count('id="snippet"') == 1 and 'src="install-copy.js"' in page
     assert page.count('id="copy"') == 1
-    assert re.findall(r'<code id="snippet">(.*?)</code>', page, re.S) == [SOURCE_SETUP]
+    [snippet] = re.findall(r'<code id="snippet">(.*?)</code>', page, re.S)
+    assert html.unescape(snippet) == "BEGIN PROGRAM Python3.\n" + published_program + "\nEND PROGRAM."
     assert 'class="download" href="#install"' in hero and 'id="install"' in page
     [data] = re.findall(r'<script type="application/ld\+json">(.*?)</script>', page, re.S)
     app = json.loads(data)
-    assert not {"softwareVersion", "downloadUrl", "releaseNotes"} & app.keys()
+    assert app["softwareVersion"] == "0.2.0"
+    assert app["downloadUrl"] == DOWNLOAD_URL and DOWNLOAD_URL in hero
+    assert app["releaseNotes"] == RELEASE_URL and RELEASE_URL in body
     assert status in app["description"] and model in app["softwareRequirements"]
     for attr in ('name="description"', 'property="og:description"'):
         assert f'<meta {attr} content="{html.escape(app["description"])}">' in page

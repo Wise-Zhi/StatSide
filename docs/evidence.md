@@ -2,7 +2,7 @@
 
 [English overview](../README.md) · [中文说明](../README.zh-CN.md) · [使用指南](usage.md) · [Windows tests](https://github.com/Wise-Zhi/StatSide/actions/workflows/tests.yml)
 
-StatSide is an independent Windows assistant for IBM SPSS Statistics. In the [unreleased source](../README.md#quick-start), AI chat requires a working online model and a valid API key in both the Syntax Editor and the terminal. Both views support English and Chinese. If the model is unavailable, analysis pauses without falling back to local rules. A licensed local SPSS installation with Python 3 computes the statistics. Earlier live checks focused on SPSS 27.
+StatSide is an independent assistant for IBM SPSS Statistics. [Install the v0.2.0 pre-release in SPSS](../README.md#quick-start) on Windows x64, then run `STATSIDE.` yourself. Choose `1` for the Syntax Editor (recommended) or `2` for the terminal. Both views support English and Chinese. AI chat requires a working online model and a valid API key. If the model is unavailable, analysis pauses without falling back to local rules. A licensed local SPSS installation with Python 3 computes the statistics. Live checks used SPSS 27.
 
 ## When the provider cannot answer
 
@@ -36,7 +36,7 @@ The [recorded SPSS table](../tests/spss27/sav_ttest.xml) orders males before fem
 
 | User question | Source and checks |
 | --- | --- |
-| How does SPSS launch the assistant? | [Extension](../src/statside/worker/STATSIDE.py), [source registration](../src/statside/calling.py), [registration tests](../tests/test_calling.py) |
+| How does SPSS launch the assistant? | [Installation block](install.sps), [v0.2.0 installer](install-0.2.0.py), [extension](../src/statside/worker/STATSIDE.py), [source registration](../src/statside/calling.py) and [registration tests](../tests/test_calling.py) |
 | Does it work on the active dataset? | [SPSS connection](../src/statside/spss.py) and [worker](../src/statside/worker/spss_worker.py) read snapshots and submit syntax. Back up your data because some commands add variables. |
 | How do questions reach the online model? | [Chat session](../src/statside/desk.py), [model providers](../src/statside/connect.py) and [model tools](../src/statside/agent.py). Read the [privacy notes](../README.md#privacy-and-interpretation) before connecting. |
 | How are group order and test row retained? | [Contrast parsing](../src/statside/contrast.py), [row and direction tests](../tests/test_contrasts.py) and [conflicting follow-up tests](../tests/test_contrast_session.py) |
@@ -52,10 +52,12 @@ uv run --locked python -m pytest -q tests/test_walkthrough.py tests/test_contras
 uv run --locked --with scipy==1.17.1 python validation/run.py all
 ```
 
-The walkthrough uses a simulated window and recorded SPSS output. It is designed to check the question, submitted syntax, selected row, group order, response and Word text. The independent calculations use the same underlying practice responses. Passing these checks provides no estimate of accuracy on unseen requests, reliability across SPSS versions, cloud model quality or comparative usability. A live test still requires opening SPSS, running the commands, and inspecting the original Viewer.
+The walkthrough uses a simulated window, a fixed model response and recorded SPSS output. It is designed to check the question, submitted syntax, selected row, group order, response and Word text. The independent calculations use the same underlying practice responses. Passing these checks provides no estimate of accuracy on unseen requests, reliability across SPSS versions, cloud model quality or comparative usability. A live test still requires opening SPSS, running the commands, and inspecting the original Viewer.
 
 ## 中文核验说明
 
-当前源码的 AI 提问需要有效的 API Key 和可用的在线模型。统计量由本机 SPSS 计算。旧版截图与本地回放只用于核对特定示例，不能证明在线服务可用。
+[v0.2.0 预发布版](../README.zh-CN.md#第一次使用)的 AI 对话需要可用的在线模型和有效的 API Key。统计量由本机 SPSS 计算。2026 年 12 月 28 日在 Windows 上用 SPSS 27 和 DeepSeek（`deepseek-flash`）测试模拟问卷。[相关分析](connected-zh.png)使用 323 对有效分数，[查看器](connected-check-zh.png)与 Word 报告的结果一致。
+
+将测试配置改为不可达的服务地址并使用测试密钥后，Welch 请求没有生成组间比较表，导出尝试也未改写原报告。新会话[连接失败](network-zh.png)后，[核对、语法和 Word 导出](network-hold-zh.png)均未返回结果。若在 SPSS 已开始计算后断线，查看器可能保留部分表格。请重新分析并核对后再引用。旧版截图和本地回放只用于核对特定示例。
 
 用同一份模拟数据，核对反向题后输入上面的中文问题。输入 `/check` 检查第二行和女生减男生的顺序，再输入「看语法」和「写报告」。对照原始输出、Word 和语法附录。SPSS 按原组码顺序执行，报告按要求换向。中英文示例由留存表回放生成。回放测试针对两个指定问法，不能据此推算陌生问题的出错率。

@@ -1,12 +1,12 @@
 # StatSide · SPSS 统计助手
 
-> **请复查旧版做过的子样本分析。** 早期版本可能漏掉“只看女生”等条件。当前源码识别到无法执行的筛选条件时会暂停分析。需要子样本时，请先打开只含目标个案的数据副本。[问题复现和核对方法](docs/sample-checks.md#哪些人进入了分析)
+> **请复查旧版做过的子样本分析。** 早期版本可能漏掉“只看女生”等条件。StatSide 识别到无法执行的筛选条件时会暂停分析。需要子样本时，请先打开只含目标个案的数据副本。[问题复现和核对方法](docs/sample-checks.md#哪些人进入了分析)
 
-[English](README.md) · [从源码注册](#从源码运行) · [第一次使用](#第一次使用) · [使用指南](docs/usage.md) · [示例报告](sample/示例报告.docx) · [验证方法](validation/README.md)
+[English](README.md) · [在 SPSS 中安装](#第一次使用) · [下载 v0.2.0 源码](https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.2.0.zip) · [使用指南](docs/usage.md) · [示例报告](sample/示例报告.docx) · [验证方法](validation/README.md)
 
 **AI 对话必须联网。** 请先选择可用的在线模型并配置有效的 API Key。在 **SPSS 语法编辑器**里用中文或英文提问，模型帮助理解问题，本机 SPSS 计算统计量。你可以查看语法、对照原表，再导出 Word 报告和可复跑的语法。
 
-**当前源码尚未发布**，适用于 Windows x64。完整分析需要已授权的 IBM SPSS Statistics 和它自带的 Python 3 组件。以往实测以 SPSS 27 为主，其他版本仍需验证。StatSide 是独立项目，与 IBM 没有隶属关系。
+**v0.2.0 预发布版 · Windows x64**。完整分析需要已授权的 IBM SPSS Statistics 和随附的 Python 3 组件。[联网实测](docs/evidence.md#中文核验说明)使用 SPSS 27，其他版本仍需验证。StatSide 是独立项目，与 IBM 没有隶属关系。
 
 ![SPSS 27 语法编辑器中提问，指定 Welch 检验和女生减男生的顺序](docs/syntax-editor.png)
 
@@ -16,14 +16,33 @@
 
 ## 第一次使用
 
-**请[从当前源码注册](#从源码运行)。** v0.1.2 的安装语法和源码压缩包只对应旧版。已有注册的用户请先查看[安装与撤销说明](docs/installation.md#中文说明)。
+**在 SPSS 里安装一次。** 已注册过 StatSide 的用户请先看[升级与撤销说明](docs/installation.md#升级与撤销)。安装程序遇到冲突会停止，不会自动覆盖已有注册。
 
-1. 注册成功后，在 SPSS 打开练习数据或研究数据副本。若安装提示需要重启，请保存工作后再重启 SPSS。
+在 SPSS 新建空白语法窗口，粘贴下面的[安装语法](docs/install.sps)。从 `BEGIN PROGRAM Python3.` 到 `END PROGRAM.` 全部选中，按 **Ctrl+R**。
+
+```spss
+BEGIN PROGRAM Python3.
+import hashlib, urllib.request
+url = "https://raw.githubusercontent.com/Wise-Zhi/StatSide/v0.2.0/docs/install-0.2.0.py"
+pin = "9363f98ca99087a134d31e75815270e6b3e34258a1a9eb44ad6b9b57827e1c02"
+with urllib.request.urlopen(url, timeout=60) as response:
+    code = response.read(65537)
+if hashlib.sha256(code).hexdigest() != pin:
+    raise RuntimeError("StatSide download could not be verified")
+setup = {"__name__": "statside_setup"}
+exec(compile(code, "StatSide setup", "exec"), setup)
+setup["main"]("install")
+END PROGRAM.
+```
+
+请保持联网，等 SPSS 显示安装结果。安装语法会下载并核验 [v0.2.0 安装脚本](docs/install-0.2.0.py)，再下载源码、准备独立的 Python 环境并注册命令。首次安装可能需要几分钟，无需手动解压 ZIP 或打开 PowerShell。[安装详情](docs/installation.md#中文说明) · [手动从源码注册](#从源码运行)
+
+1. 注册成功后，如提示重启，请先保存工作并重启 SPSS。打开练习数据或已脱敏的研究数据副本。
 2. 在空白语法窗口输入 `STATSIDE.`，末尾是英文句点。只选中这一行，按 **Ctrl+R**。
-3. 在 `>` 后输入 `1` 留在语法编辑器，或输入 `2` 打开独立终端。选择在线服务，在设置中填写 API Key 并确认模型。旧版没有配置密钥的用户，请在首次设置时或用 `/model` 重新配置。
+3. 在 `>` 后，**推荐输入 `1` 留在语法编辑器**，也可输入 `2` 打开独立终端。选择在线服务，在设置中填写 API Key 并确认模型。旧版没有配置密钥的用户，请在首次设置时或用 `/model` 重新配置。
 4. 确认计分、缺失值、样本和组序。筛选条件未解决时，[`/check` 会停下并提示不要沿用旧结果](docs/syntax-blocked.png)。
 
-**模型不可用时，分析暂停。** 未配置模型、密钥无效或额度用完时，请用 `/model` 检查配置或向服务方确认额度。[断网时](docs/network-zh.png)，StatSide 提示“网络异常，未完成本次分析。请检查网络后重试。”[核对与导出](docs/network-hold-zh.png)不会沿用上一题的数字。如果 SPSS 已产生部分输出，请等重新分析完成后再引用。
+**模型不可用时，分析暂停，不会回退到离线规则。** 未配置模型、密钥无效或额度用完时，请用 `/model` 检查配置或向服务方确认额度。[断网时](docs/network-zh.png)，StatSide 提示“网络异常，未完成本次分析。请检查网络后重试。”[核对、语法和导出](docs/network-hold-zh.png)不会沿用上一题的数字。如果 SPSS 已产生部分输出，请重新分析并核对后再引用。
 
 **谁在回答？** 语法编辑器和终端里，**AI** 标出模型参与的回答，**StatSide** 标出打开数据、确认计分、核对原表和连接异常等程序提示。
 
@@ -80,7 +99,7 @@
 
 ## 从源码运行
 
-如果这台电脑从未启动过 SPSS，请先手动打开一次再退出。安装 [uv](https://docs.astral.sh/uv/) 后，将当前源码放在准备长期保留的文件夹，在项目根目录打开 PowerShell。源码使用 Python 3.12。
+需要自行管理 Python 环境时可选此方式。若从未启动过 SPSS，请先打开一次再退出。安装 [uv](https://docs.astral.sh/uv/)，将 [v0.2.0 源码](https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.2.0.zip)解压到准备长期保留的文件夹，在项目根目录打开 PowerShell。源码使用 Python 3.12。
 
 ```powershell
 uv sync --locked --python 3.12
@@ -98,4 +117,4 @@ uv run --locked statside --register
 
 [版本说明](CHANGELOG.md) · [开发与打包](docs/development.md) · [反馈问题](https://github.com/Wise-Zhi/StatSide/issues)
 
-项目尚未指定许可证。反馈时请用模拟数据，移除密钥、真实答卷、路径和身份信息。
+StatSide 尚未指定项目级开源许可证。反馈时请用模拟数据，移除密钥、真实答卷、路径和身份信息。

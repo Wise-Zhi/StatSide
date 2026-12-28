@@ -1,41 +1,55 @@
 # Install StatSide in SPSS on Windows
 
-[English quick start](../README.md#quick-start) · [中文说明](#中文说明)
+[English quick start](../README.md#quick-start) · [Upgrade or remove](#upgrade-or-remove) · [中文说明](#中文说明) · [升级与撤销](#升级与撤销)
+
+**v0.2.0 pre-release · Windows x64.** Use a licensed copy of IBM SPSS Statistics with its Python 3 components. [Live checks](evidence.md#when-the-provider-cannot-answer) used SPSS 27. Other versions need verification.
+
+1. If you have an existing registration, [check the upgrade steps](#upgrade-or-remove) first. StatSide leaves conflicting registrations in place.
+2. Paste the [installation block](install.sps) into a blank SPSS Syntax Editor. Select everything from `BEGIN PROGRAM Python3.` through `END PROGRAM.` and press **Ctrl+R**. Stay online and keep SPSS open until you see the result.
+3. After registration, save your work and restart SPSS if prompted. In a new syntax window, type `STATSIDE.` including the period. Select **only that line** and press **Ctrl+R**. Enter `1` for the Syntax Editor (recommended) or `2` for the terminal.
+
+**Both views require a working online model and a valid API key for AI chat.** Choose a provider and confirm the model in setup or with `/model`. Enter your key only in setup. If the key is rejected, quota runs out or the connection fails, analysis pauses without an offline fallback. SPSS computes the statistics locally. [Review data sharing and potential charges](../README.md#privacy-and-interpretation) before opening research data.
 
 ## What runs
 
-**This source checkout is unreleased.** Follow [source setup](../README.md#from-source) on Windows x64 with licensed SPSS and its Python 3 components. Registration is per user and per SPSS version. Earlier live checks focused on SPSS 27. Other versions need verification.
+The block checks the SHA-256 digest of the [v0.2.0 installer](https://raw.githubusercontent.com/Wise-Zhi/StatSide/v0.2.0/docs/install-0.2.0.py) before running it. The installer verifies selected files from the [tagged source](https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.2.0.zip) and the pinned uv wheel and executable. It prepares a private Python 3.12 environment using `uv.lock` and runs a local self-test without your research data or API key. The first download can take several minutes and use hundreds of MB.
 
-Downloading dependencies requires internet access. The installation self-test runs locally without a model, key or research data. Open SPSS and run `STATSIDE.` in a new syntax window. Choose `1` for the editor or `2` for the terminal.
+- Keep `%LOCALAPPDATA%\StatSide\0.2.0` in place while registered. Setup registers `STATSIDE.py` and `STATSIDE.xml` in `%LOCALAPPDATA%\IBM\SPSS\Statistics\<major version>\extensions` for the current user and SPSS version.
+- If a download or verification fails, check access to GitHub, Python releases and PyPI. Keep the verification steps intact. [Manual source setup](../README.md#from-source) is an alternative if your institution restricts downloads from SPSS.
 
-**AI chat requires an online model.** If you previously used StatSide without a key, configure the provider, API key and model in setup or with `/model`. If setup is incomplete, the key is rejected, the quota runs out or the connection fails, analysis pauses. StatSide does not switch to local rules. SPSS computes the statistics on your computer.
+## Upgrade or remove
 
-## Troubleshooting and removal
+Close StatSide and back up the existing registration. Use the original installation method for each SPSS profile. Leave unfamiliar or modified extensions in place until you identify them.
 
-- **Existing command.** A different or modified registration is left alone. Back it up and unregister it using the original installation before switching. For a source checkout, run `uv run --locked statside --unregister` in the original project directory. Do not use the source and in-SPSS installations at once.
-- **Source setup.** If dependencies fail to download, check access to the required Python packages. Keep the checkout and its environment in place while registered.
+- **Installed in SPSS.** Open the block for the installed version, either [v0.1.2](https://github.com/Wise-Zhi/StatSide/blob/v0.1.2/docs/install.sps) or [v0.2.0](install.sps). Change only `setup["main"]("install")` to `setup["main"]("unregister")` in a copy. Run the entire block online in that SPSS version. After successful removal, restart SPSS. To upgrade, run the unmodified [v0.2.0 block](install.sps).
+- **Registered from source.** Exit SPSS and run `uv run --locked statside --unregister` in the original project folder before switching installations.
 
-### Existing v0.1.2 installations only
+Unregistering keeps data, settings and the runtime. Remove a version folder only after all SPSS profiles using it are unregistered. Update any custom menu shortcuts after upgrading.
 
-The [installation block](install.sps) downloads the [v0.1.2 installer](install-0.1.2.py) from GitHub and checks its SHA-256 digest. The installer verifies selected source files and the pinned uv wheel and executable, sets up Python 3.12, runs a local self-test and registers two extension files. The original installation was tested on SPSS 27 with Python 3.8.2. This block cannot install the unreleased changes.
-
-- **Installation directory.** The runtime is in `%LOCALAPPDATA%\StatSide\0.1.2`. Do not move it. Each SPSS profile uses `%LOCALAPPDATA%\IBM\SPSS\Statistics\<major version>\extensions\STATSIDE.py` and `STATSIDE.xml`.
-- **Remove a v0.1.2 registration.** Close StatSide. In the [installation block](install.sps), change only `setup["main"]("install")` to `setup["main"]("unregister")`. Run the whole block again, then restart SPSS. This fetches the same checked installer and keeps your runtime, data and settings. Remove the version folder manually only after all profiles using it are unregistered. Keep your research files elsewhere.
+The [v0.1.2 installer](install-0.1.2.py) used `%LOCALAPPDATA%\StatSide\0.1.2`. That installation was tested with SPSS 27 and its bundled Python 3.8.2.
 
 ## 中文说明
 
-**当前源码尚未发布。** 在 Windows x64 上使用已授权的 SPSS 和随附的 Python 3 组件，按[源码说明](../README.zh-CN.md#从源码运行)注册。注册按用户和 SPSS 版本分别进行。以往实测以 SPSS 27 为主，其他版本尚待验证。
+**v0.2.0 预发布版 · Windows x64**。需要已授权的 IBM SPSS Statistics 和随附的 Python 3 组件。[联网实测](evidence.md#中文核验说明)使用 SPSS 27，其他版本仍需验证。
 
-首次下载依赖需要联网。安装自检在本机运行，无需研究数据、模型或密钥。打开 SPSS 后，在空白语法窗口运行 `STATSIDE.`。输入 `1` 留在语法编辑器，输入 `2` 切换到终端。
+1. 已有注册时先看[升级与撤销](#升级与撤销)。安装程序遇到冲突会停止，保留原注册。
+2. 新建空白 SPSS 语法窗口，粘贴[首页安装语法](../README.zh-CN.md#第一次使用)。从 `BEGIN PROGRAM Python3.` 到 `END PROGRAM.` 全部选中，按 **Ctrl+R**。保持联网，等 SPSS 显示安装结果。
+3. 注册成功后，如提示重启，请先保存工作并重启 SPSS。在新语法窗口输入 `STATSIDE.`，保留英文句点。**只选中这一行**，按 **Ctrl+R**。推荐输入 `1` 留在语法编辑器，也可输入 `2` 打开独立终端。
 
-**AI 对话必须连接在线模型。** 旧版无密钥的用户请在首次设置时或用 `/model` 重新配置服务、API Key 和模型。未配置、Key 错误、额度用完或断网时暂停分析，不会转用本地规则。统计量由本机 SPSS 计算。
+**两种界面的 AI 对话都需要可用的在线模型和有效的 API Key。** 首次设置时或用 `/model` 选择服务并确认模型。只在设置流程中填写密钥。密钥无效、额度耗尽或断网时暂停分析，不会转用离线规则。统计量由本机 SPSS 计算。使用研究数据前，请先了解[数据传输和计费](usage.md#模型与数据)。
 
-- **旧版冲突。** 检测到不同版本或自定义的同名扩展时会停止。请先备份原注册，按原安装方式撤销。源码版可在原目录运行 `uv run --locked statside --unregister`。不要混用两套注册。
-- **源码安装。** 如依赖下载失败，请检查能否访问所需的 Python 软件源。注册期间请保留源码目录和虚拟环境。
+安装语法校验 [v0.2.0 安装脚本](install-0.2.0.py)的 SHA-256 后再执行。脚本核验指定源码文件和 uv，准备独立的 Python 3.12 环境并运行本机自检。自检无需研究数据或密钥。首次下载可能需要几分钟，流量可达数百 MB。
 
-### 仅适用于已安装的 v0.1.2
+- 程序位于 `%LOCALAPPDATA%\StatSide\0.2.0`，注册期间请勿移动。安装程序在当前用户所用的 SPSS 版本下注册 `STATSIDE.py` 和 `STATSIDE.xml`。
+- 下载或校验失败时，请检查能否访问 GitHub、Python 发布站点和 PyPI。保留校验步骤。若所在机构限制 SPSS 下载，可按[源码说明](../README.zh-CN.md#从源码运行)手动注册。
 
-[旧版安装语法](install.sps)从 GitHub 下载并校验 [v0.1.2 安装脚本](install-0.1.2.py)。脚本核验指定源码文件和 uv，准备 Python 3.12 环境，运行本机自检并注册两个扩展文件。旧版安装实测环境为 SPSS 27 和随附的 Python 3.8.2。该语法无法安装当前未发布的改动。
+### 升级与撤销
 
-- **撤销 v0.1.2 注册。** 退出 StatSide。将[旧版安装语法](install.sps)中最后的 `setup["main"]("install")` 改为 `setup["main"]("unregister")`，联网运行整个代码块，再重启 SPSS。撤销只处理该版本拥有的注册文件，保留程序、数据和设置。
-- **运行目录。** 程序位于 `%LOCALAPPDATA%\StatSide\0.1.2`。注册期间请勿移动。只有所有使用它的 SPSS 版本都撤销注册后，才可手动移除该版本目录。
+先退出 StatSide，备份已有注册。按原安装方式撤销注册。遇到来源不明或自行修改过的扩展，请先确认其用途。
+
+- **在 SPSS 中安装的版本**请使用原版本的安装语法。打开 [v0.1.2 存档](https://github.com/Wise-Zhi/StatSide/blob/v0.1.2/docs/install.sps)或 [v0.2.0 安装语法](install.sps)，在副本中只把 `setup["main"]("install")` 改为 `setup["main"]("unregister")`。在对应版本的 SPSS 中联网运行整段语法，撤销成功后重启 SPSS。升级时再运行未经修改的 [v0.2.0 安装语法](install.sps)。
+- **从源码注册的版本**请先退出 SPSS，在原项目目录运行 `uv run --locked statside --unregister`，再切换安装方式。
+
+撤销注册会保留程序、数据和设置。只有所有使用该目录的 SPSS 版本都撤销注册后，才可手动移除对应版本目录。升级后请更新自定义菜单指向的文件。
+
+[v0.1.2 安装脚本](install-0.1.2.py)使用的目录为 `%LOCALAPPDATA%\StatSide\0.1.2`。该版安装实测环境为 SPSS 27 和随附的 Python 3.8.2。

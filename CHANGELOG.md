@@ -1,4 +1,6 @@
-# Unreleased
+# StatSide 0.2.0 · Windows source preview
+
+[Install in SPSS](https://wise-zhi.github.io/StatSide/#install) · [在 SPSS 内安装](https://wise-zhi.github.io/StatSide/zh.html#install) · [Release](https://github.com/Wise-Zhi/StatSide/releases/tag/v0.2.0)
 
 - **AI 对话需要在线模型和有效的 API Key。** 旧版未配置密钥的用户请用 `/model` 重新设置。未配置、密钥无效、额度耗尽、断网或模型不可用时暂停分析，不会改用本地规则。统计仍由本机 SPSS 执行，安装自检和验证脚本仍可在本机运行。
 - **AI chat requires an online model and a valid API key.** If you used an earlier version without a key, configure it with `/model`. Analysis pauses if setup is incomplete, the key is invalid, the quota runs out or the model is unreachable. StatSide never switches to local rules. SPSS calculations, the installation self-test and verification scripts still run locally.
@@ -8,9 +10,10 @@
 - **计费提示。** 重跑、手动确认方案等操作会用一条固定短请求检查模型是否可用，可能消耗少量 API 额度。该请求不含问卷或用户问题。
 - **API usage.** For reruns and manual plan confirmations, a short model check can consume API credit. This fixed prompt contains no survey data or user question.
 
-[当前源码说明](README.zh-CN.md#从源码运行) · [Source setup](README.md#from-source)
+- 对话中出现过的数字不再用作核验依据。新聊天的首条请求即使很短，断线状态也会在重启后保留。中途中断时，重新运行并核对后再引用结果。[验证范围](docs/evidence.md)
+- Statistical verification excludes chat text. A failed first request remains blocked after restart, even when the question was very short. [Verification notes](docs/evidence.md)
 
-v0.1.2 安装器仅适用于下方记录的旧版。The v0.1.2 installer applies only to the earlier release documented below.
+For upgrades, follow the [installation guide](docs/installation.md). 已安装旧版的用户请先阅读[升级说明](docs/installation.md#中文说明)。
 
 # StatSide 0.1.2 · Source preview
 

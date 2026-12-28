@@ -21,7 +21,7 @@ In an earlier SPSS 27 session without a model, we asked for a Welch test, inspec
 
 1. For a subgroup, open a separate copy containing only the intended cases. Check the value labels and original rows in SPSS. Keep your original data intact.
 2. Confirm scoring, reverse items and missing codes. Check filters, weights and split files. An existing setting can change the analysis even when StatSide adds no filter.
-3. With a working online model and API key, ask for the analysis. If StatSide recognizes a restriction it cannot apply, it asks you to resolve it. An explicit request to use the full sample starts a different analysis. Only choose it when that is your intent.
+3. In [v0.2.0](../README.md#quick-start), use a working online model and a valid API key. If StatSide recognizes a restriction it cannot apply, it asks you to resolve it. An explicit request to use the full sample starts a different analysis. Only choose it when that is your intent.
 4. Read the sample statement next to the result. Use `/check` to inspect the question, table names, expected and reported counts, and the selected t-test row and order when available. Use `show the syntax` to inspect the commands.
 
 The expected counts use a snapshot of the opened data and the configured scoring, exclusions and missing-value rules. The observed counts come from saved SPSS output. For example, [after three exclusions](../tests/oms_scope/dirty_cleaned.xml) the modified test survey has 323 rows left but only 147 + 173 = 320 valid anxiety scores. Checking the total number of rows alone would miss an [old result](../tests/oms_scope/dirty_all.xml) with 148 + 175 = 323 scores.
@@ -37,7 +37,7 @@ The expected counts use a snapshot of the opened data and the configured scoring
 在 SPSS 27 中直接运行两次作为对照，全体有效数据有 323 对，女生有 175 对。两次的相关系数保留两位小数都显示为 −.34。上表链接到两份 SPSS 原表。
 
 - 需要子样本时，请另存只包含目标个案的副本，在 SPSS 中确认编码、人数、筛选、加权和拆分状态。保留原始数据。当前版本无法保证把任意自然语言条件转换为筛选命令。
-- 当前源码的 AI 提问需要可用的在线模型和有效的 API Key。识别到无法保证的条件时，StatSide 会停下。只有本来就想分析全体时，才明确写“用全样本”并重述问题。不要用这句话代替筛选。
+- [v0.2.0](../README.zh-CN.md#第一次使用) 的 AI 提问需要可用的在线模型和有效的 API Key。识别到无法执行的筛选条件时，StatSide 会暂停分析。只有本来就想分析全体时，才明确写“用全样本”并重述问题。不要用这句话代替筛选。
 - 看首答里的有效人数。输入 `/check` 核对原问题、原表、预计人数与输出人数。独立样本 t 检验还要核对选行和相减方向。输入 `看语法` 查看命令。
 - 预计人数从打开数据时的副本按计分、剔除和缺失值规则计算。另一份清理示例剔除 3 人后保留 323 人，其中只有 320 人有完整的焦虑分数。仅凭保留人数无法确认分析样本。
 - `/check` 读取分析时的记录，不会重新执行 SPSS。人数一致不能证明是同一批人，也不能证明方法合适。复杂表述可能未被识别。自定义语法或缺少可比较人数时，请查看 SPSS 原表。

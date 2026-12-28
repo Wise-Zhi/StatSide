@@ -2,7 +2,7 @@
 
 > **Check earlier subgroup analyses before reuse.** Earlier previews could drop restrictions such as “women only”. This version stops on recognized restrictions it cannot apply. For a subgroup, open a copy containing only the intended cases. [What went wrong and how to check](docs/sample-checks.md).
 
-[中文说明](README.zh-CN.md) · [Quick start](#quick-start) · [Source setup](#from-source) · [Word example](sample/welch-en.docx) · [Evidence](docs/evidence.md)
+[中文说明](README.zh-CN.md) · [Install in SPSS](#quick-start) · [Download v0.2.0 source](https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.2.0.zip) · [Word example](sample/welch-en.docx) · [Evidence](docs/evidence.md)
 
 **AI chat requires an online model and a valid API key.** Ask in English or Chinese in the **SPSS Syntax Editor** or a separate terminal. The model interprets your question. SPSS computes the statistics on your computer. Trace the numbers in your Word report back to the original output.
 
@@ -14,7 +14,7 @@ See the [English Word report](sample/welch-en.docx) from a replay of recorded SP
 
 *Earlier SPSS 27 session with the English practice dataset. [Check the row and groups](docs/editor-check-en.png) · [Inspect the syntax](docs/editor-syntax-en.png).*
 
-**Windows x64 · Unreleased source.** Full analyses require a licensed local copy of IBM SPSS Statistics and its Python 3 components. Live checks focused on SPSS 27. Other versions need verification. StatSide is an independent project with no IBM affiliation.
+**v0.2.0 pre-release · Windows x64.** Full analyses require a licensed local copy of IBM SPSS Statistics and its Python 3 components. [Live checks](docs/evidence.md#when-the-provider-cannot-answer) used SPSS 27. Other versions need verification. StatSide is an independent project with no IBM affiliation.
 
 ## What can I do inside SPSS?
 
@@ -24,20 +24,39 @@ See the [English Word report](sample/welch-en.docx) from a replay of recorded SP
 
 ## Quick start
 
-**[Register from this source checkout](#from-source).** The v0.1.2 installer and ZIP contain the earlier release only. See [installation and removal](docs/installation.md) if you already have a registration.
+**Install once in SPSS.** If you already have a StatSide command, [check the upgrade steps](docs/installation.md#upgrade-or-remove) first. The installer stops on conflicting registrations.
 
-1. When registration succeeds, open the practice data or a disposable copy of your file in SPSS. Restart SPSS only if prompted.
+Open a blank Syntax Editor and paste the [installation block](docs/install.sps) below. Select everything from `BEGIN PROGRAM Python3.` through `END PROGRAM.` and press **Ctrl+R**.
+
+```spss
+BEGIN PROGRAM Python3.
+import hashlib, urllib.request
+url = "https://raw.githubusercontent.com/Wise-Zhi/StatSide/v0.2.0/docs/install-0.2.0.py"
+pin = "9363f98ca99087a134d31e75815270e6b3e34258a1a9eb44ad6b9b57827e1c02"
+with urllib.request.urlopen(url, timeout=60) as response:
+    code = response.read(65537)
+if hashlib.sha256(code).hexdigest() != pin:
+    raise RuntimeError("StatSide download could not be verified")
+setup = {"__name__": "statside_setup"}
+exec(compile(code, "StatSide setup", "exec"), setup)
+setup["main"]("install")
+END PROGRAM.
+```
+
+Keep SPSS open and online until you see the result. The block downloads and verifies the [v0.2.0 installer](docs/install-0.2.0.py). Setup downloads the source, prepares a private Python environment and registers the command. Allow several minutes. No manual ZIP extraction or PowerShell setup is needed. [Installation details](docs/installation.md) · [Manual setup from source](#from-source)
+
+1. After registration, save your work and restart SPSS if prompted. Open the practice data or a de-identified copy of your file.
 2. In a blank syntax window type `STATSIDE.` with the period, select **only that line** and press **Ctrl+R**.
-3. Enter `1` for the Syntax Editor or `2` for the terminal. Select an online provider, enter your API key in setup and confirm the model. If you used an earlier version without a key, configure it now in setup or with `/model`.
+3. At `>`, enter **`1` to stay in the Syntax Editor** (recommended) or `2` for the terminal. Select an online provider, enter your API key in setup and confirm the model. If you used an earlier version without a key, configure it now or use `/model`.
 4. Verify the scoring key, missing codes, sample and group order. If a restriction is unresolved, [the review command withholds previous results](docs/editor-blocked-en.png).
 
-**If the model is unavailable, analysis pauses.** StatSide never switches to local rules when setup is incomplete, the key is missing or invalid, the quota runs out or the connection fails. Check `/model` and your provider quota before retrying. For network failures you’ll see “Network error. This analysis did not finish. Check your connection and try again.”
+**Analysis pauses if setup is incomplete, the key is invalid, quota runs out or the model is unreachable.** There is no offline fallback. Check `/model`, your quota and connection before retrying. For network failures you’ll see “Network error. This analysis did not finish. Check your connection and try again.” Review, syntax and report commands withhold earlier results after an interruption.
 
 The Syntax Editor and terminal use **AI** for model-assisted replies and **StatSide** for application messages such as file loading, scoring confirmation, output review and connection errors.
 
 Before running a saved plan, rerun or batch without a model reply in the current turn, StatSide sends a short, fixed prompt to the selected model. This check contains no questionnaire data or user question and may use a small amount of API credit. If SPSS has already produced partial output when the connection fails, repeat the analysis before using the results. [See interruption tests](docs/evidence.md#when-the-provider-cannot-answer).
 
-`STATSIDE EDITOR.` and `STATSIDE TERMINAL.` go directly to a view. Run `STATSIDE.` again to return to an existing conversation. Use `/view` to switch without losing your draft. To open the assistant from another SPSS window, assign [spss_menu/StatSide.sps](spss_menu/StatSide.sps) from your source folder to a command syntax menu item in **View → Menu Editor**. Only run actual syntax commands. Never execute a chat transcript as syntax.
+`STATSIDE EDITOR.` and `STATSIDE TERMINAL.` go directly to a view. Run `STATSIDE.` again to return to an existing conversation. Use `/view` to switch without losing your draft. To launch from another SPSS window, assign [spss_menu/StatSide.sps](spss_menu/StatSide.sps) from your [installation folder](docs/installation.md#what-runs) or source folder to a command syntax item in **View → Menu Editor**. Never execute a chat transcript as syntax.
 
 ## Try the practice survey
 
@@ -59,7 +78,7 @@ With the Welch request at the top of this page, expect 175 female and 148 male o
 
 One installation supports both languages. Ask in either language, or type `Reply in English` or `用中文回答`. Fields, group labels and table names keep their original wording.
 
-The Syntax Editor marks your questions with `▌ You` and responses with `● AI`. Both use the current SPSS theme. Starting the assistant leaves other syntax windows and their color settings unchanged. The optional terminal supports Ctrl plus the mouse wheel for zoom. [See the optional terminal](docs/terminal-en.png) and [its row check](docs/check-en.png) replaying recorded SPSS output.
+The Syntax Editor marks your questions with `▌ You` and model-assisted replies with `● AI`. Both use the current SPSS theme. Starting the assistant leaves other syntax windows and their color settings unchanged. The optional terminal supports Ctrl plus the mouse wheel for zoom. [See the optional terminal](docs/terminal-en.png) and [its row check](docs/check-en.png) replaying recorded SPSS output.
 
 ## Privacy and interpretation
 
@@ -69,7 +88,7 @@ The Syntax Editor marks your questions with `▌ You` and responses with `● AI
 
 ## From source
 
-Open SPSS once to create your user profile, then exit it. Install [uv](https://docs.astral.sh/uv/) on Windows and run these commands from the project root.
+Use this alternative if you prefer to manage the Python environment yourself. Open SPSS once to create your user profile, then exit it. Extract the [v0.2.0 source ZIP](https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.2.0.zip), install [uv](https://docs.astral.sh/uv/) on Windows and run these commands from the project root.
 
 ```powershell
 uv sync --locked --python 3.12
@@ -89,4 +108,4 @@ Run `uv run --locked --with scipy==1.17.1 python validation/run.py all` for the 
 
 [Release notes](CHANGELOG.md) · [Sample Word report in Chinese](sample/示例报告.docx) · [Development guide in Chinese](docs/development.md) · [Report an issue](https://github.com/Wise-Zhi/StatSide/issues)
 
-This source preview has no project-wide license yet. Please reproduce issues with synthetic data and remove credentials, local paths and identifying details.
+StatSide has no project-wide open-source license. Please reproduce issues with synthetic data and remove credentials, local paths and identifying details.
