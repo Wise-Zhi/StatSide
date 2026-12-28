@@ -12,11 +12,11 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
-BLOCK_SHA256 = "f640c7e2d86a736fb3440b9f3e1c1bee3fc5a99ead3b0e792da34e0fd562301b"
-INSTALLER_SHA256 = "9363f98ca99087a134d31e75815270e6b3e34258a1a9eb44ad6b9b57827e1c02"
-INSTALLER_URL = "https://raw.githubusercontent.com/Wise-Zhi/StatSide/v0.2.0/docs/install-0.2.0.py"
-DOWNLOAD_URL = "https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.2.0.zip"
-RELEASE_URL = "https://github.com/Wise-Zhi/StatSide/releases/tag/v0.2.0"
+BLOCK_SHA256 = "501a38cd51e946fb7e55fab2854b0f42a38ffb0a6f01e80ffdff1e8e3fc6e883"
+INSTALLER_SHA256 = "34948f2bcf8da2a72210813acc8857d004c4fb8565c3a838c153ff630c49c75d"
+INSTALLER_URL = "https://raw.githubusercontent.com/Wise-Zhi/StatSide/v0.2.1/docs/install-0.2.1.py"
+DOWNLOAD_URL = "https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.2.1.zip"
+RELEASE_URL = "https://github.com/Wise-Zhi/StatSide/releases/tag/v0.2.1"
 SOURCE_SETUP = """uv sync --locked --python 3.12
 uv run --locked statside --self-test
 uv run --locked statside --register"""
@@ -34,18 +34,20 @@ def published_program():
 
 def test_bootstrap_is_pinned_and_spss_python_38_compatible(published_program):
     ast.parse(published_program, feature_version=(3, 8))
-    installer = (DOCS / "install-0.2.0.py").read_bytes()
+    installer = (DOCS / "install-0.2.1.py").read_bytes()
     assert hashlib.sha256(installer).hexdigest() == INSTALLER_SHA256
     code = installer.decode("utf-8")
     ast.parse(code, feature_version=(3, 8))
     assert f'pin = "{INSTALLER_SHA256}"' in published_program
     assert f'url = "{INSTALLER_URL}"' in published_program
-    assert 'SOURCE_URL = "https://codeload.github.com/Wise-Zhi/StatSide/zip/refs/tags/v0.2.0"' in code
-    assert 'SOURCE_SHA256 = "f648c8ebb019cb89e2949ef73612cb19b992278b49020b48ed18e91861ca900c"' in code
+    assert 'SOURCE_URL = "https://codeload.github.com/Wise-Zhi/StatSide/zip/refs/tags/v0.2.1"' in code
+    assert 'SOURCE_SHA256 = "a0453109fe08cb4f4f28a1d7fa3f85f2f27421f53e077596fc01e8eb6ff62dab"' in code
 
 
 def test_old_versioned_bootstrap_is_unchanged():
     # Existing copies of the old block must still match their own archived pin.
+    previous = (DOCS / "install-0.2.0.py").read_bytes()
+    assert hashlib.sha256(previous).hexdigest() == "9363f98ca99087a134d31e75815270e6b3e34258a1a9eb44ad6b9b57827e1c02"
     old = (DOCS / "install-0.1.2.py").read_bytes()
     assert hashlib.sha256(old).hexdigest() == "74e5a65b6a64b4d738c2db3b2de70d4b6f9b4dc5d70224610673e54492f8dc45"
 
@@ -74,7 +76,8 @@ def test_setup_uses_the_exact_new_block(name, published_program):
     if name.endswith(".md"):
         assert SOURCE_SETUP in text
     decoded = unquote(html.unescape(text)).lower()
-    for old in ("install-0.1.2.py", "v0.1.2.zip", "/releases/tag/v0.1.2", "0.2.0.dev0", "{{statside_install_block}}"):
+    for old in ("install-0.2.0.py", "v0.2.0.zip", "/releases/tag/v0.2.0",
+                "install-0.1.2.py", "v0.1.2.zip", "/releases/tag/v0.1.2", "0.2.1.dev0", "{{statside_install_block}}"):
         assert old not in decoded
 
 
@@ -100,7 +103,7 @@ def test_pages_describe_and_copy_spss_setup(name, status, model, error, publishe
     assert 'class="download" href="#install"' in hero and 'id="install"' in page
     [data] = re.findall(r'<script type="application/ld\+json">(.*?)</script>', page, re.S)
     app = json.loads(data)
-    assert app["softwareVersion"] == "0.2.0"
+    assert app["softwareVersion"] == "0.2.1"
     assert app["downloadUrl"] == DOWNLOAD_URL and DOWNLOAD_URL in hero
     assert app["releaseNotes"] == RELEASE_URL and RELEASE_URL in body
     assert status in app["description"] and model in app["softwareRequirements"]

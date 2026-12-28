@@ -2,11 +2,21 @@
 
 [English overview](../README.md) · [中文说明](../README.zh-CN.md) · [使用指南](usage.md) · [Windows tests](https://github.com/Wise-Zhi/StatSide/actions/workflows/tests.yml)
 
-StatSide is an independent assistant for IBM SPSS Statistics. [Install the v0.2.0 pre-release in SPSS](../README.md#quick-start) on Windows x64, then run `STATSIDE.` yourself. Choose `1` for the Syntax Editor (recommended) or `2` for the terminal. Both views support English and Chinese. AI chat requires a working online model and a valid API key. If the model is unavailable, analysis pauses without falling back to local rules. A licensed local SPSS installation with Python 3 computes the statistics. Live checks used SPSS 27.
+StatSide is an independent assistant for IBM SPSS Statistics. [Install the v0.2.1 pre-release in SPSS](../README.md#quick-start) on Windows x64, then run `STATSIDE.` yourself. Choose `1` for the Syntax Editor (recommended) or `2` for the terminal. Both views support English and Chinese. AI chat requires a working online model and a valid API key. If the model is unavailable, analysis pauses without falling back to local rules. A licensed local SPSS installation with Python 3 computes the statistics. Live checks used SPSS 27.
+
+## Checking the requested sample in v0.2.1
+
+A pooled analysis can be internally consistent and still answer the wrong question. Earlier versions could accept a plan for one full-sample correlation when separate groups were requested. A check against that plan would correctly count 323 pairs without noticing that the question asked for two results. Recheck earlier reports against the original data.
+
+For [supported correlation requests](sample-checks.md#confirm-the-scope-of-a-correlation), check the local preview first. Only after confirmation does the model receive the question and variable descriptions for a separate interpretation. A disagreement stops execution. The program checks group membership rules, counts and unrounded coefficients against the data and reads the reported statistics from SPSS. This check cannot validate every possible interpretation of free text.
+
+On 2026-12-28, an automated test drove the SPSS 27 Syntax Editor on Windows with DeepSeek (`deepseek-flash`) and synthetic data. On the code used for this release, the 16 original questions yielded 26 estimates that matched independent calculations. Twelve questions required scope confirmation. The test also checked the generated syntax, `/check` and 16 Word files. This was a regression test on known questions. [Simulated incorrect plans](../tests/test_pooled_guard.py) and [follow-up checks](../tests/test_followup_scope.py) are separate tests.
+
+Two additional synthetic sets initially produced six unnecessary refusals across eleven questions. After revisions, ten questions ran and one unspecified group triggered a clarification. The reruns do not measure accuracy on new questions. Some earlier test launches timed out or ended unexpectedly. The underlying cause is unresolved. Recheck the data after an interruption before using any result.
 
 ## When the provider cannot answer
 
-In a Windows test on 2026-12-28, StatSide used DeepSeek (`deepseek-flash`) and IBM SPSS Statistics 27 with the bundled synthetic questionnaire. The [correlation](connected-zh.png) used 323 complete pairs. [Checking the Viewer](connected-check-zh.png) and exporting a Word report confirmed the same result.
+In an earlier v0.2.0 Windows test on 2026-12-28, StatSide used DeepSeek (`deepseek-flash`) and IBM SPSS Statistics 27 with the bundled synthetic questionnaire. The [correlation](connected-zh.png) used 323 complete pairs. [Checking the Viewer](connected-check-zh.png) and exporting a Word report confirmed the same result.
 
 We then changed only this test profile to an unreachable endpoint with a dummy key and requested a Welch test. No group comparison appeared in the Viewer. The original Word file was unchanged after an export attempt. In a second, fresh session, [the connection error](network-zh.png) left the Viewer without statistical tables, and [review, syntax and Word export](network-hold-zh.png) returned no result. These screenshots show the Chinese interface.
 
@@ -36,7 +46,7 @@ The [recorded SPSS table](../tests/spss27/sav_ttest.xml) orders males before fem
 
 | User question | Source and checks |
 | --- | --- |
-| How does SPSS launch the assistant? | [Installation block](install.sps), [v0.2.0 installer](install-0.2.0.py), [extension](../src/statside/worker/STATSIDE.py), [source registration](../src/statside/calling.py) and [registration tests](../tests/test_calling.py) |
+| How does SPSS launch the assistant? | [Installation block](install.sps), [v0.2.1 installer](install-0.2.1.py), [extension](../src/statside/worker/STATSIDE.py), [source registration](../src/statside/calling.py) and [registration tests](../tests/test_calling.py) |
 | Does it work on the active dataset? | [SPSS connection](../src/statside/spss.py) and [worker](../src/statside/worker/spss_worker.py) read snapshots and submit syntax. Back up your data because some commands add variables. |
 | How do questions reach the online model? | [Chat session](../src/statside/desk.py), [model providers](../src/statside/connect.py) and [model tools](../src/statside/agent.py). Read the [privacy notes](../README.md#privacy-and-interpretation) before connecting. |
 | How are group order and test row retained? | [Contrast parsing](../src/statside/contrast.py), [row and direction tests](../tests/test_contrasts.py) and [conflicting follow-up tests](../tests/test_contrast_session.py) |
@@ -56,7 +66,11 @@ The walkthrough uses a simulated window, a fixed model response and recorded SPS
 
 ## 中文核验说明
 
-[v0.2.0 预发布版](../README.zh-CN.md#第一次使用)的 AI 对话需要可用的在线模型和有效的 API Key。统计量由本机 SPSS 计算。2026 年 12 月 28 日在 Windows 上用 SPSS 27 和 DeepSeek（`deepseek-flash`）测试模拟问卷。[相关分析](connected-zh.png)使用 323 对有效分数，[查看器](connected-check-zh.png)与 Word 报告的结果一致。
+v0.2.1 增加了[相关分析范围确认](sample-checks.md#如何确认相关分析的范围)。旧版有时按模型提交的全样本方案核对人数，漏掉了用户要求的分组。即使合并样本有 323 对有效分数，也不能回答“男女分别是多少”。请复核此前导出的报告。
+
+2026 年 12 月 28 日在 Windows 上用自动输入脚本操作 SPSS 27 语法编辑器，接入 DeepSeek（`deepseek-flash`）。发布代码的原 16 道回归题使用模拟问卷，12 题先确认范围，26 项统计结果与独立计算一致，并核对了原表、语法、`/check` 和 16 份 Word。另两组共 11 道补测题，首次完整测试误拦 6 道。修订后 10 道完成，1 道因组别不明而追问。同题复测无法估计新问题的正确率。早期测试中还遇到过启动超时和异常退出，原因尚未完全查清。
+
+[v0.2.1 预发布版](../README.zh-CN.md#第一次使用)的 AI 对话需要可用的在线模型和有效的 API Key。统计量由本机 SPSS 计算。以下截图来自较早的 v0.2.0 测试。2026 年 12 月 28 日在 Windows 上用 SPSS 27 和 DeepSeek（`deepseek-flash`）测试模拟问卷。[相关分析](connected-zh.png)使用 323 对有效分数，[查看器](connected-check-zh.png)与 Word 报告的结果一致。
 
 将测试配置改为不可达的服务地址并使用测试密钥后，Welch 请求没有生成组间比较表，导出尝试也未改写原报告。新会话[连接失败](network-zh.png)后，[核对、语法和 Word 导出](network-hold-zh.png)均未返回结果。若在 SPSS 已开始计算后断线，查看器可能保留部分表格。请重新分析并核对后再引用。旧版截图和本地回放只用于核对特定示例。
 

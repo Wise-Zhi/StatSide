@@ -509,7 +509,7 @@ wheels = [
 
 [[package]]
 name = "statside"
-version = "0.2.1.dev0"
+version = "0.2.1"
 source = { editable = "." }
 dependencies = [
     { name = "deepseek-harness-sdk" },

@@ -1,16 +1,24 @@
-# StatSide · Development build
+# StatSide 0.2.1 · Windows source preview
 
-The installation links below still point to 0.2.0. These changes are available in the development source.
+[Install in SPSS](https://wise-zhi.github.io/StatSide/#install) · [中文安装](https://wise-zhi.github.io/StatSide/zh.html#install) · [Upgrade](https://github.com/Wise-Zhi/StatSide/blob/v0.2.1/docs/installation.md#upgrade-or-remove) · [升级说明](https://github.com/Wise-Zhi/StatSide/blob/v0.2.1/docs/installation.md#升级与撤销)
 
-- Preview supported correlation subsets, individual groups and covariates. Confirm the scope before SPSS runs. A missing or conflicting model response stops the request.
-- Check the question, analysis steps, group labels, case counts and native output before review or export. An interrupted request cannot reuse an earlier result.
-- [Worked example and limitations](docs/sample-checks.md#confirm-a-correlation-sample-in-the-development-build)
+**Recheck earlier subgroup results before reuse.** A pooled correlation could previously pass a sample-size check even when the question requested separate groups. Updating does not change existing reports.
 
-下方安装入口仍指向 0.2.0。以下改动只在开发版源码中生效。
+- Review supported two-variable correlations by group, selected cases or control variables before running them. Type `confirm scope` after checking the preview. If the online model disagrees with it, the analysis stops.
+- StatSide checks the question, method, group labels, valid pairs and unrounded coefficient against the data and SPSS output. An unresolved request blocks review and export of prior numbers as a new answer.
+- A new Word file can include multiple verified analyses from the current chat under the same settings. Start with `/new` to keep a question in a separate report.
 
-- 部分相关分析支持先预览筛选范围、分组或控制变量。确认后再运行。模型未响应或理解与预览不符时停止。
-- 核对或导出前检查原问题、分析步骤、组名、人数和原表。本题中断时不复用上一题的结果。
-- [使用示例和限制](docs/sample-checks.md#开发版如何确认分析范围)
+### 中文说明
+
+**请复查旧报告，尤其是要求分组、筛选或控制变量的相关分析。** 旧版可能按合并方案核对人数，即使人数一致也没有回答原问题。升级不会修改已经导出的文件。
+
+- 受支持的两变量相关会先显示分组、样本范围或控制变量。核对后输入 `确认范围`。在线模型理解不一致时暂停执行。
+- 程序会核对问题、方法、组别、有效人数和未舍入的相关系数。条件不明确或分析中断时，`/check`、看语法和报告不会把上一题当成本题。
+- 另存 Word 仍会汇总本次对话中符合当前设置的分析。若只需要一题的报告，先用 `/new` 开新对话。
+
+Windows x64 source preview. Run `STATSIDE.` in SPSS after installation. AI chat requires an online model and an API key. Local SPSS computes statistics. Tested with licensed SPSS 27 and its Python 3 integration. Other versions remain unverified.
+
+安装后在 SPSS 中单独运行 `STATSIDE.`，选择语法编辑器或终端。AI 对话需要联网和 API Key，统计由本机 SPSS 计算。仅在 Windows 的 SPSS 27 实测。[Verification and limitations · 验证及局限](https://github.com/Wise-Zhi/StatSide/blob/v0.2.1/docs/evidence.md)
 
 ## StatSide 0.2.0 · Windows source preview
 

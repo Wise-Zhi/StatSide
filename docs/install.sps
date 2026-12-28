@@ -1,7 +1,7 @@
 BEGIN PROGRAM Python3.
 import hashlib, urllib.request
-url = "https://raw.githubusercontent.com/Wise-Zhi/StatSide/v0.2.0/docs/install-0.2.0.py"
-pin = "9363f98ca99087a134d31e75815270e6b3e34258a1a9eb44ad6b9b57827e1c02"
+url = "https://raw.githubusercontent.com/Wise-Zhi/StatSide/v0.2.1/docs/install-0.2.1.py"
+pin = "34948f2bcf8da2a72210813acc8857d004c4fb8565c3a838c153ff630c49c75d"
 with urllib.request.urlopen(url, timeout=60) as response:
     code = response.read(65537)
 if hashlib.sha256(code).hexdigest() != pin:

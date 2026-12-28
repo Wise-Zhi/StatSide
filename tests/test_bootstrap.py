@@ -14,8 +14,8 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "docs/install-0.2.0.py"
-PREFIX = "StatSide-0.2.0/"
+SCRIPT = ROOT / "docs/install-0.2.1.py"
+PREFIX = "StatSide-0.2.1/"
 PAIR = ("STATSIDE.xml", "STATSIDE.py")
 WORKER = "src/statside/worker/"
 UV = "uv-0.11.29.data/scripts/uv.exe"
@@ -24,7 +24,7 @@ FILES = {name: (ROOT / name).read_bytes() for name in (
     "src/statside/sample/zh/练习数据.sav", WORKER + PAIR[0], WORKER + PAIR[1],
     "spss_menu/StatSide.sps", "spss_menu/Editor.sps", "spss_menu/Terminal.sps",
 )}
-FILES["docs/install-0.2.0.py"] = b"raise AssertionError"
+FILES["docs/install-0.2.1.py"] = b"raise AssertionError"
 FILES["spss_menu/open_statside.py"] = b"raise AssertionError"
 
 
@@ -41,7 +41,7 @@ def boot(monkeypatch, tmp_path):
     local = tmp_path / "新 profile"
     ext = local / "IBM/SPSS/Statistics/27/extensions"
     ext.mkdir(parents=True)
-    home = local / "StatSide/0.2.0"
+    home = local / "StatSide/0.2.1"
     exe = home / ".venv/Scripts/statside.exe"
     spss = SimpleNamespace(__version__="27.0.1.0", Submit=Mock(return_value=None))
     monkeypatch.setitem(sys.modules, "spss", spss)
@@ -110,7 +110,7 @@ def test_install_repeat_unregister_and_reuse(boot):
     assert os.environ["PYTHONHOME"] == "secret"
     assert b.calls[1][1]["env"]["UV_OFFLINE"] == "1"
     for name, data in FILES.items():
-        if name in ("docs/install-0.2.0.py", "spss_menu/open_statside.py"):
+        if name in ("docs/install-0.2.1.py", "spss_menu/open_statside.py"):
             assert not (b.home / name).exists()
         else:
             assert (b.home / name).read_bytes() == data
@@ -159,7 +159,7 @@ def test_digest_covers_all_selected_bytes_and_names_only(boot):
     for name in FILES:
         changed = dict(FILES)
         changed[name] += b"\0"
-        assert (digest(changed) == digest(FILES)) == name.endswith(("install-0.2.0.py", "open_statside.py"))
+        assert (digest(changed) == digest(FILES)) == name.endswith(("install-0.2.1.py", "open_statside.py"))
     assert digest(dict(FILES, **{"src/statside/new": b""})) != digest(FILES)
     assert digest(boot.m.read_source(archive(FILES))) == digest(FILES)
 
@@ -241,7 +241,7 @@ def test_bounded_https_only(boot, monkeypatch):
     opener = Mock()
     monkeypatch.setattr(request, "build_opener", lambda *handlers: opener)
     url = boot.m.SOURCE_URL
-    assert url == "https://codeload.github.com/Wise-Zhi/StatSide/zip/refs/tags/v0.2.0"
+    assert url == "https://codeload.github.com/Wise-Zhi/StatSide/zip/refs/tags/v0.2.1"
     with pytest.raises(ValueError):
         boot.download("http://invalid", 4)
     opener.open.assert_not_called()
