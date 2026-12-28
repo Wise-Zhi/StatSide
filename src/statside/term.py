@@ -24,6 +24,7 @@ from typing import NamedTuple
 from . import connect, dock
 from .display import prompt, units
 from .lang import L
+from .scope_review import CONFIRM as SCOPE_REPLY
 
 SPEED, CAP = 60.0, 8.0          # Characters per second and approximate time limit in seconds. Longer replies speed up as they render.
 CODE = "\x01"                   # Lines starting with this prefix contain SPSS syntax.
@@ -182,6 +183,15 @@ class Para(NamedTuple):
 
 OPTION = re.compile(r"\s{1,8}(\d{1,2})(?:[.、)]\s*|\s+)\S")
 HINT = re.compile(r"\besc\b|\b1\s*[-–]\s*\d", re.I)
+# Match standalone replies accepted by Desk.hear, wants_file, follow and consent.
+# A number other than 1 can also approve an action, e.g. saving a second report.
+PROMPT_REPLY = re.compile(
+    r"(?:打开|选|要|就|第|open|pick|choose|number|no\.|#)*\s*[1-9一二三四五六七八九]\s*[个号吧。、.]*"
+    r"|(?:只做第|only do number)\s*\d+\s*条?|就按这个做|go ahead with this plan"
+    r"|(?:可以|行|好|同意|嗯|读|换|ok(?:ay)?|y|yes|yep|sure|go ahead)[的吧啊了。！!.]*"
+    r"|(?:反向题)?是?(?:对|没错|没问题|正确)[的了。！]*|(?:that'?s |that is |they'?re |they are |all )?(?:correct|right)[.!]*"
+    r"|要|是的?|写吧?|下载吧?|同意，?下载|agree(?: and download)?|download(?: it)?"
+    r"|确认|confirm|" + SCOPE_REPLY.pattern, re.I)
 
 
 def choices(all_: list[Para]) -> list[tuple[int, str]]:
@@ -328,10 +338,15 @@ class Terminal:
         got = [(who, tuple(lines)) for who, lines in entries]
         early = tuple(early or ())
         self._check()
-        if busy and not self.busy:
-            self.esc = False
-        self.busy = busy
-        self.still.clear()
+        with self.lock:
+            if busy and not self.busy:
+                self.esc = False
+                # New work (e.g. a data change) can start before take() collects a reply.
+                # Only the first queued entry can be a prompt reply.
+                if self.sent and PROMPT_REPLY.fullmatch(self.sent[0]):
+                    self.sent.popleft()
+            self.busy = busy
+            self.still.clear()
         self._do(lambda ui: ui.show(got, busy, early, tuple(menu), status, typing))
 
     def take(self) -> str | None:
@@ -431,6 +446,7 @@ class _Window:
         self.menu: list[tuple[str, str]] = []
         self.chosen, self.shut, self.asked = 0, "", ""
         self.past: list[str] = []
+        self.scope_ready = False
         self.pasted: dict[str, str] = {}  # Map placeholders to original text.
         self.back, self.draft = 0, ""
         self.room, self.sized, self.last = 0, None, None
@@ -648,6 +664,7 @@ class _Window:
     def show(self, entries, busy, early, menu, status, typing) -> None:
         with self.t.lock:
             self.t.taken.clear()
+        self.scope_ready = False
         merged, new = joined(self.entries, entries)
         want = paras([*merged, *([("AI", early)] if early else [])])
         last = max((i for i, p in enumerate(want) if p.kind == "said"), default=-1)
@@ -986,11 +1003,19 @@ class _Window:
         self.inp.mark_set("insert", "end")
         self.modified()
 
+    def _pending(self) -> bool:
+        """Check under the queue lock so take() cannot move a message between checks."""
+        return bool(self.t.sent or self.t.taken or self.t.busy or self.busy or not self.t.still.is_set())
+
     def modified(self, e=None) -> None:
         if e and not self.inp.edit_modified():
             return
         self.inp.edit_modified(False)
         self.t.box, s = self.text(), self.inp.get("1.0", "end-1c")
+        # Only a fresh edit after the preview qualifies. fill() restores drafts without an event.
+        if SCOPE_REPLY.fullmatch(s.strip()):
+            with self.t.lock:
+                self.scope_ready = e is not None and not self._pending()
         if s:
             self.pick(-1)
         self.inp.tag_remove("zh", "1.0", "end")
@@ -1019,18 +1044,27 @@ class _Window:
         return self.send()
 
     def send(self) -> str:
-        s = self.text().strip()
-        if not s and self.picked >= 0:
-            s = self.options[self.picked][1]
-        elif s and not self.t.sensitive and not connect.contains_key(s):
-            self.past = [x for x in self.past if x != s] + [s]
+        typed = self.text().strip()
+        s = typed or (self.options[self.picked][1] if self.picked >= 0 else "")
         if not s:
             return "break"
+        scope = SCOPE_REPLY.fullmatch(s)
+        remember = typed and not scope and not self.t.sensitive and not connect.contains_key(s)
+        # A question can be waiting for take(), collected before the spinner starts,
+        # or finished while its preview is still rendering. Never queue consent behind it.
+        with self.t.lock:
+            blocked = (scope and not self.scope_ready) or (self._pending() and PROMPT_REPLY.fullmatch(s))
+            if not blocked:
+                self.t.sent.append(s)
+        self.scope_ready = False
         self.pick(-1)
+        if blocked:
+            self.fill("")
+            return "break"
+        if remember:
+            self.past = [x for x in self.past if x != s] + [s]
         self.options = []  # Already answered. Wait for the next question.
         self.back, self.draft, self.stick = 0, "", True
-        with self.t.lock:
-            self.t.sent.append(s)
         self.slow.clear()
         self.step(0)
         self.fill("")
@@ -1063,7 +1097,8 @@ class _Window:
             return None  # Allow normal vertical navigation in multiline input.
         if self.t.sensitive or connect.contains_key(self.text()):
             return "break"
-        mine = self.past or ["\n".join(x) for who, x in self.entries if who == "我"]
+        history = ("\n".join(x) for who, x in self.entries if who == "我")
+        mine = self.past or [x for x in history if not SCOPE_REPLY.fullmatch(x.strip())]
         if by < 0 and self.back < len(mine):
             self.draft = self.draft if self.back else self.text()
             self.back += 1

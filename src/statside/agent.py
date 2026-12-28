@@ -162,9 +162,9 @@ class Box(tools.Box):
 
     def analyse(self, question: str, steps: list) -> dict:
         self._check_scope(question)
-        if issue := self.desk.s.sample_issue(self.q) or ai.plan_issue(self.q, steps, self.desk.s.profile, self.desk.setup):
+        if issue := self.desk.s.sample_issue(self.q) or ai.request_issue(self.q, steps, self.desk.s.profile, self.desk.setup):
             self.scope_block = issue
-            self.desk.s.hold_analysis()
+            self.desk.s.hold_analysis(adjustment=ai.adjustment_requested(self.q))
             raise DataError(issue)
         if self.q != question and any(s.get("method") == "ttest" for s in steps):
             steps = plan.retain_contrast(self.desk.s.ds, self.desk.setup, steps, self.q)
@@ -217,6 +217,9 @@ class Box(tools.Box):
 
     def make_package(self) -> dict:
         self._check_scope()
+        if issue := self.desk._export_issue(self.q):
+            self.scope_block = issue
+            raise DataError(issue)
         self.wants = ("pack",)
         return {"waiting": L("已经在问用户包里放什么了。这一轮到此为止，不用再说什么。", "The user is being asked what to include. Stop here and say nothing more.")}
 
@@ -246,6 +249,45 @@ class Box(tools.Box):
         body = self._draft[1] if self._draft and self._draft[0].path == f else None
         return {"name": f.name, "paragraphs": word.read(f, body=body)}
 
+    def _guard_report_edits(self, path: Path, body: bytes, preview: list[tuple[str, str]]) -> None:
+        """Keep each generated claim with its original scope, sign and sample size."""
+        def key(text):
+            # Allow typographical changes without joining digits or dropping signs.
+            return re.sub(r"\s*([=<>(),，·/])\s*", r"\1", text.replace("−", "-").strip()).rstrip("。.")
+
+        def claim(text):
+            return re.search(
+                r"[=<>≤≥＝＜＞]\s*[+−-]?\s*\.?\d|(?:gender|grade|性别|年级)\s*="
+                r"|(?:有效(?:样本量?|人数|问卷)?|样本量|选入)\s*[为是共:：]?\s*\d"
+                r"|(?:sample size|valid n)\s*(?:was|is|of|:)?\s*\d|\d+\s*/\s*\d+\s*valid"
+                r"|\d+\s+(?:valid )?(?:cases|responses|participants)|[正负]相关|(?:positively|negatively) correlated", text, re.I)
+
+        def paragraphs(content):
+            # read_word omits the syntax appendix, but its paragraph numbers can still be addressed.
+            return (p for p in word._split(word._open(path, content)[0]) if not p["table"] and p["text"])
+
+        d = self.desk
+        error = DataError(L("不能改写统计结果或样本范围。请先核对 SPSS 结果，再重新生成报告。",
+                            "Statistical results and sample scope must stay intact. Check the SPSS results and regenerate the report."))
+        fixed = set()
+        if getattr(d, "s", None) is not None:
+            if issue := d.s.hold_message() or d._history_issue():
+                raise DataError(issue)
+            if d.chat.get("stamp") and d.chat["stamp"] != d.stamp:
+                raise error
+            # Render from checked records in memory. Never rerun missing analyses for an edit.
+            try:
+                _, verified = d.s.report({"setup": d.setup})
+            except (plan.PlanError, KeyError, TypeError, IndexError):
+                raise error from None
+            fixed = {key(p["text"]) for p in paragraphs(verified) if p["style"] not in {"Title", "Heading1", "Reminder"}}
+            for p in paragraphs(body):
+                if claim(p["text"]) and key(p["text"]) not in fixed:
+                    raise error
+        for old, new in preview:
+            if key(old) != key(new) and (key(old) in fixed or claim(old)):
+                raise error
+
     def edit_word(self, changes: list, name: str = "") -> dict:
         f = self._word(name)
         numbers = {float(x) for y in (self.q, *self.facts) for x in NUMBER.findall(y.replace("−", "-"))}
@@ -258,6 +300,7 @@ class Box(tools.Box):
             return {"waiting": L("已给用户预览，等他确认。文件还没有改。", "Waiting for approval of the preview. The file is unchanged.")}
         if self._draft and not continuing:
             raise word.changed()
+        self._guard_report_edits(f, body, preview)
         self.desk.stage(L(f"正在准备修改 {f.name}", f"Preparing edits to {f.name}"))
         self._draft = source, body
         if continuing:
@@ -285,6 +328,7 @@ class Box(tools.Box):
             report = self.desk.chat.get("report")
             if not isinstance(report, dict) or report.get("sha") != source.sha or self.desk.mine() != source.path:
                 raise word.changed()
+            self._guard_report_edits(source.path, body, self.edited[0][1])
             word.save(source.path, body, self.desk.home / "word", expected=source)
         except OSError:
             self.discard_edits()
@@ -304,9 +348,9 @@ class Box(tools.Box):
     def propose_plan(self, items: list, cannot: list | None = None) -> dict:
         """Try generating syntax for each step before showing it to the user. Send failed steps back to the assistant for revision."""
         self._check_scope(*(x["question"] for x in items))
-        if issue := self.desk.s.sample_issue(self.q) or ai.plan_issue(self.q, [step for x in items for step in x["steps"]], self.desk.s.profile, self.desk.setup):
+        if issue := self.desk.s.sample_issue(self.q) or ai.request_issue(self.q, [step for x in items for step in x["steps"]], self.desk.s.profile, self.desk.setup):
             self.scope_block = issue
-            self.desk.s.hold_analysis()
+            self.desk.s.hold_analysis(adjustment=ai.adjustment_requested(self.q))
             raise DataError(issue)
         shown = []
         for i, x in enumerate(items, 1):
@@ -583,7 +627,8 @@ class Agent:
         work.mkdir(parents=True, exist_ok=True)
         self.one = threading.Lock()
         self.srv, url, token = serve(box, self.one)
-        self.tap, self.stopped = stream.Tap(h.url, box.desk.hearing), False
+        self.tap = stream.Tap(h.url, box.desk.hearing, blocked=lambda: bool(getattr(box, "scope_block", "")))
+        self.stopped = False
         h = replace(h, url=self.tap.url)
         f = root / "patch.yml"  # JSON is also valid YAML.
         f.write_text(json.dumps(patch(h, url, token, work), ensure_ascii=False), encoding="utf-8")
@@ -627,6 +672,8 @@ class Agent:
             clock.cancel()
         if self.stopped or isinstance(failure, Stopped):
             raise Stopped(L("停下了。", "Stopped."))
+        if issue := getattr(getattr(self, "box", None), "scope_block", ""):
+            raise ai.AIError(issue)
         if turn.disconnected:
             raise ai.AIError(ai.network_error())
         if late.is_set():

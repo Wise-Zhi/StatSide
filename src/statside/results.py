@@ -815,7 +815,20 @@ def read(xml: bytes, specs: list[dict]) -> dict:
                 need -= 1
         try:
             extra = s.get("contrast") if s["method"] == "ttest" else s.get("kind")
-            verdict, lines, notes, table = READERS[s["method"]](mine, _tidy(s["refs"]), extra)
+            refs = _tidy(s["refs"])
+            if s.get("controls"):
+                from . import adjusted
+                verdict, lines, notes, table = adjusted.read(mine, refs, s["controls"], control_titles=s["control_titles"])
+            else:
+                verdict, lines, notes, table = READERS[s["method"]](mine, refs, extra)
+                if s.get("selection"):
+                    a, b = refs
+                    cells = _correlation_cells(_only_table(mine, "Correlations"), extra)
+                    table["coefficient"] = cells[a.column, b.column, "r"]
+            if title := s.get("scope_label"):
+                table["title"] = title + " · " + table["title"]
+                if not s.get("controls"):
+                    lines = [title + " · " + line for line in lines]
             # Use the original SPSS table names in the current Viewer language. Keep line breaks in titles from acting as UI controls.
             sources = list(dict.fromkeys(" ".join((t.element.get("text") or t.kind).split())
                                          for t in mine if t.kind and t.kind not in {"Notes", "Warnings"}))
@@ -827,5 +840,8 @@ def read(xml: bytes, specs: list[dict]) -> dict:
             else:
                 verdict = L("结果已在 SPSS 的输出窗口里，但我没能自动读懂，请直接看表格。", "The result is in the SPSS Output Viewer, but I could not read it. Please look at the tables there.")
             out.append({"verdict": verdict, "lines": [], "notes": [], "table": None})
+    if any(s.get("selection") for s in specs) and any(
+            name in {"Correlations", "Non Par Corr", "Partial Corr"} for name, _ in commands[k:]):
+        problems.append(L("出现了计划外的相关表。", "Unexpected additional correlation output."))
     warn = [L(f"SPSS 里设置了{a}，结果只反映这个设置下的数据。", f"SPSS has this setting on: {a}. The results only reflect the data under it.") for a in dict.fromkeys(active)]
     return {"steps": out, "problems": [] if any(x.get("free") for x in out) else list(dict.fromkeys(problems)), "settings": warn}

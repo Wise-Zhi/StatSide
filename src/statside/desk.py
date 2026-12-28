@@ -34,6 +34,7 @@ from .inside import _name
 from .lang import L, live
 from .memory import DEFAULT
 from .server import Session, _rules
+from . import scope_review
 
 live(globals(), HINT=lambda: L("  / 命令", "  / commands"))
 live(globals(), HOW=lambda: [L("输入文件名、文件夹名或路径。", "Enter a file name, a folder name or a path.")])
@@ -160,7 +161,8 @@ def plain(line: str) -> str:
     m = re.fullmatch(r"(.+?)与(.+?)呈显著(正|负)相关", x)
     if m:
         return f"{m[1]}越高，{m[2]}越{'高' if m[3] == '正' else '低'}"
-    x = x.replace("差异不显著", "没有明显差别").replace("差异显著", "有明显差别").replace("相关不显著", "没有明显关系")
+    x = x.replace("差异不显著", "没有明显差别").replace("差异显著", "有明显差别")
+    x = re.sub(r"(?<!偏)相关不显著", "没有明显关系", x)
     x = x.replace("的关联不显著", "没有明显关系").replace("的关联显著", "有明显关系")
     return x + (f"（{re.sub(r'（p[^）]*）', '', more[1])}）" if more else "")
 
@@ -332,6 +334,7 @@ class Desk:
         self.chat = chats.new("")
         self._turn_active = self._submitted = self._inference_ok = False
         self._turn_box = None
+        self._scope_offer: scope_review.Offer | None = None
         self.jump: dict | None = None       # Chat to resume once the data opens
         self.pending: tuple | None = None   # Action awaiting confirmation
         self.told = ""                      # Last data summary sent to the AI
@@ -416,7 +419,20 @@ class Desk:
     def _run(self, syntax: str, link: dict) -> bytes:
         with tempfile.TemporaryDirectory(prefix="statside-", ignore_cleanup_errors=True) as d:
             f = Path(d) / "result.xml"
-            out = self.bridge(op="run", file=f.as_posix(), syntax=syntax, quiet=True, **link)
+            try:
+                out = self.bridge(op="run", file=f.as_posix(), syntax=syntax, quiet=True, **link)
+            except ConnectionError:
+                # A lost client can leave a completed table in the Viewer.
+                # We cannot tell whether the command ran. Never submit it twice.
+                self._submitted = True
+                self._hold_turn()
+                self.chat["bridge_interrupted"] = True
+                reason = L("与 SPSS 的连接中断。本次结果未核实，请勿引用。请检查查看器后重新提问。",
+                           "Lost the SPSS connection. This result is unverified. Do not cite it. Check the Viewer and repeat your question.")
+                if self._turn_box is not None:
+                    self._turn_box.scope_block = reason
+                self.keep()  # The dead client may be unable to redraw the editor.
+                raise spss.SpssError(reason) from None
             if out.get("gone") or out.get("changed"):
                 raise spss.DataChanged(L("数据刚刚变了，我重新读一遍。", "The data just changed. I am reading it again."))
             link.update({k: out[k] for k in ("cases", "variables") if k in out})
@@ -425,6 +441,7 @@ class Desk:
             return f.read_bytes()
 
     def _open(self, info: dict, keep: bool = False) -> None:
+        self._scope_offer = None
         with tempfile.TemporaryDirectory(prefix="statside-", ignore_cleanup_errors=True) as d:
             f = Path(d) / "data.sav"
             out = self.bridge(op="snapshot", file=f.as_posix(), name=info["name"])
@@ -652,7 +669,7 @@ class Desk:
         late = " ".join(self.half.split())
         if STOP.fullmatch(late):  # The task just finished, so there is nothing to stop.
             self.half = late = ""
-        if "\n" in self.half and late and not any(x.fullmatch(late) for x in (YES, NO, CORRECT, re.compile(r"[1-9@／/].?"))):
+        if "\n" in self.half and late and not any(x.fullmatch(late) for x in (YES, NO, CORRECT, scope_review.CONFIRM, re.compile(r"[1-9@／/].?"))):
             self.next, late = late, ""  # Avoid submitting numbers or confirmations automatically because the choices may have changed.
         self.draw(late)
         self.keep()
@@ -893,6 +910,7 @@ class Desk:
         if self.key:
             self.chat["analysis_hold"] = self.s.analysis_hold
             self.chat["sample_pending"] = self.s.sample_pending
+            self.chat["adjustment_pending"] = self.s.adjustment_pending
             self.chat["unreadable"] = self.s.unreadable
             self.chat |= {"data": self.data.get("path") or "", "log": [list(x) for x in self.log], "setup": self.setup, "sure": self.sure, "why": self.why, "full": self.full,
                           "choices": self.choices, "agreed": self.agreed, "lang": lang.now}
@@ -933,7 +951,19 @@ class Desk:
             return self.draw()
         d = {} if self.choosing else (st.get("data") or {})
         key = (d["path"], d["name"]) if d.get("variables") and d.get("cases") else None
+        if (key and key == self.key and not self.guide and not setup_only and self.s.link
+                and self.s.link.get("cases") and d["cases"] != self.s.link["cases"]):
+            # A dataset may be replaced in-place without a path or name change.
+            # Withdraw pending input before reopening the current snapshot.
+            self._hold_turn()
+            self.s.done.clear()
+            self.full = []
+            self.say(L("数据人数已变化。请确认当前数据，重新提问。", "The case count changed. Check the active data and repeat your question."))
+            self.keep()
+            self.key, self.seen = None, key
+            return self.draw()
         if key != self.key and not self.guide and not setup_only:
+            self._scope_offer = None
             if key != self.seen:  # Wait for two identical observations to avoid acting while a file is opening.
                 self.seen = key
                 return
@@ -1132,6 +1162,9 @@ class Desk:
             self.full = []
             self._name_scales()
             return self.say(*self.overview())
+        if self.chat.get("bridge_interrupted"):
+            self._hold_turn()
+            return self.say(_interrupted_notice(), who="StatSide")
         if self.chat["plans"] and self.chat["stamp"] not in {"", self.stamp}:
             return self.say(RESUMED + L("。但数据和上次不一样了，前面的结果不能用了。", ". But the data has changed since then, so the earlier results no longer hold."), self._contrast_warning() or L("“重新算”可按现在的数据重做。", "“rerun” redoes them with the current data."))
         self.say(RESUMED + ("" if self.sure else L("。反向题还没确认", ". Reverse-scored items not confirmed")))
@@ -1146,6 +1179,12 @@ class Desk:
         self.s.plans.clear()
         self.s.analysis_hold = bool(old.get("analysis_hold") or self._history_issue())
         self.s.sample_pending = bool(old.get("sample_pending"))
+        self.s.adjustment_pending = bool(old.get("adjustment_pending"))
+        if old.get("plans") and old["plans"][-1][1]:
+            selection = old["plans"][-1][1][0].get("selection") or {}
+            if selection:
+                self.s.sample_pending |= selection.get("mode") != "adjust"
+                self.s.adjustment_pending |= selection.get("mode") == "adjust"
         self.s.unreadable = bool(old.get("unreadable"))
         self._last_test = None
         if not self.s.analysis_hold and not self._contrast_warning():
@@ -1233,6 +1272,7 @@ class Desk:
 
     def hear(self, q: str) -> None:
         q = q.strip()
+        offer, self._scope_offer = self._scope_offer, None
         if self.choosing:
             return self.choose_view(q)
         if self.command(q) == self.toggle_view:
@@ -1251,6 +1291,8 @@ class Desk:
         self.speak(lang.guess(q))
         if isinstance(self.brain, Brain) and not self.brain and self.command(q) not in (self.settings, self.help):
             return self.work(L("稍等", "One moment"), lambda: self._model_failure(ai.model_required()), q)
+        if scope_review.CONFIRM.fullmatch(q):
+            return self.work(L("正在核对范围", "Checking scope"), lambda: self._confirm_scope(offer), q)
         at = re.match(r"[@＠]\s*([1-9])(?!\d)\s*", q)
         if at and not self.names:  # The user typed before the menu appeared.
             self.options("@")
@@ -1273,8 +1315,15 @@ class Desk:
         self.live, self.choices = self.choices, []
         if self.key and (issue := self._scope_issue(q)):
             # Do not put the refused request in the title, background or model recap.
-            return self.work(L("稍等", "One moment"), lambda: self.say(issue),
+            return self.work(L("稍等", "One moment"), lambda: self._offer_scope(q, issue),
                              L("筛选样本（仅本地处理）", "Filter cases (handled locally)"))
+        if self.key and re.search(r"控制|偏相关|校正|调整|partial|control|adjust", q, re.I) and (
+                sample := scope_review.match(q, self.s.profile, self.setup)) and sample["mode"] == "adjust":
+            self._hold_turn(adjustment=True)
+            return self.work(L("稍等", "One moment"), lambda: self._offer_scope(q, L(
+                "无法核实偏相关的控制变量。没有执行普通相关，请核对变量类型和编码。",
+                "Cannot verify partial correlation controls. Check their type and coding. No ordinary correlation was run.")),
+                L("核对控制变量（仅本地处理）", "Review controls (handled locally)"))
         job = self.wants_file(q)
         if self.asked and not job:
             job = self.asked[0] if YES.fullmatch(q) or re.fullmatch(r"要|是的?|写吧?|下载吧?|同意，?下载|agree( and download)?|download( it)?", q, re.I) else self.asked[-1] if NO.fullmatch(q) else None
@@ -1283,6 +1332,36 @@ class Desk:
         if self.key and not job and not self.chat["title"] and len(q) > 3:
             self.chat["title"] = q[:24]
         self.work(L("正在找", "Searching") if job else L("正在想", "Thinking") if self.brain or self.s.config.ready else L("稍等", "One moment"), job or (lambda: self.answer(q)), q)
+
+    def _scope_provider(self):
+        if isinstance(self.brain, Brain):
+            return connect.house(self.home)
+        cfg = self.s.config
+        return connect.House("openai-completions", cfg.base_url, cfg.model, cfg.api_key) if cfg.ready else None
+
+    def _offer_scope(self, q: str, issue: str) -> None:
+        sample = scope_review.match(q, self.s.profile, self.setup)
+        if sample and (not self.s.sample_pending or sample["mode"] != "adjust"):
+            self._scope_offer, preview = scope_review.preview(self, self._scope_provider(), q, sample)
+            if self._scope_offer:
+                return self.say(*preview.splitlines())
+        self.say(issue)
+
+    def _confirm_scope(self, offer) -> None:
+        if not offer:
+            self._hold_turn()
+            return self.say(L("没有待确认的范围。请重新提问。", "No current scope to confirm. Repeat the question."))
+        try:
+            steps = offer.verify(self, self._scope_provider())
+            self._inference_ok = True
+            ready = self.s.prepare_confirmed(offer.question, self.setup, steps)
+            self.stage(L("SPSS 正在算", "SPSS is calculating"))
+            got = self.s.run({"id": ready["id"], "setup": self.setup})
+            self._note_run(offer.question, ready, got)
+            self.say(*self.tell(steps, got), who="StatSide")
+        except (DataError, plan.PlanError, spss.SpssError) as error:
+            self._hold_turn(sample=offer.sample["mode"] != "adjust")
+            self.say(str(error))
 
     # ---------- Commands ----------
 
@@ -1349,6 +1428,8 @@ class Desk:
         if re.search(r"相关|回归|信度|描述|配对|方差分析|卡方|原始数据|整个数据|全部数据|correlat|regress|reliability|descriptive|paired|anova|chi.square|(?:original|entire|whole) data", q, re.I):
             return []
         latest = self._recent_result()
+        if latest and self.s.review_issue(latest):
+            return []
         steps = latest["result"]["steps"] if latest else []
         if len(steps) != 1 or latest["steps"][0]["method"] != "ttest" or not (table := steps[0].get("table")):
             return []
@@ -1374,7 +1455,14 @@ class Desk:
 
     def _history_issue(self) -> str:
         for question, steps in self.chat.get("plans", []):
-            if issue := scope.issue(question, self.s.profile or {}, self.setup) or ai.plan_issue(question, steps, self.s.profile, self.setup):
+            if any("selection" in step for step in steps):
+                if issue := scope_review.conflict(question, self.s.profile, self.setup, steps):
+                    return issue
+                if not any(r.get("_confirmed_scope") and r["question"] == question and r["steps"] == steps
+                           for r in self.s._included(self.setup)):
+                    return L("这次分组或控制条件需要重新确认。请重新提问。", "Confirm this sample or adjustment again by repeating the question.")
+                continue
+            if issue := scope.issue(question, self.s.profile or {}, self.setup) or ai.request_issue(question, steps, self.s.profile, self.setup):
                 return issue + L(" 请用 /new 开新聊天。", " Start a new chat with /new.")
         return ""
 
@@ -1416,6 +1504,7 @@ class Desk:
         self.say(L("已回到这个聊天。", "Resumed."))
 
     def fresh(self) -> None:
+        self._scope_offer = None
         if not self.key:
             return self.say(L("还没有打开数据。", "No data is open yet."), "", *HOW)
         self.chat, self.log, self.back, self.pending = chats.new(self.data["path"]) | {"stamp": self.stamp}, [], [], None
@@ -1423,6 +1512,7 @@ class Desk:
         self.s.plans.clear()
         self.s.analysis_hold = False
         self.s.sample_pending = False
+        self.s.adjustment_pending = False
         self.s.unreadable = False
         self._last_test = None
         self.asked, self.offer, self.choices, self.agreed = [], [], [], []
@@ -1527,10 +1617,21 @@ class Desk:
         for step, x in zip(steps, got["steps"]):
             if text:
                 text.append("")
+            scope_label = x.get("sample_audit", {}).get("scope")
+            prefix = scope_label + " · " if scope_label else ""
             for line in x["lines"] or [x["verdict"]]:
-                text += pair(line, plain) if step["method"] not in {"descriptives", "reliability", "syntax"} else [line]
+                if prefix:
+                    parts = pair(line.removeprefix(prefix), plain)
+                    # A group label is not part of the variable name, e.g. "Higher grade = ...".
+                    if step["selection"]["mode"] == "adjust":
+                        text.append(scope_label)
+                    else:
+                        parts[0] = prefix + parts[0]
+                    text += parts
+                else:
+                    text += pair(line, plain) if step["method"] not in {"descriptives", "reliability", "syntax"} else [line]
             if facts := sample_audit.summary(x):
-                text[-1] += "  ·  " + facts
+                text[-1] += "  ·  " + facts.removeprefix(prefix)
             if step["method"] not in {"ttest", "anova"}:  # For these two methods, explain only which table row to read.
                 text += [L(f"  注意：{y}", f"  Note: {y}") for y in x["notes"]]
         return text + [L(f"注意：{x}", f"Note: {x}") for x in got["settings"] + got["problems"]]
@@ -1663,14 +1764,20 @@ class Desk:
         """Run and record one analysis. Route every test through here or the AI analyse tool so the report includes every run."""
         ready = self.s.prepare(q, self.setup, steps, 99)
         got = self.s.run({"id": ready["id"], "setup": self.setup})
-        self.note(q, self.s.plans[ready["id"]]["steps"], [(x["title"], r["lines"] or [r["verdict"]], r.get("tests"), r.get("text", "")) for x, r in zip(ready["steps"], got["steps"])])
+        self._note_run(q, ready, got)
         return ready, got
+
+    def _note_run(self, q: str, ready: dict, got: dict) -> None:
+        self.note(q, self.s.plans[ready["id"]]["steps"],
+                  [(x["title"], r["lines"] or [r["verdict"]], r.get("tests"), r.get("text", ""))
+                   for x, r in zip(ready["steps"], got["steps"], strict=True)])
 
     def note(self, q: str, steps: list[dict], found: list[tuple]) -> None:
         """Each entry in found contains a name and sentence. Only AI-generated syntax also supplies a test count and tables."""
         self._submitted = True
+        self.chat.pop("bridge_interrupted", None)
         self._remember_test(steps)
-        entry = [q[:200], steps]
+        entry = [q, steps]
         if entry in self.chat["plans"]:
             self.chat["plans"].remove(entry)
         self.chat["plans"].append(entry)
@@ -1866,6 +1973,7 @@ class Desk:
         chat, log = self.chat, self.log[:]
         ds, done, stamp = self.s.ds, self.s.done.copy(), self.stamp
         sample_pending, full = self.s.sample_pending, self.full[:]
+        adjustment_pending = self.s.adjustment_pending
         setup, sure, why = copy.deepcopy(self.setup), self.sure, self.why
         before = {k: copy.deepcopy(chat.get(k)) for k in ("plans", "tables", "edited", "report", "background", "read")}
         self._turn_active = True
@@ -1879,11 +1987,16 @@ class Desk:
                     self._turn_box.commit_edits()
                 except DataError as error:
                     raise ai.AIError(str(error)) from None
-        except ai.AIError as error:
+        except Exception as error:
+            # A failed handoff to the display must not leave an apparently
+            # completed analysis available to /check or the Word exporter.
+            if not (isinstance(error, ai.AIError) or self._submitted or self.s.done.keys() != done.keys()):
+                raise
             if self.chat is chat:
                 self.log = log
                 self.setup, self.sure, self.why = setup, sure, why
                 self.s.sample_pending |= sample_pending
+                self.s.adjustment_pending |= adjustment_pending
                 # A refresh can replace the dataset object mid-call. Never
                 # merge its partial records into either dataset's report.
                 self.s.done = done if self.s.ds is ds else {}
@@ -1897,7 +2010,13 @@ class Desk:
                     # The previous dataset's records are gone. Anchor the next
                     # successful result and every review surface to the new one.
                     chat["plans"], chat["tables"], chat["stamp"] = [], {}, self.stamp
-            self._model_failure(str(error))
+            if isinstance(error, Error):
+                self._model_failure(str(error))
+            else:
+                self._hold_turn()
+                self.oops(error)
+                self.say(L("这次输出不完整，请勿引用。请重新提问。",
+                           "The result is incomplete. Do not cite it. Please repeat the question."), who="StatSide")
         finally:
             box, self._turn_box = self._turn_box, None
             self._turn_log = None
@@ -1905,14 +2024,17 @@ class Desk:
             if box is not None:
                 box.discard_edits()
 
-    def _hold_turn(self, *, sample=False) -> None:
+    def _hold_turn(self, *, sample=False, adjustment=False) -> None:
         """An incomplete request must never inherit an answer or a pending approval."""
-        self.s.hold_analysis(sample=sample)
+        self.s.hold_analysis(sample=sample, adjustment=adjustment)
         self.chat["analysis_hold"] = True
         if sample:
             self.chat["sample_pending"] = True
+        if adjustment:
+            self.chat["adjustment_pending"] = True
         self.chat["session"], self.told = "", ""
         self._last_test = None
+        self.back, self._scope_offer = [], None
         self.history = []
         self.asked, self.offer, self.agreed, self.pending = [], [], [], None
         self.choices, self.fixing = [], False
@@ -1985,12 +2107,14 @@ class Desk:
             return self.paper()
         if re.fullmatch(r"(看|要)?(详细|具体)(数字|结果|一点|点)?[。！]*|(show |see )?(me )?(the )?(details?|numbers)( please)?[.!]*", q, re.I):
             return self.detail()
+        if re.search(r"复现包|重现包|复制包|(?<![a-z])zip(?![a-z])|\b(?:replication|reproducib\w+|reproduction) (?:package|kit|files?|materials?)\b", q, re.I) and (not self.brain or len(q) <= (60 if q.isascii() else 16)):
+            if issue := self._export_issue(q):
+                return self.say(issue)
+            return self.pack()
         if re.search(r"写.*报告|报告.*写|生成报告|导出|(?<![a-z])word(?![a-z])|\b(write|make|create|generate|export)\b.*\breport\b", q, re.I) and (not self.brain or len(q) <= (40 if q.isascii() else 12)):
             if issue := self._export_issue(q):
                 return self.say(issue)
             return self.report()
-        if re.search(r"复现包|重现包|复制包|\b(?:replication|reproducib\w+|reproduction) (?:package|kit|files?|materials?)\b", q, re.I) and (not self.brain or len(q) <= (60 if q.isascii() else 16)):
-            return self.pack()
         if re.fullmatch(r"(?:把)?(?:Word|报告|文档)?(?:改|退|恢复|变)回(?:去|来|原来的?)(?:了|吧)*[。！]*|(?:please )?(?:change|put|turn) it back[.!]*|(?:undo|revert) (?:the |that |this )?(?:edit|change)s?[.!]*", q, re.I):
             return self.put_back()
         if re.search(r"(?:下载|安装|装(?:一?下|上|个)?|要用?|用)\s*process|process\s*(?:下载|安装|装)|\b(?:install|download|get|set up)\b.{0,12}\bprocess\b", q, re.I) and (not process.ready() or len(q) <= 24) and (not self.brain or len(q) <= 40):
@@ -2123,7 +2247,7 @@ class Desk:
             # Keep raw provider transport errors inside the analysis turn. An
             # SPSS bridge failure outside this call still has its own handler.
             reason = str(error) if isinstance(error, ai.AIError) else agent.why(error)
-            if box.scope_block:
+            if box.scope_block and box.scope_block != reason:
                 reason = f"{box.scope_block} {reason}"
             raise ai.AIError(reason) from None
         finally:
@@ -2208,10 +2332,11 @@ class Desk:
 
     def syntax(self) -> None:
         """Return the complete runnable syntax for the latest analysis, starting with scoring."""
-        if issue := self.s.hold_message() or self._history_issue():
+        if issue := self.s.hold_message() or self._history_issue() or self._stale_request():
             return self.say(issue)
         if not self.chat["plans"]:
             return self.say(L("还没有做过分析。", "Nothing has been analysed yet."))
+        self.s.ensure_reportable(self.setup)
         q, steps = self.chat["plans"][-1]
         text = plan.build(self.s.ds, self.setup, steps, q, 99)["syntax"]
         name = self.data.get("name") or ""
@@ -2331,8 +2456,14 @@ class Desk:
         f = Path(self.chat.get("report", {}).get("path") or "/")
         return f if f.is_file() else None
 
+    def _stale_request(self) -> str:
+        if self.chat.get("plans") and self.chat.get("stamp") not in {None, "", self.stamp}:
+            return L("数据已改变，原结果不能用于当前数据。请重新分析或用 /new 开新聊天。",
+                     "The data changed. Repeat the analysis on the active data or start a new chat with /new.")
+        return ""
+
     def something(self) -> None:
-        if issue := self.s.hold_message() or self._history_issue():
+        if issue := self.s.hold_message() or self._history_issue() or self._stale_request():
             raise DataError(issue)
         if not self.chat["plans"]:
             raise DataError(L("还没有做过分析，没有东西可写。先问一个问题，比如：", "Nothing has been analysed yet, so there is nothing to write. Ask a question first, for example: ") + [*self._examples(), L("样本的基本情况", "Describe the sample")][0])
@@ -2408,8 +2539,10 @@ class Desk:
             raise DataError(issue)
         if warning := self._contrast_warning():
             raise plan.PlanError(warning)
+        if issue := self._stale_request():
+            raise DataError(issue)
         previous = list(self.s.done)
-        done = [[(r.get("request") or r["question"])[:200], r["steps"]] for r in self.s._included(self.setup)]
+        done = [[r.get("request") or r["question"], r["steps"]] for r in self.s._included(self.setup)]
         if rerun or any(entry not in done for entry in self.chat["plans"]):
             self._check_provider()
         for q, steps in list(self.chat["plans"]):
@@ -2435,7 +2568,8 @@ class Desk:
         h = connect.house(self.home) if self.brain else None
         got = package.make(self.s, self.setup, self.folder(), h.model if h else "", report)
         self.say(L(f"复现包做好了：{got.file.name}", f"The replication package is ready: {got.file.name}"), L(f"和数据放在一起：{got.file.parent}", f"It is next to your data: {got.file.parent}"),
-                 L("里面有数据、SPSS 语法、结果和说明。别人在 SPSS 里跑一下就能得到同样的结果。", "It has the data, the SPSS syntax, the results and a readme. Anyone can run it in SPSS and get the same results."), "", *got.said)
+                 L("包内含原始数据、SPSS 语法、结果和说明。分享前请检查隐私。",
+                   "Includes the original data, SPSS syntax, results and instructions. Review privacy before sharing."), "", *got.said)
 
     def ask_to_code(self, question: str, steps: list[dict], mine: list[dict]) -> None:
         self.confirm_code(mine, lambda: self.code(question, steps))
@@ -2747,6 +2881,17 @@ POST = ctypes.WinDLL("user32").PostMessageW
 POST.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
 
 
+def _single_spss(home):
+    """A dead Python worker may only be replaced in the original, unique GUI session."""
+    owners = [pid for pid, (exe, _) in spss._processes().items() if exe == "stats.exe"]
+    return owners[0] if len(owners) == 1 and spss.home() == home else None
+
+
+def _interrupted_notice():
+    return L("上次与 SPSS 的连接中断，本次分析没有可用结果。查看器里可能有部分输出，请勿引用。请重新提问。",
+             "The SPSS connection was interrupted. No verified result is available. Do not cite partial output in the Viewer. Repeat your question.")
+
+
 class Bridge:
     """Start a persistent process with the Python bundled with SPSS. Each request and response occupies one line."""
 
@@ -2755,6 +2900,7 @@ class Bridge:
 
     def __init__(self, home: Path, sheet: Path):
         self.dir = tempfile.TemporaryDirectory(prefix="statside-", ignore_cleanup_errors=True)
+        self.home, self.sheet, self.owner = home, sheet, _single_spss(home)
         shutil.copyfile(spss.WORKER, Path(self.dir.name) / "worker.py")
         bat = spss.launcher(home)
         if not bat:
@@ -2792,18 +2938,22 @@ class Bridge:
             self.p.stdin.write((json.dumps(req) + "\n").encode("ascii"))
             self.p.stdin.flush()
             begun = time.monotonic()
+            absent = 0
             while True:
                 try:
                     out = self.answers.get(timeout=5)
                     break
                 except queue.Empty:  # Wait while a dialog is open or SPSS is busy. Treat the connection as lost only when SPSS is gone.
-                    if self.p.poll() is not None or not spss.home() or (self.wait and time.monotonic() - begun > self.wait):
+                    # A slow Viewer refresh can temporarily hide the main window.
+                    # A dead worker or an explicit startup deadline is conclusive.
+                    absent = 0 if spss.home() else absent + 1
+                    if self.p.poll() is not None or absent >= 3 or (self.wait and time.monotonic() - begun > self.wait):
                         out = None
                         break
         except OSError:
             out = None
         if out is None:
-            raise ConnectionError(L("SPSS 断开了", "SPSS was closed"))
+            raise ConnectionError(L("与 SPSS 的连接中断。", "Lost the SPSS connection."))
         if "error" in out:
             raise spss.SpssError(L(f"SPSS 没有完成操作（{out['error'][:200]}）。", f"SPSS did not finish the operation ({out['error'][:200]})."))
         return out
@@ -2881,6 +3031,38 @@ class _Line:
 
     def poll(self):
         return None
+
+
+def _restore_editor(d, previous, connect=Bridge):
+    """Restore the editor once after a dead external client. Never replay a command."""
+    if (type(previous) is not Bridge or d.term or not d.key or not d.chat.get("bridge_interrupted")
+            or not previous.owner or previous.p.poll() is None or _single_spss(previous.home) != previous.owner):
+        return None
+    fresh = None
+    try:
+        fresh = connect(previous.home, previous.sheet)
+        state = fresh(op="state")
+        info = state.get("data") or {}
+        if (state.get("text") is None or (info.get("path"), info.get("name")) != d.key
+                or info.get("cases") != d.data.get("cases") or _single_spss(previous.home) != previous.owner):
+            return None
+        d._hold_turn()
+        d.bridge = fresh
+        d.raw = state["text"]
+        d.half = d.next = d.busy = ""
+        d.owed = None
+        d.say(_interrupted_notice(), who="StatSide")
+        d.keep()
+        d.draw()
+        fresh.owner = None  # Never loop if the replacement also fails.
+        previous.close()
+        return fresh
+    except (ConnectionError, spss.SpssError, OSError):
+        d.bridge = previous
+        return None
+    finally:
+        if fresh and d.bridge is not fresh:
+            fresh.close()
 
 
 def connect_to(home: Path, sheet: Path) -> Bridge:
@@ -3128,7 +3310,10 @@ def main() -> None:
                 if not spss.home():
                     return
             except ConnectionError:
-                raise
+                restored = _restore_editor(desk, bridge)
+                if restored is None:
+                    raise
+                bridge = restored
             except Exception as e:
                 bad += 1
                 desk.oops(e)

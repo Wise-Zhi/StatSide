@@ -1,14 +1,13 @@
 """Verify coefficient identity against original SPSS 27 OMS tables, independent of UI language."""
 
 from copy import deepcopy
-from io import BytesIO
 from pathlib import Path
 import xml.etree.ElementTree as ET
-from zipfile import ZipFile
 
 import pytest
 
 from statside import lang, plan, results
+from statside.data import DataError
 
 
 REAL = Path(__file__).with_name("spss27")
@@ -96,7 +95,7 @@ def test_do_not_borrow_a_later_matching_command(specs):
     ("spearman", "sav_correlation.xml", "NONPAR CORR"),
     ("pearson", "sav_correlationspearman.xml", "CORRELATIONS"),
 ])
-def test_mismatch_reaches_report_as_warning_only(sav, requested, stale, syntax):
+def test_mismatch_warns_in_session_and_blocks_word(sav, requested, stale, syntax):
     session, _, setup = sav
     session.link = {"name": "demo"}
 
@@ -106,9 +105,10 @@ def test_mismatch_reaches_report_as_warning_only(sav, requested, stale, syntax):
 
     session.runner = run
     request = {"method": "correlation", "targets": ["S1", "S2"], "kind": requested}
-    step, = session.run(session.prepare(requested.title(), setup, [request]))["steps"]
-    unverified(step)
-    with ZipFile(BytesIO(session.report({"setup": setup})[1])) as doc:
-        body = "".join(ET.fromstring(doc.read("word/document.xml")).itertext())
-    assert step["verdict"] in body
-    assert all(value not in body for value in ("r(321)", "rs(321)", "p < .001"))
+    ready = session.prepare(requested.title(), setup, [request])
+    with pytest.raises(DataError, match="相关系数|coefficient") as failure:
+        session.run(ready)
+    assert not session.done and session.unreadable and session.analysis_hold
+    assert "r(321)" not in str(failure.value) and "rs(321)" not in str(failure.value)
+    with pytest.raises(DataError):
+        session.report({"setup": setup})

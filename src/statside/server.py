@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-from . import ai, clean, connect, free, plan, report, results, sample_audit, scope, spss
+from . import ai, clean, connect, free, plan, report, results, sample_audit, scope, scope_review, spss
 from .data import DataError, Dataset, drop_derived, load, to_sav_bytes
 from .lang import L
 from .local_http import content_length, discard
@@ -52,14 +52,14 @@ def _rules(setup: dict) -> str:
 
 def _record_id(run: dict) -> bytes:
     """Bind the displayed steps to their question and executed plan. Keep this value in memory."""
-    fields = [run.get(k) for k in ("question", "request", "steps", "syntax", "rules", "setup", "titles")]
-    return sha256(json.dumps([fields, run["result"]["steps"]], sort_keys=True, ensure_ascii=False).encode()).digest()
+    fields = [run.get(k) for k in ("question", "request", "steps", "syntax", "rules", "setup", "titles", "_confirmed_scope")]
+    return sha256(json.dumps([fields, run["result"]], sort_keys=True, ensure_ascii=False).encode()).digest()
 
 
 def _record_intact(run: dict) -> bool:
     try:
         return (run["_record_id"] == _record_id(run)
-                and len(run["_oms"]) == len(run["batches"])
+                and len(run["_oms"]) == len(run["batches"]) > 0
                 and tuple(sha256(b).digest() for b in run["_oms"]) == run["_oms_checks"])
     except (KeyError, ValueError, TypeError):
         return False
@@ -108,7 +108,8 @@ def _read_batches(batches: Iterable[tuple[bytes, list[dict]]]) -> dict:
 
 def _same_analysis(old: dict, new: dict) -> bool:
     """Allow changes only to scale names, score titles, and role descriptions. Check variables, order, and group codes even when methods match."""
-    if old.get("contrast") != new.get("contrast") or any(old[k] != new[k] for k in ("method", "kind", "commands", "syntax")):
+    if (any(old.get(k) != new.get(k) for k in ("contrast", "selection", "condition", "codes", "controls", "indicators"))
+            or any(old[k] != new[k] for k in ("method", "kind", "commands", "syntax"))):
         return False
     for a, b in zip(old["refs"], new["refs"], strict=True):
         if a.scale and b.scale:
@@ -161,6 +162,7 @@ class Session:
         self.done: dict[str, dict] = {}  # Completed analyses for the report
         self.analysis_hold = False
         self.sample_pending = False
+        self.adjustment_pending = False
         self.unreadable = False
         self.content = b""  # Data file as opened, for the reproducibility package
         self.first: dict[str, str] = {}  # Rules in effect when results first appeared for each dataset. Retain them across reloads.
@@ -172,6 +174,7 @@ class Session:
             self.plans, self.done = {}, {}
             self.analysis_hold = False
             self.sample_pending = False
+            self.adjustment_pending = False
             self.unreadable = False
 
     def open(self, name: str, content: bytes, link: dict | None = None) -> dict:
@@ -185,26 +188,33 @@ class Session:
             self.new_chat()
         return profile
 
-    def hold_analysis(self, sample=False) -> None:
+    def hold_analysis(self, sample=False, adjustment=False) -> None:
         """Invalidate outstanding actions without erasing earlier completed records."""
         with self.lock:
             self.analysis_hold = True
             self.unreadable = False
             self.sample_pending |= sample
+            self.adjustment_pending |= adjustment
             self.plans = {}  # Also invalidate in-flight replies that captured the previous plan set.
 
     def sample_issue(self, request: str) -> str:
-        """Only the user's own explicit decision can resolve a previous sample restriction."""
-        if not self.sample_pending:
-            return ""
+        """A full sample and an unadjusted analysis are separate decisions."""
+        previous = next(reversed(self.done.values()), None)
+        last = previous["steps"][0]["selection"]["mode"] if previous and previous.get("_confirmed_scope") else ""
         full = re.search(r"全样本|全部样本|所有(?:人|样本|受访者)|不分男女|"
                          r"\b(?:(?:full|entire|whole) (?:sample|dataset|data set)|all (?:cases|participants|respondents))\b", request, re.I)
         negative = re.search(r"不要|不想|不用|不应|不能|不取|别用|排除|并非|不是|"
                              r"\b(?:no|not|never|without|except|exclude|\w+n['’]t)\b", request, re.I)
-        if full and not negative:
+        if self.adjustment_pending or last == "adjust":
+            plain = re.search(r"(?:普通|零阶|双变量)(?:\s*(?:Pearson|皮尔逊))?\s*相关"
+                              r"|\b(?:ordinary|unadjusted|zero[- ]order|bivariate) (?:pearson )?correlation\b", request, re.I)
+            if not plain or negative or ai.adjustment_requested(request):
+                return L("上次的问题涉及控制变量。请重述分析变量和控制变量，或明确要求普通相关。新任务可用 /new。",
+                         "The previous request involved controls. Specify both measures and the controls, or explicitly ask for an unadjusted correlation. Use /new for a new task.")
+        if not (self.sample_pending or last and last != "adjust") or (full and not negative):
             return ""
-        return L("上次的样本筛选还没有解决。请先打开只含目标样本的数据，或明确说“用全样本”并重述分析问题。",
-                 "The earlier filter is unresolved. Open data containing only the intended cases, or repeat the question and explicitly request the full sample.")
+        return L("上次的问题涉及样本筛选或分组。请重述组别和分析变量，或明确说“用全样本”并重述分析问题。",
+                 "The previous request involved a filter or groups. Restate the groups and variables, or repeat the question and explicitly request the full sample.")
 
     def hold_message(self) -> str:
         if not self.analysis_hold:
@@ -212,6 +222,9 @@ class Session:
         if self.unreadable:
             return L("没能自动读懂这次的 SPSS 原表，没有可用结果。请在查看器中手动核对。不会沿用上次的数字。",
                      "I could not read the SPSS table for this request. No result is available. Check the Viewer manually. Previous results are hidden.")
+        if self.adjustment_pending:
+            return L("本次控制变量尚未核实，没有可用的偏相关结果。请勿沿用上次的数字。",
+                     "The controls remain unverified. No partial correlation is available. Do not reuse previous numbers.")
         if self.sample_pending:
             return L("这次筛选请求没有可用结果。未完成筛选，请勿沿用上一题的数字。",
                      "No result is available for this filter request. The filter was not applied. Do not reuse earlier results.")
@@ -221,12 +234,19 @@ class Session:
     def review_issue(self, record: dict) -> str:
         if issue := self.hold_message():
             return issue
-        for key in ("request", "question"):
-            if issue := scope.issue(record.get(key) or "", self.profile or {}, record["setup"]):
-                return issue
         if not _record_intact(record):
-            return L("原问题、分析计划或统计结果与保存的记录不一致。请重新分析。",
-                     "The request, analysis plan or results differ from the saved record. Run the analysis again.")
+            return L("原问题、筛选条件、分析步骤或结果与记录不一致，无法核实。请重新分析。",
+                     "The request, filter, steps or results differ from the saved record. Run the analysis again.")
+        if record.get("_confirmed_scope"):
+            for text in {record["question"], record.get("request") or record["question"]}:
+                if issue := scope_review.conflict(text, self.profile, record["setup"], record["steps"]):
+                    return issue
+        else:
+            for key in ("request", "question"):
+                text = record.get(key) or ""
+                if issue := (scope.issue(text, self.profile or {}, record["setup"])
+                             or ai.request_issue(text, record["steps"], self.profile or {}, record["setup"])):
+                    return issue
         try:
             sample_audit.verify(self.ds, record)
         except DataError as error:
@@ -302,7 +322,6 @@ class Session:
             if verify is not None:
                 verify()
             saved = self._runnable(plan_id)
-            recovering = self.analysis_hold
             self.analysis_hold = True
             self.unreadable = False
 
@@ -331,9 +350,12 @@ class Session:
             if self.plans.get(plan_id) is not saved:
                 raise _expired_plan()
             sample_audit.attach(self.ds, saved, out)
-            if (recovering or self.done) and any(not x.get("free") and not x.get("table") for x in out["steps"]):
+            unreadable = [item for item in out["steps"]
+                          if not item.get("free") and (not item.get("table") or not item.get("sources"))]
+            if unreadable:
                 self.unreadable = True
-                raise DataError(self.hold_message())
+                details = [item["verdict"] for item in unreadable if not item.get("table") and item.get("verdict")]
+                raise DataError("\n".join(dict.fromkeys([*details, self.hold_message()])))
             repeated = []
             for pid, previous in self.done.items():
                 # An explicit rerun by ID replaces its own result. A second plan
@@ -359,6 +381,7 @@ class Session:
             self.done[plan_id] = record
             self.analysis_hold = False
             self.sample_pending = False
+            self.adjustment_pending = False
             return deepcopy(out) | {"report": self._report_size(d.get("setup") or saved["setup"])}
 
     def reword(self, setup: dict) -> bool:
@@ -471,6 +494,7 @@ class Session:
         body = report.build({
             "title": L(f"{Path(ds.filename).stem} 分析报告", f"{Path(ds.filename).stem} analysis report"), "rows": len(ds.frame), "cleaning": cleaning,
             "late": self.first[ds.filename] != use[-1]["rules"],
+            "scoped": any(r.get("_confirmed_scope") for r in use),
             "scales": [{"name": s["name"], "items": len(s["items"]), "reverse": s.get("reverse", []), "min": s["min"], "max": s["max"],
                         "method": "mean" if s.get("score") == "mean" else "sum"} for s in setup.get("scales", []) if s["name"] in used],
             "missing": [{"variable": ds.var(m["variable"]).label or m["variable"], "value": m["value"]}
@@ -539,7 +563,10 @@ class Session:
             setup, question = d.get("setup", {}), str(d.get("question", "")).strip()
             if not question:
                 raise DataError(L("请先写下想分析什么。", "Please write what you want to analyse first."))
-            if issue := scope.issue(question, profile, setup) or self.sample_issue(question):
+            if issue := self.sample_issue(question):
+                self.hold_analysis()
+                return {"reply": issue, "steps": [], "syntax": "", "by": "rule"}
+            if issue := scope.issue(question, profile, setup):
                 self.hold_analysis(sample=True)
                 return {"reply": issue, "steps": [], "syntax": "", "by": "rule"}
             question = question[:2000]
@@ -576,19 +603,38 @@ class Session:
                 raise DataError(L("数据、模型或分析状态已改变，请重新提问。",
                                   "The data, model or analysis state changed. Please ask again."))
             if not out["steps"]:
-                self.hold_analysis()
+                self.hold_analysis(adjustment=ai.adjustment_requested(question))
                 return {"reply": out["reply"], "steps": [], "syntax": "", "by": "ai"}
-            if issue := ai.plan_issue(question, out["steps"], profile, setup):
-                self.hold_analysis()
+            if issue := ai.request_issue(question, out["steps"], profile, setup):
+                self.hold_analysis(adjustment=ai.adjustment_requested(question))
                 return {"reply": issue, "steps": [], "syntax": "", "by": "rule"}
             return {"reply": out["reply"], "by": "ai", **self.prepare(question, setup, out["steps"])}
 
     def prepare(self, question: str, setup: dict, steps: list[dict], limit: int = plan.MAX_STEPS, *, request: str = "") -> dict:
         """Generate and store syntax for subsequent execution by ID only."""
         ds, profile = self._need()
-        if issue := scope.issue(question, profile, setup) or scope.issue(request, profile, setup) or self.sample_issue(request or question):
+        if issue := self.sample_issue(request or question):
+            self.hold_analysis()
+            raise plan.PlanError(issue)
+        if issue := scope.issue(question, profile, setup) or scope.issue(request, profile, setup):
             self.hold_analysis(sample=True)
             raise plan.PlanError(issue)
+        for text in dict.fromkeys([request, question]):
+            if issue := ai.request_issue(text, steps, profile, setup):
+                self.hold_analysis(adjustment=ai.adjustment_requested(text))
+                raise plan.PlanError(issue)
+        return self._prepare(question, setup, steps, limit, request)
+
+    def prepare_confirmed(self, question: str, setup: dict, steps: list[dict]) -> dict:
+        """Only the desktop confirmation handler may enter this path, never model tools."""
+        _, profile = self._need()
+        if issue := scope_review.conflict(question, profile, setup, steps):
+            self.hold_analysis(sample=True)
+            raise plan.PlanError(issue)
+        return self._prepare(question, setup, steps, 12, "", confirmed=True)
+
+    def _prepare(self, question, setup, steps, limit, request, *, confirmed=False):
+        ds, _ = self._need()
         setup, steps = deepcopy(setup), deepcopy(steps)  # The desktop app may rename items or adjust scoring in place.
         try:
             built = plan.build(ds, setup, steps, question, limit)
@@ -604,6 +650,8 @@ class Session:
                            "setup": setup, "rules": _rules(setup), "scoring": built["scoring"], "titles": [s["title"] for s in built["steps"]]}
         if request:
             self.plans[pid]["request"] = request
+        if confirmed:
+            self.plans[pid]["_confirmed_scope"] = True
         return {"id": pid, **deepcopy(built)}
 
     def export(self) -> tuple[str, bytes]:

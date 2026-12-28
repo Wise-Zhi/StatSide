@@ -1,6 +1,6 @@
 # StatSide · AI assistant for SPSS
 
-> **Check earlier subgroup analyses before reuse.** Earlier previews could drop restrictions such as “women only”. This version stops on recognized restrictions it cannot apply. For a subgroup, open a copy containing only the intended cases. [What went wrong and how to check](docs/sample-checks.md).
+> **Check earlier subgroup analyses before reuse.** Earlier previews could drop restrictions such as “women only”. The installer below still downloads v0.2.0. For that version, open a copy with just the intended cases. This development branch adds a [scope preview for supported correlations](docs/sample-checks.md#confirm-a-correlation-sample-in-the-development-build). Check the groups and valid counts before confirming.
 
 [中文说明](README.zh-CN.md) · [Install in SPSS](#quick-start) · [Download v0.2.0 source](https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.2.0.zip) · [Word example](sample/welch-en.docx) · [Evidence](docs/evidence.md)
 

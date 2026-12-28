@@ -575,14 +575,174 @@ def plan_issue(question: str, steps: list[dict], profile: dict, setup: dict) -> 
     return ""
 
 
+_ADJUSTMENT = re.compile(
+    r"偏相关|控制(?!组)|调整|校正|协变量|混杂|残差相关"
+    r"|(?:排除|去除|剔除|消除|扣除|扣掉|去掉|除去|净化|剥离)[^,，。;；!?？]{1,45}(?:影响|效应|作用|干扰)"
+    r"|\b(?:partial(?:ling|ed|ing)?|controll?ing for|control(?:led)? for|adjust(?:ing|ed)? for|covariates?|confounders?)\b"
+    r"|\bhold(?:ing)?\b[^,;!?。\n]{1,70}\b(?:constant|fixed)\b"
+    r"|\b(?:remov(?:e|ing)|eliminat(?:e|ing)|net of|subtract(?:ing)?|account(?:ing)? for|excluding)\b"
+    r"[^,;!?。\n]{0,45}\b(?:influence|effects?|contribution|impact)\b", re.I | re.ASCII)
+
+
+def adjustment_requested(text: str) -> bool:
+    """An adjustment may be the only new instruction in a follow-up."""
+    return bool(_ADJUSTMENT.search(text))
+
+
+def request_issue(question: str, steps: list[dict], profile: dict, setup: dict) -> str:
+    """Check the original request at execution and review, including older plans.
+
+    A statistical method and a pair of variables are separate constraints. A
+    descriptive step alongside a Pearson correlation does not satisfy a request
+    for a rank or adjusted correlation. Do not trust unused model parameters.
+    """
+    if not isinstance(steps, list) or not steps or not all(isinstance(s, dict) for s in steps):
+        return L("无法核对分析步骤，请重新提问。", "Cannot verify the steps. Please ask again.")
+    unsupported = {"filter", "where", "subset", "select", "select_if", "group_by", "split", "split_by",
+                   "groups", "strata", "cases", "sample", "condition", "selection", "by"}
+    for step in steps:
+        extra = unsupported.intersection(step)
+        if step.get("method") == "correlation":
+            extra |= {"group", "controls", "control", "covariates", "adjust_for"}.intersection(step)
+            if step.get("kind") not in (None, "", "pearson", "spearman"):
+                return L("无法核对相关系数类型，已暂停。", "Cannot verify the correlation method. Analysis paused.")
+        if "selection" in step or any(step[key] not in (None, "", [], {}) for key in extra):
+            return L("分析步骤带有未核实的筛选、分组或控制条件，已暂停。",
+                     "An unverified filter, grouping or adjustment was supplied. Analysis paused.")
+    if not question:
+        return ""
+    correlations = [step for step in steps if step.get("method") == "correlation"]
+    if correlations and adjustment_requested(question):
+        return L("问题涉及控制其他变量，普通相关不能代替偏相关。尚未核实控制变量，已暂停。",
+                 "An ordinary correlation does not adjust for other variables. The controls could not be verified. Analysis paused.")
+    if issue := plan_issue(question, steps, profile, setup):
+        return issue
+    # An explicit instruction to pool is not a request to correlate with the grouping field.
+    subject = re.sub(r"(?:不区分|不按|忽略)(?:性别|年级|组别)(?:分组)?|(?:不分|不区分)男女"
+                     r"|\b(?:regardless of|ignoring|irrespective of) (?:sex|gender|grade|group)\b",
+                     " ", question, flags=re.I)
+    try:
+        fields, q = _match_request(subject, profile, setup)
+    except _NameIssue as error:
+        return str(error) if re.search(r"相关|correlat", subject, re.I) else ""
+    cues = _method_cues(q)
+    if correlations:
+        # A cohort mentioned without a verb still qualifies the request (“and the
+        # women?”). Do not trust a model-supplied title or earlier review cues.
+        from . import scope
+        if issue := scope.correlation_issue(q, profile):
+            return issue
+    kinds = cues & {"correlation", "pearson", "spearman"}
+    if not kinds and not (correlations and re.search(r"关系|related|association", q)):
+        return ""
+    if adjustment_requested(q):
+        return L("问题要求控制其他变量，普通相关不能代替偏相关。尚未核实控制变量，已暂停。",
+                 "An ordinary correlation does not adjust for other variables. The controls could not be verified. Analysis paused.")
+    if not correlations:
+        return L("问题要求相关分析，方案里没有对应步骤。", "The requested correlation is missing from the plan.")
+    required = kinds - {"correlation"}
+    if not _negated(q) and required and {s.get("kind") or "pearson" for s in correlations} != required:
+        return L("相关方法与原问题不符，请核对 Pearson 或 Spearman。", "Check the requested Pearson or Spearman method.")
+    if cues - kinds:
+        return ""  # A separate analysis can legitimately have other targets.
+    wanted = {x["key"].lower() for x in fields}
+    aliases = _score_aliases(profile, setup)
+    targets = [_step_keys(s.get("targets"), aliases) for s in correlations]
+    if len(wanted) == 2 and any(actual != wanted for actual in targets):
+        return L("原问题与方案里的相关变量不一致。请核对两个变量后重试。",
+                 "The correlation variables differ from the request. Check both variables and try again.")
+    if len(wanted) > 2 and set.union(*targets) != wanted:
+        return L("相关变量没有与原问题逐项对应，已暂停。", "Some correlation variables do not match the request. Analysis paused.")
+    return ""
+
+
 def _export_subject(question: str) -> str:
     """Remove report wording around the analysis, retaining directional phrases."""
-    q = re.sub(r"^(?:请|帮我|把|将|导出|生成|写成|写一份|写个|写)+", "", question.strip())
+    from . import contrast
+
+    q = contrast._norm(question)
+    q = re.sub(r"(?:复现|重现|复刻)(?:材料|文件|压缩)?包", "报告", q)
+    q = re.sub(r"\b(?:(?:replication|reproducibility) )?(?:package|zip)(?: file| archive)?\b",
+               "report", q, flags=re.ASCII)
+    q = re.sub(r"^(?:请|帮我|把|将|导出|生成|写成|写一份|写个|写)+", "", q)
     q = re.sub(r"^(?:please )?(?:write(?: up)?|make|generate|export|create|save|include|report) "
                r"(?:(?:a|the) )?(?:(?:word report|report|results?) (?:of|on|for|with) (?:the )?)?", "", q, flags=re.I)
     q = re.sub(r"(?:写[进入到]|放[进入到]|导出到|写成|生成)?\s*(?:word\s*)?报告|"
-               r"\b(?:(?:in|into|to|as) )?(?:(?:a|the) )?(?:word |analysis )?reports?\b|\bword\b", "", q, flags=re.I)
+               r"\b(?:(?:in|into|to|as) )?(?:(?:a|the) )?(?:word |analysis )?reports?\b|\bword\b", "", q, flags=re.ASCII)
     return q.strip(" 。.?!？！")
+
+
+def _export_group(variable):
+    """Build the contrast parser's two-group reference from the current dictionary."""
+    from .plan import Ref
+
+    levels = variable.get("levels")
+    if not isinstance(levels, list) or len(levels) != 2:
+        return None
+    labels = [str(variable["value_labels"].get(str(x), x)) for x in levels]
+    key = variable["name"]
+    return Ref(key, variable["label"], key, False, levels, labels, variable["kind"] == "string")
+
+
+def _export_subtraction(subject: str, masked: str, profile: dict) -> str:
+    """Retain the original operands only for a request specifying subtraction."""
+    from . import contrast
+
+    if not re.search(r"减|[-−–—]|\bminus\b", masked, re.ASCII):
+        return ""
+    subject = re.sub(r"\b(welch(?:'s|’s)?|pooled)\b", r" \1 ", subject, flags=re.ASCII)
+    subject = re.sub(r"\bgroup (?:code )?(?=\d)", "", subject, flags=re.ASCII)
+    if re.search(r"减(?!少|轻|弱|压|低|缓|分|肥|退|速|量|负|半|免|损|法|去噪)|\bminus\b|−"
+                 r"|@(?: mean)?\s*[-–—]\s*(?:mean of )?@"
+                 r"|(?:组\s*|\bgroup (?:code )?)\d+\s*[-–—]", masked, re.ASCII):
+        return subject
+    # A dash can delimit a range or join words. Recognize raw codes even when
+    # _match_request only masked their longer display labels.
+    for variable in profile["variables"]:
+        group = _export_group(variable)
+        if group:
+            try:
+                text, names = contrast._aliases(group, subject)
+                if contrast._direction(names, text):
+                    return subject
+            except (ValueError, TypeError):
+                return subject  # Unresolved operands still require a check against each step.
+    return ""
+
+
+def _matches_export_difference(step, subtraction, profile, fields, aliases):
+    """Verify a reported difference. Only an explicit subtraction constrains its sign."""
+    from . import contrast
+
+    if step["method"] == "paired":
+        targets = step.get("targets")
+        if not isinstance(targets, list) or len(targets) != 2 or len(_step_keys(targets, aliases)) != 2:
+            return False
+        names = {}
+        for i, target in enumerate(targets):
+            key = aliases.get(target.lower(), target.lower())
+            names.setdefault(key, set()).add(i)
+            for field in fields:
+                if field["key"].lower() == key:
+                    for term in _terms(field["title"]):
+                        names.setdefault(contrast._norm(term), set()).add(i)
+        return contrast._direction(names, subtraction) == [0, 1]
+
+    if step["method"] != "ttest":
+        return False
+    groups = _step_keys(step.get("group"), aliases)
+    variables = [v for v in profile["variables"] if v["name"].lower() in groups]
+    if len(groups) != 1 or len(variables) != 1:
+        return False
+    group = _export_group(variables[0])
+    if not group:
+        return False
+    # An export cannot supply a missing choice to an already completed analysis.
+    choice = contrast.resolve(group, step, "")
+    if not subtraction or not choice:
+        return bool(choice)
+    text, names = contrast._aliases(group, subtraction)
+    return "order" in step and contrast._direction(names, text) == contrast.indices(group, choice)
 
 
 def export_issue(question: str, plans: list, profile: dict, setup: dict) -> str:
@@ -591,6 +751,8 @@ def export_issue(question: str, plans: list, profile: dict, setup: dict) -> str:
     The exporter writes the whole report. Use recorded steps, never the wording
     of a previous question, to establish which analyses it can include.
     """
+    from . import contrast
+
     subject = _export_subject(question)
     if not subject:
         return ""
@@ -599,6 +761,8 @@ def export_issue(question: str, plans: list, profile: dict, setup: dict) -> str:
         fields, q = _match_request(subject, profile, setup)
     except _NameIssue as exc:
         return str(exc)
+    q = re.sub(r"非配对|独立(?=\s*t\b)|\b(?:independent|unpaired)(?=[ -]t\b)", " independent samples ", q, flags=re.ASCII)
+    q = re.sub(r"\bdependent(?=[ -]t\b)", "paired", q, flags=re.ASCII)
     cues = _method_cues(q)
     if (_NON_TEMPLATE.search(q) or _ADJUSTMENT_CAUTION.search(q)
             or re.search(r"中介|调节|结构方程|聚类|mediat|moderat|structural equation|cluster", q)
@@ -607,11 +771,22 @@ def export_issue(question: str, plans: list, profile: dict, setup: dict) -> str:
                  "I cannot verify the requested method or adjustment in the available results. Run the requested analysis before exporting.")
     if re.search(r"\b[sq]\d+\b", q, re.ASCII):
         return L("有未识别的编号。请核对要导出的量表或变量。", "Please check the scale or variable IDs requested for export.")
-    if not cues and not fields:
-        return ""
-
     mismatch = L("报告会包含全部现有结果，无法按指定的方法或变量导出。请先核对分析结果，或明确要求导出全部结果。",
                  "The report includes all available results. I cannot match it to the requested methods or variables. Check the analyses or ask to export all results.")
+    contrast_mismatch = L("无法确认所有结果都符合指定的检验行、均值差或相减方向。请核对分析结果后再导出。",
+                          "I cannot verify the requested test row, mean difference or subtraction order for every result. Check the analyses before exporting.")
+    try:
+        row = contrast._row(q)
+    except ValueError:
+        return contrast_mismatch
+    if row:
+        cues.add("ttest")
+    subtraction = _export_subtraction(subject, q, profile)
+    difference = re.search(r"(?:均值|平均值|平均分)(?:之|的)?差(?!异|别)|差值(?!方向)|\b(?:mean differences?"
+                           r"|difference (?:in|of|between) (?:the )?(?:group )?means)\b", q, re.ASCII)
+    comparison = re.search(r"差异|差别|\bdifferences?\b", q, re.ASCII)
+    if not cues and not fields and not subtraction and not difference and not comparison:
+        return ""
     if _negated(q):
         return mismatch
     # An explicit pair with an unresolved member cannot be verified by matching
@@ -646,11 +821,19 @@ def export_issue(question: str, plans: list, profile: dict, setup: dict) -> str:
         actual.add(method)
         if roles and (method != "regression" or not _same_regression(step, roles, aliases)):
             return mismatch
-        if method == "ttest":
-            if re.search(r"welch|韦尔奇|不假[定设]等方差", q) and step.get("row") != "welch":
-                return mismatch
-            if re.search(r"pooled|(?<!不)假[定设]等方差", q) and step.get("row") != "pooled":
-                return mismatch
+        if row and (method != "ttest" or step.get("row") != row):
+            return contrast_mismatch
+        if comparison and not cues and method not in {"ttest", "paired", "anova", "chisq"}:
+            return mismatch
+        # Only independent tests with a saved contrast print a numeric mean difference.
+        if difference and method != "ttest":
+            return contrast_mismatch
+        if subtraction or difference:
+            try:
+                if not _matches_export_difference(step, subtraction, profile, fields, aliases):
+                    return contrast_mismatch
+            except (TypeError, ValueError):
+                return contrast_mismatch
         if wanted:
             # Fields from two different analyses cannot establish a match.
             keys = ("outcome", "predictors") if method == "regression" else ("targets", "group")

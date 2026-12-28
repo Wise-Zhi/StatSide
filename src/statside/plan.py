@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from . import clean, contrast, free, sense
+from . import casework, clean, contrast, free, sense
 from .data import CODED, Dataset, KEEP_NAME, REVERSED, _fit_bytes
 from .lang import L, live
 
@@ -472,6 +472,10 @@ def build(ds: Dataset, setup: dict, steps: list[dict], question: str = "", limit
     specs = [{"method": d["method"], "refs": d["used"], "kind": s.get("kind"), "syntax": d["code"] if d["method"] == FREE else "", "roles": d.get("roles", []),
               **({"contrast": d["contrast"]} if d.get("contrast") else {}),
               "commands": 1 if d["method"] == "ttest" else len(re.findall(r"\.$", d["code"], re.M))} for d, s in zip(done, steps)]
+
+    for step, details, spec in zip(steps, done, specs):
+        if "selection" in step:
+            casework.compile_step(ctx, step, details, spec)
 
     removed = ctx.cleaned["removed"] if ctx.cleaned else 0
     keep = ctx._new_name(KEEP_NAME) if removed else ""

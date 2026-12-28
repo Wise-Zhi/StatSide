@@ -60,7 +60,7 @@ class Tap:
         self.turn = turn = Turn()
         return turn
 
-    def __init__(self, to: str, tell: Callable[[str], None]):
+    def __init__(self, to: str, tell: Callable[[str], None], *, blocked: Callable[[], bool] | None = None):
         """Pass all response text received so far to tell. Start each request with an empty buffer."""
         tap = self
         self.begin()
@@ -96,6 +96,10 @@ class Tap:
                     return self.send_error(400 if size is None else 413)
                 turn = tap.turn
                 body = self.rfile.read(size)
+                if blocked and blocked():
+                    # A tool can invalidate the turn after the last provider reply.
+                    # Never forward another paid request for that failed turn.
+                    return self.send_error(400, "Analysis paused")
                 if turn.disconnected:
                     # A retry after response headers have already been sent stops here.
                     return self.disconnected()

@@ -2,7 +2,7 @@
 from copy import deepcopy
 from types import SimpleNamespace
 
-from statside import ai, desk, lang, package
+from statside import ai, desk, lang, package, server
 from test_desk import SAV, NoWindow, ask, me, my_files  # noqa: F401
 from test_views import Spss, FakeTerminal
 
@@ -51,8 +51,11 @@ def test_check_reports_problems_and_never_implies_a_new_run(me):
     run = list(d.s.done.values())[-1]
     run["result"]["settings"] = ["Weight active"]
     run["result"]["problems"] = ["Read the original table"]
+    # Simulate authentic warnings present at capture time, before the record is sealed.
+    run["_record_id"] = server._record_id(run)
     ask(d, f, "/check")
     assert "Weight active" in latest(d) and "Read the original table" in latest(d)
+    assert d.s.analysis_hold and ".155" not in latest(d)
     assert "重跑" not in latest(d) and len(f.ran) == 1
 
 

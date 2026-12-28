@@ -191,6 +191,9 @@ def _data(r: Report, d: dict) -> None:
     c = d.get("cleaning")
     if c:
         r.add(c.get("text") or L(f"共收回 {c['kept'] + c['removed']} 份问卷，剔除 {c['removed']} 份，保留 {c['kept']} 份。", f"{c['kept'] + c['removed']} responses were collected, {c['removed']} were excluded and {c['kept']} were kept."))
+    elif d.get("scoped"):
+        r.add(L(f"原始数据共有 {d['rows']} 份。各项分析的样本范围和有效人数列在相应结果下。",
+                f"The dataset contains {d['rows']} cases. Each result gives its own sample and valid case count."))
     else:
         r.add(L(f"共有 {d['rows']} 份问卷，没有剔除。", f"There were {d['rows']} responses; none were excluded."))
     if d.get("late"):

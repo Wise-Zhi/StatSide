@@ -6,7 +6,7 @@ They never send case identifiers to the UI, the model or a saved report.
 
 from itertools import combinations
 
-from . import contrast, plan, results
+from . import casework, contrast, plan, results
 from .data import DataError
 from .lang import L
 
@@ -92,6 +92,13 @@ def _counts(ctx, method, spec, table):
 
 def _audit(ctx, step, spec, item, settings):
     try:
+        if "selection" in step or "selection" in spec:
+            if (settings or step.get("selection") != spec.get("selection") or not item.get("sources")
+                    or not item.get("table") or not item.get("lines")):
+                raise _mismatch()
+            kept, counts = casework.verify(ctx, spec, item["table"])
+            return {"total": len(ctx.ds.frame), "kept": kept, "settings": False,
+                    "scope": spec["scope_label"], "counts": counts}
         counts = _counts(ctx, step["method"], spec, item.get("table") or {})
     except (KeyError, ValueError, IndexError, TypeError, AttributeError):
         raise _mismatch() from None
@@ -102,6 +109,8 @@ def _audit(ctx, step, spec, item, settings):
 
 def attach(ds, saved, result):
     ctx = plan.Context(ds, saved["setup"])
+    if result.get("problems") and any(s.get("selection") for s in saved["steps"]):
+        raise _mismatch()
     for step, spec, item in zip(saved["steps"], saved["specs"], result["steps"], strict=True):
         item["sample_audit"] = _audit(ctx, step, spec, item, result.get("settings"))
 
@@ -109,14 +118,27 @@ def attach(ds, saved, result):
 def verify(ds, record):
     """Recompute before /check or export so stale totals cannot authorize an altered table."""
     result = record["result"]
+    if result.get("settings"):
+        raise DataError(L("SPSS 原表显示筛选、加权或拆分设置。未能核实样本，已暂停导出，请检查查看器后重新分析。",
+                          "SPSS reported a filter, weight or split. The sample is unverified. Export paused. Check the Viewer and rerun.")
+                        + "\n" + "\n".join([*result["settings"], *result.get("problems", [])]))
     ctx = plan.Context(ds, record["setup"])
     try:
         specs = record.get("_display_specs", record["specs"])
         for step, spec, item in zip(record["steps"], specs, result["steps"], strict=True):
             audit = _audit(ctx, step, spec, item, result.get("settings"))
             previous = item.get("sample_audit") or {}
-            if any(previous.get(k) != audit[k] for k in ("counts", "total", "kept")):
+            if step["method"] != spec["method"] or previous != audit:
                 raise _mismatch()
+            if step["method"] != "syntax" and (not item.get("table") or not item.get("sources")):
+                raise _mismatch()
+            if step["method"] in {"ttest", "anova", "paired", "descriptives", "chisq"} and not audit["counts"]:
+                raise _mismatch()
+            if step["method"] == "correlation":
+                if ((step.get("kind") or "pearson") != (spec.get("kind") or "pearson")
+                        or not audit["counts"] or not item.get("lines")):
+                    raise DataError(L("没有可核对的相关分析原表或方法不符。请重新分析，已暂停导出。",
+                                      "The correlation table or requested method could not be verified. Export paused. Rerun the analysis."))
     except (KeyError, ValueError, TypeError):
         raise _mismatch() from None
 
@@ -129,7 +151,9 @@ def summary(item, detailed=False):
     total, kept, counts = audit["total"], audit["kept"], audit["counts"]
     if not counts:
         return L("未自动核验人数，请查看 SPSS 原表。", "Case counts not verified. Inspect the SPSS table.")
-    if audit["settings"]:
+    if audit.get("scope"):
+        scope = audit["scope"] + L(f" · 选入 {kept}/{total}", f" · selected {kept}/{total}")
+    elif audit["settings"]:
         scope = L("请核对 SPSS 设置", "Check SPSS settings")
     elif kept != total:
         scope = L(f"剔除后保留 {kept}/{total}", f"Kept {kept}/{total} after exclusions")
@@ -155,4 +179,5 @@ def summary(item, detailed=False):
             groups = L("、", ", ").join(f"{row[1]} {row[2]}" for row in rows)
             return scope + L(f" · 有效 {sum(sizes)}/{total}（{groups}）", f" · {sum(sizes)}/{total} valid ({groups})")
         return scope + L(f" · 共 {total} 份 · 各组有效 {label}", f" · {total} cases · {label} valid per group")
-    return scope + L(f" · 有效 {label}/{total}", f" · {label}/{total} valid")
+    base = kept if audit.get("scope") else total
+    return scope + L(f" · 有效 {label}/{base}", f" · {label}/{base} valid")

@@ -44,9 +44,18 @@ def review_output(run: dict) -> list[str]:
         if not sources or not table:
             lines += ["", L("这一步需要在 SPSS 查看器中手动核对。", "Check this step manually in the SPSS Viewer.")]
             continue
-        lines += ["", table["title"], L("  原表  ", "  OMS  ") + " · ".join(sources)]
+        scope = item.get("sample_audit", {}).get("scope")
+        prefix = scope + " · " if scope else ""
+        lines += ["", table["title"].removeprefix(prefix), L("  原表  ", "  OMS  ") + " · ".join(sources)]
+        if step["method"] == "correlation":
+            method = "Spearman" if step.get("kind") == "spearman" else "Pearson"
+            used = scope or L("未分组", "not grouped")
+            if (step.get("selection") or {}).get("mode") == "adjust":
+                lines.append(L(f"  实际执行  Pearson {used}", f"  Executed  Pearson {used}"))
+            else:
+                lines.append(L(f"  实际执行  {method} 相关 · {used}", f"  Executed  {method} correlation · {used}"))
         if facts := sample_audit.summary(item, detailed=True):
-            lines.extend(("  " + facts).splitlines())
+            lines.extend(("  " + facts.removeprefix(prefix)).splitlines())
         if step["method"] in {"ttest", "anova"} and table["head"][2:3] == ["n"]:
             groups = []
             counts = item.get("sample_audit", {}).get("counts", [])
@@ -71,7 +80,7 @@ def review_output(run: dict) -> list[str]:
                      and table.get("contrasts") and item.get("notes"))
         if table.get("note") and not explained:
             lines.append("  " + table["note"])
-        lines += ["  " + x for x in item["lines"][:3]]
+        lines += ["  " + x.removeprefix(prefix) for x in item["lines"][:3]]
         if len(item["lines"]) > 3:
             lines.append(L("  其余结果见 /paper", "  See /paper for remaining results"))
     lines.extend([*got["settings"], *got["problems"]])

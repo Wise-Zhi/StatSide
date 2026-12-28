@@ -36,6 +36,18 @@ def survey(request):
 
 
 @pytest.fixture
+def preserve_ui_language():
+    """A question may change translated constants as well as the active locale."""
+    from statside import lang
+    previous = lang.now
+    lang.use("zh")
+    try:
+        yield
+    finally:
+        lang.use(previous)
+
+
+@pytest.fixture
 def sav():
     return opened(".sav")
 

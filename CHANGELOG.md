@@ -1,4 +1,18 @@
-# StatSide 0.2.0 · Windows source preview
+# StatSide · Development build
+
+The installation links below still point to 0.2.0. These changes are available in the development source.
+
+- Preview supported correlation subsets, individual groups and covariates. Confirm the scope before SPSS runs. A missing or conflicting model response stops the request.
+- Check the question, analysis steps, group labels, case counts and native output before review or export. An interrupted request cannot reuse an earlier result.
+- [Worked example and limitations](docs/sample-checks.md#confirm-a-correlation-sample-in-the-development-build)
+
+下方安装入口仍指向 0.2.0。以下改动只在开发版源码中生效。
+
+- 部分相关分析支持先预览筛选范围、分组或控制变量。确认后再运行。模型未响应或理解与预览不符时停止。
+- 核对或导出前检查原问题、分析步骤、组名、人数和原表。本题中断时不复用上一题的结果。
+- [使用示例和限制](docs/sample-checks.md#开发版如何确认分析范围)
+
+## StatSide 0.2.0 · Windows source preview
 
 [Install in SPSS](https://wise-zhi.github.io/StatSide/#install) · [在 SPSS 内安装](https://wise-zhi.github.io/StatSide/zh.html#install) · [Release](https://github.com/Wise-Zhi/StatSide/releases/tag/v0.2.0)
 

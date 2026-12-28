@@ -1,6 +1,6 @@
 # StatSide · SPSS 统计助手
 
-> **请复查旧版做过的子样本分析。** 早期版本可能漏掉“只看女生”等条件。StatSide 识别到无法执行的筛选条件时会暂停分析。需要子样本时，请先打开只含目标个案的数据副本。[问题复现和核对方法](docs/sample-checks.md#哪些人进入了分析)
+> **请复查旧版做过的子样本分析。** 早期版本可能漏掉“只看女生”等条件。下方安装入口仍指向 v0.2.0。使用这个版本时，请打开只含目标个案的数据副本。当前开发分支对部分相关分析增加了[范围预览](docs/sample-checks.md#开发版如何确认分析范围)，请核对组别和有效人数后再确认。
 
 [English](README.md) · [在 SPSS 中安装](#第一次使用) · [下载 v0.2.0 源码](https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.2.0.zip) · [使用指南](docs/usage.md) · [示例报告](sample/示例报告.docx) · [验证方法](validation/README.md)
 

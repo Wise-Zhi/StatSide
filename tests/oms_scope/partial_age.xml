@@ -1,0 +1,153 @@
+<?xml version='1.0' encoding='utf-8'?>
+<outputTree xmlns="http://www.ibm.com/software/analytics/spss/xml/oms" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.ibm.com/software/analytics/spss/xml/oms http://www.ibm.com/software/analytics/spss/xml/oms/spss-output-1.8.xsd">
+  <command command="Partial Corr" displayOutlineValues="label" displayOutlineVariables="label" displayTableValues="label" displayTableVariables="label" lang="en" text="Partial Corr">
+    <pivotTable subType="Notes" text="Notes">
+      <dimension axis="row" text="Contents">
+        <group text="Input">
+          <category text="Filter">
+            <cell text="&lt;none&gt;" />
+          </category>
+          <category text="Weight">
+            <cell text="&lt;none&gt;" />
+          </category>
+          <category text="Split File">
+            <cell text="&lt;none&gt;" />
+          </category>
+          <category text="N of Rows in Working Data File">
+            <cell number="326" text="326" />
+          </category>
+        </group>
+        <group text="Missing Value Handling">
+          <category text="Definition of Missing">
+            <cell text="User defined missing values are treated as missing." />
+          </category>
+          <category text="Cases Used">
+            <cell text="Statistics are based on cases with no missing data for any variable listed." />
+          </category>
+        </group>
+        <category text="Syntax">
+          <cell text="PARTIAL CORR /VARIABLES=S1_score S2_score BY age /SIGNIFICANCE=TWOTAIL /STATISTICS=DESCRIPTIVES /MISSING=LISTWISE." />
+        </category>
+      </dimension>
+    </pivotTable>
+    <pivotTable subType="Descriptive Statistics" text="Descriptive Statistics">
+      <dimension axis="row" text="Variables">
+        <category text="S1_score" varName="S1_score" variable="true">
+          <dimension axis="column" text="Statistics">
+            <category text="Mean">
+              <cell decimals="4" number="28.921630094044" text="28.9216" />
+            </category>
+            <category text="Std. Deviation">
+              <cell decimals="5" number="7.5195846500508" text="7.51958" />
+            </category>
+            <category text="N">
+              <cell number="319" text="319" />
+            </category>
+          </dimension>
+        </category>
+        <category text="S2_score" varName="S2_score" variable="true">
+          <dimension axis="column" text="Statistics">
+            <category text="Mean">
+              <cell decimals="4" number="55.705329153605" text="55.7053" />
+            </category>
+            <category text="Std. Deviation">
+              <cell decimals="5" number="11.172504004235" text="11.17250" />
+            </category>
+            <category text="N">
+              <cell number="319" text="319" />
+            </category>
+          </dimension>
+        </category>
+        <category label="年龄" text="年龄" varName="age" variable="true">
+          <dimension axis="column" text="Statistics">
+            <category text="Mean">
+              <cell decimals="4" number="20.332288401254" text="20.3323" />
+            </category>
+            <category text="Std. Deviation">
+              <cell decimals="5" number="1.3016407515605" text="1.30164" />
+            </category>
+            <category text="N">
+              <cell number="319" text="319" />
+            </category>
+          </dimension>
+        </category>
+      </dimension>
+    </pivotTable>
+    <pivotTable subType="Correlations" text="Correlations">
+      <dimension axis="row" text="Control Variables">
+        <category label="年龄" text="年龄" varName="age" variable="true">
+          <dimension axis="row" text="Variables">
+            <category text="S1_score" varName="S1_score" variable="true">
+              <dimension axis="row" text="Statistics">
+                <category text="Correlation">
+                  <dimension axis="column" text="Variables">
+                    <category text="S1_score" varName="S1_score" variable="true">
+                      <cell decimals="3" number="1" text="1.000" />
+                    </category>
+                    <category text="S2_score" varName="S2_score" variable="true">
+                      <cell decimals="3" number="-0.33199849597974" text="-.332" />
+                    </category>
+                  </dimension>
+                </category>
+                <category text="Significance (2-tailed)">
+                  <dimension axis="column" text="Variables">
+                    <category text="S1_score" varName="S1_score" variable="true">
+                      <cell null="true" text="." />
+                    </category>
+                    <category text="S2_score" varName="S2_score" variable="true">
+                      <cell decimals="3" number="1.2783179984158e-09" text=".000" />
+                    </category>
+                  </dimension>
+                </category>
+                <category text="df">
+                  <dimension axis="column" text="Variables">
+                    <category text="S1_score" varName="S1_score" variable="true">
+                      <cell number="0" text="0" />
+                    </category>
+                    <category text="S2_score" varName="S2_score" variable="true">
+                      <cell number="316" text="316" />
+                    </category>
+                  </dimension>
+                </category>
+              </dimension>
+            </category>
+            <category text="S2_score" varName="S2_score" variable="true">
+              <dimension axis="row" text="Statistics">
+                <category text="Correlation">
+                  <dimension axis="column" text="Variables">
+                    <category text="S1_score" varName="S1_score" variable="true">
+                      <cell decimals="3" number="-0.33199849597974" text="-.332" />
+                    </category>
+                    <category text="S2_score" varName="S2_score" variable="true">
+                      <cell decimals="3" number="1" text="1.000" />
+                    </category>
+                  </dimension>
+                </category>
+                <category text="Significance (2-tailed)">
+                  <dimension axis="column" text="Variables">
+                    <category text="S1_score" varName="S1_score" variable="true">
+                      <cell decimals="3" number="1.2783179984158e-09" text=".000" />
+                    </category>
+                    <category text="S2_score" varName="S2_score" variable="true">
+                      <cell null="true" text="." />
+                    </category>
+                  </dimension>
+                </category>
+                <category text="df">
+                  <dimension axis="column" text="Variables">
+                    <category text="S1_score" varName="S1_score" variable="true">
+                      <cell number="316" text="316" />
+                    </category>
+                    <category text="S2_score" varName="S2_score" variable="true">
+                      <cell number="0" text="0" />
+                    </category>
+                  </dimension>
+                </category>
+              </dimension>
+            </category>
+          </dimension>
+        </category>
+      </dimension>
+    </pivotTable>
+  </command>
+</outputTree>

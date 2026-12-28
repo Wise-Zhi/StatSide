@@ -26,3 +26,31 @@ CORRELATIONS /VARIABLES=S1_score S2_score /MISSING=PAIRWISE.
 - `dirty_cleaned.xml` uses the `same` exclusion. StatSide marks the cases, then uses a temporary selection before the independent-samples test. SPSS reports 147 and 173 valid scores.
 
 The test that deliberately supplies the unfiltered table to the second plan must fail before adding a result to the report.
+
+## Confirmed correlation scopes
+
+The additional fixtures use the same synthetic SAV and scores. Outputs are from SPSS Statistics 27 on Windows. The `_zh` files use Simplified Chinese output and the other selected fixtures use English output. Original value labels remain in Chinese. Local file paths were removed. Numeric cells were retained.
+
+Run `MISSING VALUES age (999).` before the age analysis. For a selection, precede each correlation with `TEMPORARY.` and the indicated `SELECT IF`. Use `CORRELATIONS` with descriptives for Pearson or `NONPAR CORR` with Spearman for the rank test.
+
+| File stem | Selection or control | Valid pairs |
+| --- | --- | --- |
+| selected_both, selected_both_zh | gender = 1, then gender = 2, in separate procedures | 148, 175 |
+| selected_grade | grade = 1 through 4, in separate procedures | 90, 99, 77, 57 |
+| selected_grades12 | ANY(grade, 1, 2) | 189 |
+| selected_first100 | $CASENUM <= 100 | 99 |
+| selected_rank_male | gender = 1, Spearman | 148 |
+| partial_age, selected_partial_age_zh | age | 319 |
+| selected_partial_dummy_zh | gender and grade as factors, both with reference code 1 | 323 |
+
+For the last fixture the four indicators only exist for one procedure. Gender and grade have no missing values in this sample.
+
+```spss
+TEMPORARY.
+COMPUTE SS_G1_2=(gender=2).
+COMPUTE SS_G2_2=(grade=2).
+COMPUTE SS_G2_3=(grade=3).
+COMPUTE SS_G2_4=(grade=4).
+PARTIAL CORR /VARIABLES=S1_score S2_score BY SS_G1_2 SS_G2_2 SS_G2_3 SS_G2_4
+  /SIGNIFICANCE=TWOTAIL /STATISTICS=DESCRIPTIVES /MISSING=LISTWISE.
+```

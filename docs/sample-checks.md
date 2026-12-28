@@ -17,6 +17,19 @@ We ran both analyses directly in SPSS 27. The second calculation provides a refe
 
 In an earlier SPSS 27 session without a model, we asked for a Welch test, inspected `/check` and the syntax, and exported a Word report. We then asked for a correlation limited to female respondents. StatSide stopped. [The next `/check`](editor-blocked-en.png) withheld the earlier result. `/paper` and Word export also stopped, leaving the first report unchanged. This checks one sequence on one synthetic dataset. It does not estimate performance across user questions.
 
+## Confirm a correlation sample in the development build
+
+The tagged v0.2.0 installer does not include this workflow. In this source tree, open the supplied survey, select the Syntax Editor with `STATSIDE.`, and check scoring and missing codes. A working online model is required throughout the question and confirmation.
+
+1. Try `Run the correlation between anxiety and social support separately for men and women.` Read the two group labels and the expected valid pairs in each group. For the Chinese SAV these are 148 of 151 men and 175 of 175 women. No analysis has run at this point.
+2. If those groups match the question, enter `confirm scope` as the next message. The configured model receives the question and field descriptions, including available category labels. StatSide checks its interpretation against the preview. A different interpretation, an expired confirmation or a provider failure stops the analysis.
+3. Inspect `/check` and `show the syntax`. Look for two temporary selections and two correlations. Compare each with the Viewer. Both correlations round to −.34, so the rounded value alone cannot distinguish them.
+4. Use `Write the report`. The results and appendix preserve the scope. A failed request cannot authorize reuse of an earlier report. Start a new request if you need a different sample.
+
+For follow-ups, include the measures and group names again. A short reply such as “And the women?” can trigger a clarification. A request to use the whole sample does not cancel a control variable. To drop a prior adjustment, explicitly request an unadjusted correlation and name both measures. Use `/new` for an unrelated question. If SPSS or its Python connection stops responding, check the Viewer for partial tables and repeat the complete request before citing any result.
+
+Supported confirmations are limited to high-confidence two-variable requests. A split produces one analysis per group. Explicitly combined groups produce a single subset analysis. Row ranges depend on the active order. Partial Pearson uses complete cases. Labelled categorical controls use temporary indicators with the displayed reference levels. Confirm only if this coding suits the analysis. New sessions require fresh confirmation. Other filters, cleaning combined with these selections and ambiguous requests may require a separate data copy.
+
 ## What to do
 
 1. For a subgroup, open a separate copy containing only the intended cases. Check the value labels and original rows in SPSS. Keep your original data intact.
@@ -44,6 +57,19 @@ The expected counts use a snapshot of the opened data and the configured scoring
 
 我们曾在 SPSS 27 中测试未连接模型的早期版本。先做 Welch 检验，核对结果和语法，导出 Word。接着要求只看女生的相关分析。程序停止后，[再次输入 `/check`](syntax-blocked.png) 不会显示上一题的数字。`/paper` 和 Word 导出也会停下，之前的文件保持不变。这只验证了一份模拟数据上的一组操作。
 
+## 开发版如何确认分析范围
+
+以下功能在本分支，尚未包含在 v0.2.0 安装包里。需要在线模型。打开模拟问卷后，在 SPSS 中运行 `STATSIDE.`，选择语法编辑器，先核对计分和缺失值。
+
+1. 输入 `请把男生和女生分开，分别计算焦虑和社会支持的相关。` 确认卡上的分子是预计有效配对数，分母是选入人数。男生为 148/151，女生为 175/175。此时还没有运行检验。
+2. 确认无误后，下一条消息输入 `确认范围`。程序将原问题、变量说明和可用的类别标签发给已配置的模型核对。模型理解不一致、确认失效或网络异常时停止。不要为绕过提示而改成全样本。
+3. 用 `/check` 核对原问题、执行方法、范围和人数。输入 `看语法`，检查是否有两次临时筛选和两条相关命令。男生和女生的相关系数保留两位都为 −.34，核对时应查看原表和组别。
+4. 输入 `写报告`。核实报告的各组人数、结果和附录语法。重新打开会话后，需要重新提问并确认范围。
+
+追问时请写明变量和组别。只说“那女生呢”时，程序可能要求补充。“改用全样本”不会取消之前要求的控制变量。要取消控制，请明确说“计算焦虑与社会支持的普通相关”。新任务可用 `/new`。如果 SPSS 或它的 Python 连接中断，查看器可能只留下部分表格，请重新提出完整问题并核对后再引用。
+
+只支持能明确识别的两变量相关问题。分组计算与合在一起计算会产生不同的分析。前后若干份按当前数据顺序取样。偏相关采用完整个案。带值标签的分类控制变量会按预览中的参照组做临时虚拟变量编码。若研究设计要求把年级当作连续变量，请勿确认分类编码。其他复杂限制、同时做答卷剔除的请求或含糊的问法，建议先另存并核实数据副本。
+
 ## Reproduction
 
-From the source directory, run `uv run --locked python -m pytest -q tests/test_sample_audit.py tests/test_subset_guard.py tests/test_offline_intent.py tests/test_server.py`. These local audit tests use saved outputs and synthetic data. They do not measure live model performance. [Fixture notes](../tests/oms_scope/README.md) explain the SPSS runs.
+From the source directory, run `uv run --locked python -m pytest -q tests/test_sample_audit.py tests/test_subset_guard.py tests/test_confirmed_scope.py tests/test_pooled_guard.py tests/test_request_evidence.py tests/test_report_edit_guard.py`. These local audit tests use saved outputs and synthetic data. They do not measure live model performance. [Fixture notes](../tests/oms_scope/README.md) explain the SPSS runs.

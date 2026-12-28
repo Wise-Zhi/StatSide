@@ -119,6 +119,8 @@ def make(s, setup: dict, where: Path, model: str = "", word: bool = False) -> Pa
         if macro and process.ready():
             (box / "process.sps").write_bytes(process.ready().read_bytes())
         same, line = _check(s, script(box.as_posix(), body, title), [x for r in use for x in r["digest"]])
+    if word and same is not True:
+        raise DataError(L("未生成 Word 报告或复现包。", "No Word report or replication package was created. ") + line)
     said = [line]
     who = personal(s)
     if who:
