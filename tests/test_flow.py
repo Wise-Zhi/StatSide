@@ -352,7 +352,7 @@ def test_sentences_from_the_model_are_paced(pair):
         time.sleep(0.5)
         assert "● AI  第一句。第二句比较长一些。\n  第三句。" in p.text
         d.listening, d.saying = None, []
-        d.say("第一句。第二句比较长一些。", "第三句。", "最后一句。")
+        d.say("第一句。第二句比较长一些。", "第三句。", "最后一句。", who="AI")
     busy(d, f)
     log = "".join(c for c in w.log if c not in desk.SPIN)
     assert all(log.count(x) == 1 for x in [*said, "最后一句。"]) and "出了点问题" not in p.text and p.text.startswith(whole(d))

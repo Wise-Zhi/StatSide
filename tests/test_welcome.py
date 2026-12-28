@@ -1,12 +1,12 @@
-"""Test first-run setup and /model against a local mock service, including provider selection, key entry by paste and model switching."""
+"""Test first-run setup and /model with in-memory provider responses."""
 
 import json
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import urllib.error
+from io import BytesIO
 
 import pytest
 
-from statside import ai, connect, desk, lang, welcome
+from statside import ai, connect, desk, lang
 from test_desk import FakeSpss, NoWindow, ask, my_files  # noqa: F401
 
 GOOD = "sk-0123456789abcdef0123456789abcdef"
@@ -16,27 +16,25 @@ GOOD = "sk-0123456789abcdef0123456789abcdef"
 def service(monkeypatch):
     """Mock AI provider that lists models only for a valid key."""
     seen = []
-
-    class H(BaseHTTPRequestHandler):
-        def log_message(self, *_): ...
-
-        def do_GET(self):
-            key = (self.headers.get("Authorization") or self.headers.get("x-api-key") or "").removeprefix("Bearer ")
-            seen.append((self.path, key))
-            code, body = (200, {"data": [{"id": "old-1", "created": 1}, {"id": "new-2", "created": 9}, {"id": "text-embedding-3", "created": 10}, {"id": "deepseek-flash", "created": 5}]}) if key == GOOD else (401, {})
-            self.send_response(code)
-            self.end_headers()
-            self.wfile.write(json.dumps(body).encode())
-
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    at = f"http://127.0.0.1:{srv.server_address[1]}"
-    monkeypatch.setattr(connect, "url", lambda who: at if who != "other" else "")
-    for x in ("DEEPSEEK_API_KEY", "OPENAI_API_KEY", "STATSIDE_API_KEY"):
-        monkeypatch.delenv(x, raising=False)
-    yield seen, at
-    srv.shutdown()
+    before = lang.now
     lang.use("zh")
+
+    def respond(req, timeout):
+        assert req.type == "https" and req.get_method() == "GET"
+        key = (req.get_header("Authorization") or req.get_header("X-api-key") or req.get_header("X-goog-api-key") or "").removeprefix("Bearer ")
+        seen.append((req.full_url, key))
+        if key != GOOD:
+            raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, BytesIO(b"{}"))
+        body = {"data": [{"id": "old-1", "created": 1}, {"id": "new-2", "created": 9},
+                         {"id": "text-embedding-3", "created": 10}, {"id": "deepseek-flash", "created": 5}]}
+        return BytesIO(json.dumps(body).encode())
+
+    monkeypatch.setattr(ai, "model_urlopen", respond)
+    monkeypatch.setattr(desk.naming, "suggest", lambda *args: {})
+    for name in ("STATSIDE_API_KEY", *(k for firm in connect.FIRMS.values() for k in firm[4])):
+        monkeypatch.delenv(name, raising=False)
+    yield seen
+    lang.use(before)
 
 
 @pytest.fixture
@@ -58,11 +56,13 @@ def test_first_time_all_the_way(new, my_files, service):  # noqa: F811
     d, f = new
     assert "1  English" not in f.text and "2  中文" not in f.text
     out = f.text
-    assert "选择 AI 服务" in out and "1  DeepSeek  推荐" in out and "9  跳过" in out
+    assert "选择 AI 服务" in out and "1  DeepSeek  推荐" in out and "在线" in out
+    assert "跳过" not in out and "这台电脑上的模型" not in out and "取消" in out
     out = ask(d, f, "1")
     assert "粘贴 DeepSeek API Key" in out and "打开网页获取 Key" in out
     out = ask(d, f, GOOD)
-    assert "已连接 DeepSeek · deepseek-flash" in out and "练习数据" in out
+    assert "已选择 DeepSeek · deepseek-flash" in out and "练习数据" in out
+    assert service == [("https://api.deepseek.com/models", GOOD)]
     assert "sk-…cdef" in out and GOOD not in everywhere(d, f)
     assert connect.house(d.home, {}).key == GOOD and bool(d.brain)
     f.outputs = ["auto"]
@@ -76,7 +76,7 @@ def test_key_is_taken_without_pressing_enter(new):
     ask(d, f, "1")
     f.text = f.text.replace("\n> ", "\n> " + GOOD)
     d.tick(), d.tick()
-    assert "已连接" in f.text and GOOD not in everywhere(d, f)
+    assert "已选择 DeepSeek · deepseek-flash" in f.text and GOOD not in everywhere(d, f)
 
 
 def test_wrong_key_says_so_and_asks_again(new):
@@ -85,16 +85,27 @@ def test_wrong_key_says_so_and_asks_again(new):
     out = ask(d, f, GOOD.replace("0", "9"))
     assert "这个 Key 不对" in out and out.count("粘贴 DeepSeek API Key") == 2 and not connect.house(d.home, {})
     assert "这不是 API Key" in ask(d, f, "abc")
-    assert "已连接" in ask(d, f, GOOD)
+    assert "练习数据" not in out and not f.ran and d.guide
+    assert "已选择 DeepSeek · deepseek-flash" in ask(d, f, GOOD)
 
 
-def test_without_ai(new):
+def test_cancel_setup_in_english_and_resume(new, service):
     d, f = new
     ask(d, f, "English please")
-    assert "Select an AI provider" in f.text and "9  Skip" in f.text
-    out = ask(d, f, "9")
-    assert "No AI connected" in out and "Open which file?" in out and not d.brain and connect.known(d.home, {})
+    assert "Select an AI provider" in f.text and "online" in f.text and "cancel" in f.text
+    assert "Skip" not in f.text and "on this computer" not in f.text
+    for q in ("9", "skip", "offline", "跳过", "先不用"):
+        out = ask(d, f, q)
+        assert d.guide and "Open which file?" not in out and not service
+    out = ask(d, f, "cancel")
+    assert not d.guide and "/model" in out and "Open which file?" not in out
+    assert not d.brain and not connect.known(d.home, {}) and not (d.home / connect.FILE).exists()
     assert lang.now == "en"
+    ask(d, f, "/model")
+    ask(d, f, "1")
+    out = ask(d, f, GOOD)
+    assert "Selected DeepSeek · deepseek-flash" in out and "Open which file?" in out
+    assert "Data files stay here" in out and "Connected to" not in out
 
 
 def test_a_key_already_on_the_computer(new, monkeypatch):
@@ -105,7 +116,7 @@ def test_a_key_already_on_the_computer(new, monkeypatch):
     ask(d, f, "5")
     out = ask(d, f, "1")
     assert "选择模型" in out and out.index("1  new-2") < out.index("3  old-1") and "embedding" not in out
-    assert "已连接 OpenAI (ChatGPT) · new-2" in ask(d, f, "1")
+    assert "已选择 OpenAI (ChatGPT) · new-2" in ask(d, f, "1")
 
 
 def test_going_back(new):
@@ -115,6 +126,124 @@ def test_going_back(new):
     assert out.count("选择 AI 服务") == 2 and "粘贴 DeepSeek API Key" in ask(d, f, "deepseek")
 
 
+@pytest.mark.parametrize("steps", [(), ("1",), ("8",), ("5", GOOD)])
+def test_cancel_never_starts_data_selection(new, monkeypatch, steps):
+    d, f = new
+    monkeypatch.setattr(d, "to_data", lambda: pytest.fail("Unexpected data selection"))
+    for q in steps:
+        ask(d, f, q)
+    out = ask(d, f, "取消")
+    assert not d.guide and not d.brain and "/model" in out
+    assert not f.ran and not (d.home / connect.FILE).exists()
+
+
+def test_escape_while_waiting_discards_the_returned_default(new, monkeypatch):
+    d, f = new
+    ask(d, f, "1")
+
+    def interrupted(req, timeout):
+        d._interrupt()
+        return BytesIO(b'{"data":[{"id":"deepseek-flash"}]}')
+
+    monkeypatch.setattr(ai, "model_urlopen", interrupted)
+    out = ask(d, f, GOOD)
+    assert not d.guide and not d.brain and not (d.home / connect.FILE).exists()
+    assert "/model" in out and "练习数据" not in out and GOOD not in everywhere(d, f)
+
+
+def test_legacy_none_reopens_setup_and_retains_settings(tmp_path, monkeypatch, my_files, service):  # noqa: F811
+    home = tmp_path / "home"
+    picked = connect.House("deepseek", connect.url("deepseek"), "old-1", GOOD, "deepseek")
+    connect.save(home, picked)
+    connect.off(home)
+    before = (home / connect.FILE).read_bytes()
+    monkeypatch.setenv("STATSIDE_API_KEY", GOOD)
+    f = FakeSpss(tmp_path / "x.sav")
+    d = desk.Desk(f, home / "r.json", ai.Config(), NoWindow(), desk.Brain(home))
+    d.tick()
+    assert d.guide and "选择 AI 服务" in f.text and "已保存 Key" in f.text
+    ask(d, f, "取消")
+    d.tick(), d.tick()
+    assert not d.guide and not d.brain and not service and not f.ran
+    assert not d.key and not d.data and not d.s.profile
+    assert (home / connect.FILE).read_bytes() == before and connect.saved(home, "deepseek") == picked
+    ask(d, f, "/model")
+    ask(d, f, "1")
+    assert connect.house(home) == picked and len(service) == 1
+
+
+@pytest.mark.parametrize("response", [402, 403, 404, 429, 500, b"not json", b"{}", b'{"data":[]}',
+                                      b'{"data":[{"id":"text-embedding-3"}]}', b'{"data":[{"id":42}]}'])
+def test_no_unverified_default_or_manual_model(new, monkeypatch, response):
+    d, f = new
+
+    def reply(req, timeout):
+        if isinstance(response, int):
+            raise urllib.error.HTTPError(req.full_url, response, GOOD, {}, BytesIO(GOOD.encode()))
+        return BytesIO(response)
+
+    monkeypatch.setattr(ai, "model_urlopen", reply)
+    ask(d, f, "1")
+    ask(d, f, GOOD)
+    assert not d.brain and d.guide and "练习数据" not in f.text
+    out = ask(d, f, "deepseek-flash")
+    assert "已连接" not in out and "已选择" not in out and GOOD not in everywhere(d, f)
+    assert not d.brain and d.guide and not f.ran and not (d.home / connect.FILE).exists()
+
+
+def test_failed_refresh_cannot_reselect_an_unverified_model(new, monkeypatch):
+    d, f = new
+    ask(d, f, "1"), ask(d, f, GOOD)
+    d.chat["session"] = "old-session"
+    before = (d.home / connect.FILE).read_bytes()
+
+    def down(*args, **kwargs):
+        raise TimeoutError(GOOD)
+
+    monkeypatch.setattr(ai, "model_urlopen", down)
+    ask(d, f, "/model")
+    assert "网络异常，未完成本次分析。请检查网络后重试。" in "".join(d.log[-2][1])
+    assert "deepseek-flash ✔" not in f.text
+    ask(d, f, "deepseek-flash")
+    assert d.guide and "已连接" not in "".join(d.log[-1][1]) and GOOD not in everywhere(d, f)
+    ask(d, f, "取消")
+    assert not d.guide and d.chat["session"] == "old-session" and (d.home / connect.FILE).read_bytes() == before
+
+
+def test_delisted_model_requires_a_new_choice(new, monkeypatch):
+    d, f = new
+    ask(d, f, "1"), ask(d, f, GOOD)
+    d.chat["session"] = "old-session"
+    before = (d.home / connect.FILE).read_bytes()
+    monkeypatch.setattr(ai, "model_urlopen", lambda *a, **kw: BytesIO(b'{"data":[{"id":"chat-2"}]}'))
+    ask(d, f, "/model")
+    options = "".join(d.log[-1][1])
+    assert "1  chat-2" in options and "deepseek-flash ✔" not in options and "未列出" in options
+    ask(d, f, "deepseek-flash")
+    assert d.guide and (d.home / connect.FILE).read_bytes() == before and d.chat["session"] == "old-session"
+    ask(d, f, "1")
+    assert connect.house(d.home, {}).model == "chat-2" and not d.guide and not d.chat["session"]
+
+
+def test_replacing_a_gateway_never_forwards_its_saved_key(new, service):
+    d, f = new
+    for q in ("8", "https://first.invalid/v1", GOOD, "1"):
+        ask(d, f, q)
+    original = (d.home / connect.FILE).read_bytes()
+    d.chat["session"] = "original"
+    ask(d, f, "/model")
+    assert "6  换服务地址" in "".join(d.log[-1][1])
+    ask(d, f, "6")
+    second = "https://second.invalid/v1"
+    ask(d, f, second)
+    assert all(url == "https://first.invalid/v1/models" for url, _ in service)
+    bad = GOOD.replace("0", "9")
+    assert "这个 Key 不对" in ask(d, f, bad)
+    assert service[-1] == (second + "/models", bad) and bad not in everywhere(d, f)
+    ask(d, f, "取消")
+    assert not d.guide and d.chat["session"] == "original" and (d.home / connect.FILE).read_bytes() == original
+
+
 def test_model_command(new, service):
     d, f = new
     ask(d, f, "1"), ask(d, f, GOOD)
@@ -122,7 +251,7 @@ def test_model_command(new, service):
     out = ask(d, f, "/model")
     assert "选择模型 · DeepSeek" in out and "deepseek-flash ✔" in out and "换服务商" in out
     out = ask(d, f, "old")
-    assert "已连接 DeepSeek · old-1" in out and connect.house(d.home, {}).model == "old-1" and d.chat["session"] == ""
+    assert "已选择 DeepSeek · old-1" in out and connect.house(d.home, {}).model == "old-1" and d.chat["session"] == ""
     ask(d, f, "/model")
     assert "没有模型“zzz”" in ask(d, f, "zzz")
     ask(d, f, "取消")
@@ -144,31 +273,51 @@ def test_switching_company_keeps_both_keys(new):
     assert "API Key" not in f.text.rsplit("▌ ", 1)[1] and connect.house(d.home, {}).who == "deepseek"
 
 
-def test_a_model_on_this_computer(new, service):
+def test_compatible_provider_requires_https_and_a_key(new, service):
     d, f = new
-    ask(d, f, "8")
-    assert "https" in ask(d, f, "http://evil.com/v1").rsplit("▌ ", 1)[1]
-    out = ask(d, f, "http://localhost:1/v1/")
-    assert "连不上" in out
+    out = ask(d, f, "8")
+    assert "https://" in out and "localhost" not in out and "Ollama" not in out
+    for address in ("http://example.invalid/v1", "http://localhost:1/v1/", "https://127.0.0.1/v1", "https://[::1]/v1"):
+        ask(d, f, address)
+        reply = "".join(d.log[-1][1])
+        assert "在线模型" in reply and ("https://" in reply or address.startswith("https://"))
+        assert not service and not d.brain
+    at = "https://example.invalid/v1"
+    assert "API Key" in ask(d, f, at + "/chat/completions/")
+    assert not service and not d.brain
+    assert "选择模型" in ask(d, f, GOOD)
+    assert service == [(at + "/models", GOOD)] and not d.brain
+    ask(d, f, "new-2")
+    assert connect.house(d.home, {}) == connect.House("openai-completions", at, "new-2", GOOD, "other")
 
 
-def test_key_pasted_as_a_question_goes_nowhere(new):
+def test_key_pasted_as_a_question_goes_nowhere(new, service):
     d, f = new
-    ask(d, f, "9")
+    ask(d, f, "取消")
     out = ask(d, f, GOOD)
     assert "没有发出去" in out and "选择 AI 服务" in out and GOOD not in everywhere(d, f)
     ask(d, f, "取消")
-    assert "已连接 Claude" not in f.text and connect.whose("sk-ant-api03-x") == "claude"
+    assert not service and not d.brain and connect.whose("sk-ant-api03-x") == "claude"
+
+
+def test_setup_after_a_misplaced_key_still_requires_explicit_entry(new, service):
+    d, f = new
+    ask(d, f, "取消")
+    ask(d, f, GOOD)
+    ask(d, f, "1")
+    assert not service and not d.brain and GOOD not in everywhere(d, f)
+    out = ask(d, f, GOOD)
+    assert len(service) == 1 and d.brain and "练习数据" in out
 
 
 def test_wrong_step_and_invalid_key_are_never_logged(new, service):
     d, f = new
     ask(d, f, GOOD)
-    assert GOOD not in everywhere(d, f) and not service[0]
+    assert GOOD not in everywhere(d, f) and not service
     ask(d, f, "1")
     bad = "sk-demo-truncated"
     assert "这不是 API Key" in ask(d, f, bad)
-    assert bad not in everywhere(d, f) and not service[0]
+    assert bad not in everywhere(d, f) and not service
 
 
 @pytest.mark.parametrize("text, want", [(GOOD, True), ("男生和女生的焦虑有没有差别", False), ("C:\\论文\\data.sav", False), ("Do_men_and_women_differ_in_anxiety", False), ("my-thesis-survey-data-2026-final.xlsx", False)])
@@ -186,14 +335,8 @@ def test_key_is_unreadable_on_disk_and_survives_a_broken_file(tmp_path):
     assert connect.house(tmp_path, {}) is None
 
 
-def test_says_what_leaves_the_computer(new, monkeypatch):
+def test_says_what_leaves_the_computer(new):
     d, f = new
     ask(d, f, "1"), ask(d, f, GOOD)
-    assert "数据文件留在本机" not in f.text
-    h = connect.house(d.home, {})
-    monkeypatch.setattr(connect, "ask_models", lambda *a, **k: ["m"], raising=False)
-    d.guide = welcome.Guide(d)
-    d.guide.house = connect.House(h.api, "https://api.deepseek.com", "", GOOD, "deepseek")
-    d.guide.use("deepseek-flash")
     note = "".join(d.log[-1][1] + d.log[-2][1])
     assert all(item in note for item in ("数据文件留在本机", "聊天", "统计", "文档", "DeepSeek"))

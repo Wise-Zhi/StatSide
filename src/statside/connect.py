@@ -16,7 +16,7 @@ from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import ai
+from . import ai, naming
 from .lang import L
 
 
@@ -41,7 +41,7 @@ FIRMS = {
     "openai": ("OpenAI (ChatGPT)", "openai-completions", ("https://api.openai.com/v1",) * 2, ("https://platform.openai.com/api-keys",) * 2, ("OPENAI_API_KEY",), ""),
     "claude": ("Claude", "anthropic-messages", ("https://api.anthropic.com",) * 2, ("https://platform.claude.com/settings/keys",) * 2, ("ANTHROPIC_API_KEY",), ""),
     "gemini": ("Gemini", "google-generative-ai", ("https://generativelanguage.googleapis.com/v1beta",) * 2, ("https://aistudio.google.com/apikey",) * 2, ("GEMINI_API_KEY", "GOOGLE_API_KEY"), ""),
-    "other": (("其他，或者这台电脑上的模型", "Another service, or a model on this computer"), "openai-completions", ("", ""), ("", ""), (), ""),
+    "other": (("其他在线服务（兼容 OpenAI）", "Other online service (OpenAI-compatible)"), "openai-completions", ("", ""), ("", ""), (), ""),
 }
 FILE = "ai.json"
 
@@ -61,7 +61,18 @@ def page(who: str) -> str:
 
 def found(who: str, env=os.environ) -> str:
     """Return the name of the environment variable holding the API key, or an empty string if unset."""
-    return next((k for k in FIRMS[who][4] if env.get(k)), "")
+    return next((k for k in FIRMS[who][4] if _usable_key(env.get(k, "").strip())), "")
+
+
+def _usable_key(key: str) -> bool:
+    """Provider tokens vary in format, but must be usable in an HTTP header."""
+    return isinstance(key, str) and bool(re.fullmatch(r"[!-~]+", key)) and key.lower() not in {"none", "null"}
+
+
+def _usable_model(model: str, key: str) -> bool:
+    """Do not display a credential echoed by an invalid model response."""
+    return (isinstance(model, str) and model.isprintable() and model.strip().lower() not in {"", "none", "null"}
+            and model != key)
 
 
 # ---------- Storage ----------
@@ -92,16 +103,19 @@ def unlock(text: str) -> str:
 
 
 def known(home: Path, env=os.environ) -> bool:
-    """Check whether the user has made a choice, including opting out for now. Otherwise, walk them through setup."""
-    return (home / FILE).exists() or bool(env.get("STATSIDE_API_KEY"))
+    """Only a usable selection completes setup."""
+    return house(home, env) is not None
 
 
 def read(home: Path) -> dict:
     try:
         d = json.loads((home / FILE).read_text(encoding="utf-8"))
-        return {"use": "", "firms": {}} | (d if isinstance(d, dict) else {})
     except (OSError, ValueError):
-        return {"use": "", "firms": {}}
+        d = {}
+    settings = {"use": "", "firms": {}} | (d if isinstance(d, dict) else {})
+    if not isinstance(settings["firms"], dict):
+        settings["firms"] = {}
+    return settings
 
 
 def _write(home: Path, d: dict) -> None:
@@ -111,39 +125,98 @@ def _write(home: Path, d: dict) -> None:
     os.replace(tmp, home / FILE)
 
 
+def _configured(h: House) -> House | None:
+    """Validate stored settings locally. Only the provider can verify access."""
+    if not _usable_key(h.key) or not _usable_model(h.model, h.key):
+        return None
+    return h if ai.Config(h.key, h.url, h.model).ready else None
+
+
 def saved(home: Path, who: str) -> House | None:
     x = read(home)["firms"].get(who)
-    if not x:
+    if who not in FIRMS or not isinstance(x, dict) or not isinstance(x.get("key"), str):
         return None
-    key = unlock(x.get("key", ""))
-    h = House(FIRMS[who][1], x.get("url") or url(who), x.get("model", ""), key, who)
-    return h if key or ai.Config("", h.url).local else None
+    return _configured(House(FIRMS[who][1], x.get("url", url(who)), x.get("model", ""), unlock(x["key"]), who))
 
 
 def save(home: Path, h: House) -> None:
+    if not _configured(h):
+        raise ai.AIError(ai.model_required())
     d = read(home)
     d["use"], d["firms"][h.who] = h.who, {"url": h.url, "model": h.model, "key": lock(h.key)}
     _write(home, d)
 
 
 def off(home: Path) -> None:
-    """Disable AI for now and retain saved keys."""
+    """Clear the active selection without deleting credentials or activating environment keys."""
     _write(home, read(home) | {"use": "none"})
 
 
 def house(home: Path, env=os.environ) -> House | None:
     """Get the current provider. A selection in the UI takes precedence over environment variables."""
     use = read(home)["use"]
-    if use in FIRMS:
-        return saved(home, use)
-    if use != "none" and env.get("STATSIDE_API_KEY"):
-        at = env.get("STATSIDE_API_URL") or url("deepseek")
-        mine = at == url("deepseek")
-        return House("deepseek" if mine else "openai-completions", at, env.get("STATSIDE_MODEL") or FIRMS["deepseek"][5], env["STATSIDE_API_KEY"], "deepseek" if mine else "other")
-    return None
+    if use != "":  # Legacy "none" must not silently enable an environment key.
+        return saved(home, use) if isinstance(use, str) and use in FIRMS else None
+    key = env.get("STATSIDE_API_KEY", "").strip()
+    if not key:
+        return None
+    at = env.get("STATSIDE_API_URL", url("deepseek")).strip().rstrip("/")
+    who = "deepseek" if at == url("deepseek") else "other"
+    model = env.get("STATSIDE_MODEL", FIRMS[who][5]).strip()
+    return _configured(House(FIRMS[who][1], at, model, key, who))
 
 
-# ---------- List provider models and verify the key ----------
+# ---------- Provider checks ----------
+
+def _http_message(error: urllib.error.HTTPError, missing: str) -> str:
+    """Only return fixed messages, never provider details or credentials."""
+    try:
+        with error:
+            body = error.read(2000) if error.code in {400, 429} else b""
+    except ai.PROVIDER_IO_ERRORS:
+        return ai.network_error()
+    except Exception:
+        body = b""  # A malformed body must not obscure the known HTTP status.
+    if not isinstance(body, bytes):
+        body = b""
+    if error.code == 401 or (error.code == 400 and re.search(rb"api.?key", body, re.I)):
+        return L("这个 Key 不对，或者已经失效了。", "That key is wrong or no longer valid.")
+    if error.code == 403:
+        return L("API Key 无权访问此模型 · /model", "The API key cannot access this model · /model")
+    if error.code == 402 or (error.code == 429 and re.search(rb"insufficient[_ ](?:quota|balance|credit)", body, re.I)):
+        return L("账户余额或额度不足。请检查服务商的计费设置。", "The account is out of credit or quota. Check the provider's billing settings.")
+    if error.code == 429:
+        return L("请求过于频繁或额度已用完。请检查额度后重试。", "Rate limit or quota reached. Check your quota and try again.")
+    if error.code == 404:
+        return missing
+    return L("模型服务出错，请稍后重试。", "The model service returned an error. Please try again later.")
+
+
+def require_inference(h: House, timeout: float = 15) -> None:
+    """Require a fresh answer from the selected model. Discovery alone cannot verify inference credit."""
+    supported = ("deepseek", "openai-completions", "anthropic-messages", "google-generative-ai")
+    if not h or h.api not in supported or not _configured(h):
+        raise ai.AIError(ai.model_required())
+    invalid = L("模型未返回有效回复。本次未运行分析，请重试。",
+                "The model did not return a valid reply. No analysis was run. Please try again.")
+    try:
+        text = naming.quick(h, "", "Reply with OK.", timeout=timeout, max_tokens=32)
+    except urllib.error.HTTPError as error:
+        missing = L("接口地址或模型名不对，请用 /model 检查设置。", "Check the address and model name with /model.")
+        failure = _http_message(error, missing)
+    except ai.PROVIDER_IO_ERRORS:
+        failure = ai.network_error()
+    except ai.AIError as error:
+        failure = ai.network_error() if str(error) == ai.network_error() else invalid
+    except Exception:
+        failure = invalid
+    else:
+        if isinstance(text, str) and any(c.isprintable() and not c.isspace() for c in text):
+            return
+        failure = invalid
+    # Do not attach a provider exception containing credentials or response data.
+    raise ai.AIError(failure)
+
 
 NOT_CHAT = re.compile(r"embed|tts|whisper|image|audio|realtime|moderation|rerank|dall|sora|ocr|asr|transcri|speech|video|cogview|cogvideo|veo|imagen|-live|instruct|babbage|davinci|"
                       r"translat|-mt-|wan\d|computer-use|robotics|livetranslate|omni|codex|search|guard|charglm|emohaa", re.I)
@@ -151,34 +224,44 @@ NOT_CHAT = re.compile(r"embed|tts|whisper|image|audio|realtime|moderation|rerank
 
 def ask_models(h: House, timeout: float = 15) -> list[str]:
     """List chat models newest first. Explain invalid keys and network failures separately."""
-    ai.Config(h.key, h.url, "x").check()
-    at, heads = h.url.rstrip("/") + "/models", {"Authorization": f"Bearer {h.key}"} if h.key else {}
+    ai.Config(base_url=h.url).check_endpoint()
+    if not _usable_key(h.key):
+        raise ai.AIError(ai.model_required())
+    at, heads = h.url.rstrip("/") + "/models", {"Authorization": f"Bearer {h.key}"}
     if h.api == "anthropic-messages":
         at, heads = h.url.rstrip("/") + "/v1/models?limit=100", {"x-api-key": h.key, "anthropic-version": "2023-06-01"}
     elif h.api == "google-generative-ai":
         at, heads = h.url.rstrip("/") + "/models?pageSize=200", {"x-goog-api-key": h.key}
+    unavailable = L("未能获取可用的对话模型。请检查服务地址和 API Key 权限。",
+                    "No chat models could be verified. Check the base URL and API key permissions.")
     try:
         with ai.model_urlopen(urllib.request.Request(at, headers=heads | {"Accept": "application/json", "User-Agent": "statside"}), timeout=timeout) as r:
             d = json.load(r)
-    except urllib.error.HTTPError as e:
-        body = e.read(2000).decode("utf-8", "replace")
-        if e.code in {401, 403} or (e.code == 400 and re.search(r"api.?key", body, re.I)):
-            raise ai.AIError(L("这个 Key 不对，或者已经失效了。", "That key is wrong or no longer valid.")) from None
-        if e.code == 402:
-            raise ai.AIError(L("Key 是对的，但账户里没有余额，要先去那家网站充值。", "The key is fine, but the account has no credit. Top it up on the provider's website.")) from None
-        if e.code == 404:  # Some providers do not list models, so users must enter the model name.
-            return []
-        raise ai.AIError(L(f"那一家的服务出错了（{e.code}），过一会儿再试。", f"The service returned an error ({e.code}). Try again in a while.")) from None
-    except (urllib.error.URLError, TimeoutError, OSError):
-        raise ai.AIError(L("连不上那一家的服务，看看网络。有的在国内要特殊网络才能连。", "I cannot reach the service. Check your network.")) from None
+    except urllib.error.HTTPError as error:
+        raise ai.AIError(_http_message(error, unavailable)) from None
+    except ai.PROVIDER_IO_ERRORS:
+        raise ai.AIError(ai.network_error()) from None
     except ValueError:
-        return []
-    rows = d.get("data") or d.get("models") or [] if isinstance(d, dict) else []
-    rows = [x for x in rows if isinstance(x, dict) and "generateContent" in x.get("supportedGenerationMethods", ["generateContent"])]
+        raise ai.AIError(unavailable) from None
+    rows = (d.get("data") or d.get("models")) if isinstance(d, dict) and not d.get("error") else None
+    if not isinstance(rows, list):
+        raise ai.AIError(unavailable)
+    rows = [x for x in rows if isinstance(x, dict)]
     if all(isinstance(x.get("created"), (int, float)) for x in rows):
         rows.sort(key=lambda x: -x["created"])
-    names = [str(x.get("id") or x.get("name") or "").removeprefix("models/") for x in rows]
-    return [n for n in dict.fromkeys(names) if n and not NOT_CHAT.search(n)]
+    models = []
+    for row in rows:
+        methods = row.get("supportedGenerationMethods", ["generateContent"])
+        if not isinstance(methods, list) or "generateContent" not in methods:
+            continue
+        model = row.get("id") or row.get("name")
+        if isinstance(model, str):
+            model = model.removeprefix("models/").strip()
+            if _usable_model(model, h.key) and not NOT_CHAT.search(model):
+                models.append(model)
+    if not models:
+        raise ai.AIError(unavailable)
+    return list(dict.fromkeys(models))
 
 
 KEY = re.compile(r"(?=.*\d)(?=.*[A-Za-z])[A-Za-z0-9_\-.]{28,220}")

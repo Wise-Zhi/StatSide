@@ -4,7 +4,7 @@
 
 ## 离线自检和测试
 
-SPSS 内安装入口见[安装说明](installation.md)。`docs/install.sps` 校验安装脚本后才执行。脚本校验指定标签下的源码文件及 uv。修改发行文件后，请用新版本号重新生成校验值并更新两份 README、网站和语法。请勿移动已发布的标签。
+当前候选版请[从源码运行](../README.zh-CN.md#从源码运行)。`docs/install.sps` 和 `docs/install-0.1.2.py` 固定到已发布的 v0.1.2，仅供[核对旧版安装或撤销注册](installation.md#中文说明)。保留已发布的脚本、标签和校验值。
 
 在 Windows x64 安装 [uv](https://docs.astral.sh/uv/)，从仓库根目录进入 PowerShell。源码主程序使用 Python 3.12。由 SPSS 加载的独立脚本需要兼容它附带的 Python，不要在这些脚本里引入主环境的包。
 
@@ -16,7 +16,7 @@ uv run --locked --with scipy==1.17.1 python validation/run.py all
 uv build --wheel
 ```
 
-首次安装依赖时可能需要联网。已有缓存时可以在 `uv sync` 和 `uv run` 后加 `--offline`。自检使用中英文练习数据、问卷、SPSS 语法生成和 Office 文件读写，并检查模型运行组件是否存在。它不调用模型也不启动 SPSS。自动化测试包括模拟连接、Windows 界面和留存输出回放。图形测试需要 Windows 图形会话。
+首次安装依赖时可能需要联网。已有缓存时可以在 `uv sync` 和 `uv run` 后加 `--offline`。自检使用中英文练习数据、问卷、SPSS 语法生成和 Office 文件读写，并检查模型运行组件是否存在。自检不调用模型，也不启动 SPSS。AI 对话仍须连接在线模型。自动化测试包括模拟连接、Windows 界面和留存输出回放。图形测试需要 Windows 图形会话。
 
 独立复核工具读取模拟答卷，重算统计值，再与留存的 OMS 表比较。日志和 CSV 写进 `build/validation/`。有效性、数值容差和重采样的范围见[验证说明](../validation/README.md)。这些文件来自同一组模拟答卷。涉及真实 SPSS 的 `tests/check_*.py` 需先审阅脚本，只在隔离的测试账户中使用模拟数据。
 
@@ -32,7 +32,7 @@ uv run --locked statside --terminal
 
 第一行在 SPSS 里选界面。另两行分别直达语法编辑器、独立终端。直接运行这三条命令不会自动注册扩展。需要在 SPSS 中调用时，请在源码根目录执行 `uv run --locked statside --register`。它把 `STATSIDE.xml` 和带启动路径的 `STATSIDE.py` 放到当前用户已有的 SPSS 扩展目录，遇到同名冲突时停止。移动或移除源码前在原目录执行 `uv run --locked statside --unregister`。`--ready` 仅用于打包后的程序。
 
-0.1.2 仅发布源码。以下构建与校验步骤供维护者使用。`install.ps1` 依赖已发布的安装程序，无法安装本次源码预览版。测试安装包请使用独立用户配置，避免同名扩展在安装或卸载时被替换或移除。
+v0.1.2 仅发布源码。以下构建与校验步骤供维护者使用。`install.ps1` 依赖已发布的安装程序，无法安装当前候选版。测试安装包请使用独立用户配置，避免同名扩展在安装或卸载时被替换或移除。
 
 ## 构建安装包
 
@@ -73,17 +73,18 @@ Get-ChildItem -LiteralPath (Join-Path $dest 'menu')
 每个声称支持的版本都要记录 Windows、SPSS 版本、语言和显示缩放。保留失败样例及去标识后的输出。以下项目需要单独确认。
 
 1. 在无旧设置的测试账户安装，只出现安装结束提示。手动打开 SPSS，运行 `STATSIDE.`。输入 `1`，确保没有独立终端出现。再用 `/view` 确认能切换回来。另测 `STATSIDE EDITOR.`、`STATSIDE TERMINAL.` 和已配置的菜单。
-2. 先跳过模型。用[模拟问卷](../sample/焦虑问卷_模拟.sav)按[练习步骤](usage.md)运行。对照查看器、`/check` 和 `/paper` 检查计分、每组人数、自由度与 p 值。再将报告中的数值定位到原表。
+2. 选择可用的在线模型并配置有效的 API Key。用[模拟问卷](../sample/焦虑问卷_模拟.sav)按[练习步骤](usage.md)运行。对照查看器、`/check` 和 `/paper` 检查计分、每组人数、自由度与 p 值。再将报告中的数值定位到原表。
 3. 用不同文件夹下的同名语法文件、另一个活动数据集、未保存的数据及已有语法笔记测试。助手不应改写无关文档。用中文输入法测试选字回车、长句、粘贴、切窗和缩放。
 4. 将复现包解压到新目录，使用其中的语法和数据重新生成输出。各表的命令、变量、行列、数值和组别都要核对。仅图形、警告及无法解析的结果由人工复核。ZIP 中含数据，禁止直接分享真实受试者材料。
 5. 测试升级、重复安装、关闭助手、取消卸载、保留备份与偏好恢复。测试在线服务时，使用专用凭证、非敏感材料和受控额度，分别记录已验证的模型与日期。
+6. 用模拟服务检查旧版无密钥设置、无效密钥、额度耗尽和断网。确认需要重新配置或重试时分析暂停，不使用本地规则继续分析，也不把上一题的结果当作本次结果。核对[双语网络提示](usage.md#模型与数据)。
 
 ## GitHub 发布
 
 - 仓库只包含源码、合成样本、测试、说明与锁文件。检查 `git status --short` 和 `git diff --cached --check`，逐项检查新增文件与历史提交。忽略规则不会保护已跟踪的文件。
 - 源码版支持用户在本机安装依赖后自主注册命令。公开源码前确定项目许可证。分发打包程序前另外核对内嵌运行时、原生库及其许可文本、源码与重新链接材料。构建脚本收录发行包声明的许可文件，无法自动核实二进制内部的全部依赖。
 - 如分发安装包，在 GitHub Releases 的同一个版本上传 `statside-setup.exe` 及 `statside-setup.exe.sha256`。首个预览版建议标明预发布、签名状态、实机验收版本及限制。
-- [安装脚本](../install.ps1)可以读取 GitHub 格式的 `origin`。也可显式传入 `-Repository '账号/仓库名' -Tag 'v0.1.2' -VerifyOnly`，把示例替换成实际地址和标签。该选项只下载并校验，省略才会安装。请先审阅脚本。
+- [安装脚本](../install.ps1)可以读取 GitHub 格式的 `origin`。也可显式传入 `-Repository '账号/仓库名' -Tag '实际发行标签' -VerifyOnly`，把示例替换成实际地址和标签。该选项只下载并校验，省略才会安装。请先审阅脚本。
 - [持续集成配置](../.github/workflows/tests.yml)运行 Windows 测试、自检、离线对照和 wheel 构建。只有远端任务执行成功后才可宣称通过 GitHub CI。
 
 ## 目录与可选入口
@@ -96,6 +97,6 @@ Get-ChildItem -LiteralPath (Join-Path $dest 'menu')
 | `src/statside/server.py`、`package.py` | 结果缓存、报告和复现包 |
 | `tests/spss27`、`validation` | 留存输出与数值对照 |
 | `spss_menu`、`spss_ext` | [菜单文件和旧版入口](../spss_menu/README.md) |
-| `server` | 可选的中转服务源码。常规使用无需部署 |
+| `server` | 中转服务源码，供维护时查阅 |
 
-维护旧侧边栏时可运行 `uv run --locked --extra sidebar python -m statside.app --browser`。它使用独立进程，模型和数据选项需另外确认。
+旧侧边栏仅供兼容性测试。它使用独立进程，需单独检查在线模型设置和数据处理方式。

@@ -68,10 +68,11 @@ def my_files(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def me(tmp_path):
+def me(tmp_path, scripted_model):
     shutil.copyfile(SAV, tmp_path / "焦虑问卷.sav")
     f = FakeSpss(tmp_path / "焦虑问卷.sav")
     d = desk.Desk(f, tmp_path / "r.json", ai.Config(), NoWindow())
+    scripted_model(d.s, lambda: d.setup)
     d.tick()
     d.tick()
     return d, f
@@ -125,7 +126,7 @@ def test_input_box_at_the_bottom(me):
 def test_who_said_what(me):
     d, f = me
     t = ask(d, f, "帮我凑个显著的").split("\n")
-    assert "▌ 你  帮我凑个显著的" in t and any(x.startswith("● AI  我不能帮忙") for x in t)
+    assert "▌ 你  帮我凑个显著的" in t and any(x.startswith("● StatSide  我不能帮忙") for x in t)
     assert sum(x.startswith("▌ ") for x in t) == 2 and sum(x.startswith("●") for x in t) == 2
 
 
@@ -240,22 +241,24 @@ def test_new_data_starts_over(me):
     assert not f.ran and f.text.count("▌ 你  打开") == 1
 
 
-def test_no_data_yet(tmp_path):
+def test_no_data_yet(tmp_path, scripted_model):
     f = FakeSpss(tmp_path / "x.sav")
     f.data = None
     d = desk.Desk(f, tmp_path / "r.json", ai.Config(), NoWindow())
+    scripted_model(d.s)
     d.tick()
     assert "打开哪个数据？" in f.text and "输入文件名、文件夹名或路径" in f.text
     assert "还没有打开数据" in ask(d, f, "为什么没有结果")
 
 
-def test_ai_down_falls_back_to_simple_rules(me, monkeypatch):
+def test_ai_down_stops_without_running_spss(me, monkeypatch):
     d, f = me
     d.s.config = ai.Config("k", "https://relay.example")
-    monkeypatch.setattr(ai, "_post", lambda *a: (_ for _ in ()).throw(ai.AIError("连不上模型服务。")))
+    monkeypatch.setattr(ai, "_post", lambda *a: (_ for _ in ()).throw(ai.AIError(ai.network_error())))
     f.outputs = ["sav_ttest"]
     t = ask(d, f, "男生和女生的焦虑有差别吗")
-    assert "t(321)" in t and "简单模式" in t and d.s.config.ready
+    assert "网络异常" in t and "t(321)" not in t and "简单模式" not in t
+    assert not f.ran and d.s.analysis_hold and d.s.config.ready
 
 
 def test_spss_trouble_is_told_not_raised(me):
@@ -318,7 +321,7 @@ def test_lists_files_then_a_number_opens_one(empty, my_files):
     assert "只有 1 到 2" in ask(d, f, "3")
     ask(d, f, "1")
     d.tick(), d.tick()
-    assert f.data["path"].endswith("焦虑问卷.sav") and "● AI  焦虑问卷.xlsx  326 份" in f.text and d.folder() == my_files["下载"]
+    assert f.data["path"].endswith("焦虑问卷.sav") and "● StatSide  焦虑问卷.xlsx  326 份" in f.text and d.folder() == my_files["下载"]
     assert [p.name for p in my_files["下载"].iterdir() if p.stem == "焦虑问卷"] == ["焦虑问卷.xlsx"]  # Leave the user's folder untouched.
     assert (my_files["下载"] / "焦虑问卷.xlsx").exists()
 
@@ -363,7 +366,7 @@ def test_second_double_click_uses_the_open_spss(me, my_files):
     shutil.copyfile(SAV, x)
     desk.hand_over(d.home, x)
     d.tick(), d.tick(), d.tick()
-    assert f.data["path"].endswith("另一份.sav") and "● AI  另一份.sav  326 份" in f.text and not (d.home / "open").exists()
+    assert f.data["path"].endswith("另一份.sav") and "● StatSide  另一份.sav  326 份" in f.text and not (d.home / "open").exists()
 
 
 def test_old_window_left_open_is_not_taken_for_a_question(empty, tmp_path):
@@ -374,7 +377,7 @@ def test_old_window_left_open_is_not_taken_for_a_question(empty, tmp_path):
     new = desk.Desk(f, tmp_path / "r.json", ai.Config(), NoWindow())
     for _ in range(3):
         new.tick()
-    assert [who for who, _ in new.log] == ["AI"] and "没有找到" not in f.text
+    assert [who for who, _ in new.log] == ["StatSide"] and "没有找到" not in f.text
 
 
 def test_enter_pressed_while_stray_text_is_moved_into_the_box(me):

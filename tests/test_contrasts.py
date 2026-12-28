@@ -156,7 +156,8 @@ def test_display_changes_cannot_mutate_chosen_groups(sav):
     assert got["steps"][0]["table"]["rows"][0][1] == "女"
 
 
-def test_offline_independent_sample_welch_not_descriptive(sav):
+def test_scripted_independent_sample_welch_not_descriptive(sav, scripted_model):
+    scripted_model(sav[0])
     s, _, setup = sav
     ready = s.ask({"question": "比较男生和女生的焦虑平均分，独立样本Welch检验，女生减男生", "setup": setup})
     step, = s.plans[ready["id"]]["steps"]

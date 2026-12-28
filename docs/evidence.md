@@ -2,7 +2,15 @@
 
 [English overview](../README.md) · [中文说明](../README.zh-CN.md) · [使用指南](usage.md) · [Windows tests](https://github.com/Wise-Zhi/StatSide/actions/workflows/tests.yml)
 
-StatSide 0.1.2 is an independent Windows assistant for researchers who work in IBM SPSS Statistics. The user opens SPSS, runs `STATSIDE.` and chooses the Syntax Editor or a separate terminal. Both views use a local helper process. One installation supports questions in English and Chinese. Full analyses require a licensed local SPSS installation with its Python 3 components. Live checks focused on SPSS 27.
+StatSide is an independent Windows assistant for IBM SPSS Statistics. In the [unreleased source](../README.md#quick-start), AI chat requires a working online model and a valid API key in both the Syntax Editor and the terminal. Both views support English and Chinese. If the model is unavailable, analysis pauses without falling back to local rules. A licensed local SPSS installation with Python 3 computes the statistics. Earlier live checks focused on SPSS 27.
+
+## When the provider cannot answer
+
+In a Windows test on 2026-12-28, StatSide used DeepSeek (`deepseek-flash`) and IBM SPSS Statistics 27 with the bundled synthetic questionnaire. The [correlation](connected-zh.png) used 323 complete pairs. [Checking the Viewer](connected-check-zh.png) and exporting a Word report confirmed the same result.
+
+We then changed only this test profile to an unreachable endpoint with a dummy key and requested a Welch test. No group comparison appeared in the Viewer. The original Word file was unchanged after an export attempt. In a second, fresh session, [the connection error](network-zh.png) left the Viewer without statistical tables, and [review, syntax and Word export](network-hold-zh.png) returned no result. These screenshots show the Chinese interface.
+
+If connectivity breaks after SPSS has run, a partial table can remain in the Viewer. The Syntax Editor and terminal show progress until the model finishes. StatSide flags an interrupted turn and excludes that turn from later reports. [Automated failure checks](../tests/test_connection_policy.py) and [interrupted workflows](../tests/test_incomplete_turn.py) use simulated provider errors and saved SPSS tables. These tests include short first questions after a restart, a model repeating an unrelated number from an earlier question, and reconnection after a data change. Accuracy of online interpretation requires separate testing.
 
 ## One question, two reports
 
@@ -16,11 +24,11 @@ The [recorded SPSS table](../tests/spss27/sav_ttest.xml) orders males before fem
 
 | What to inspect | Evidence |
 | --- | --- |
-| English SPSS 27 session | [Question](editor-en.png), [row check](editor-check-en.png), [syntax](editor-syntax-en.png) and [full editor window](editor-en-full.png). The Word body matched the replay after accounting for the dataset name `Demo.sav`. |
-| English offline replay | [Editor transcript](editor-en.txt), [terminal question](terminal-en.png) and [row check](check-en.png) |
-| What a user sees in SPSS 27 | [Question](syntax-editor.png) and [row check](syntax-check.png) from the Chinese offline example |
+| Earlier English SPSS 27 session | [Question](editor-en.png), [row check](editor-check-en.png), [syntax](editor-syntax-en.png) and [full editor window](editor-en-full.png). The Word body matched the replay after accounting for the dataset name `Demo.sav`. |
+| Earlier English replay | [Editor transcript](editor-en.txt), [terminal question](terminal-en.png) and [row check](check-en.png) |
+| Earlier Chinese SPSS 27 session | [Question](syntax-editor.png) and [row check](syntax-check.png) |
 | What the same question produces on replay | [English Word](../sample/welch-en.docx) and [中文 Word](../sample/welch-zh.docx) with scoring, results and the syntax appendix |
-| Unresolved subgroup request in SPSS 27 | [English](editor-blocked-en.png) and [中文](syntax-blocked.png). The editor summarizes the request locally and withholds the previous result. [Compare the two SPSS sample sizes](sample-checks.md). |
+| Earlier subgroup check in SPSS 27 | [English](editor-blocked-en.png) and [中文](syntax-blocked.png). The editor withheld the previous result. [Compare the two SPSS sample sizes](sample-checks.md). |
 | How the prompt reaches the report | [English and Chinese walkthrough test](../tests/test_walkthrough.py) using the saved SPSS output |
 | How to recompute the statistics | [Validation procedure and limits](../validation/README.md) and [validation script](../validation/run.py) |
 
@@ -30,13 +38,13 @@ The [recorded SPSS table](../tests/spss27/sav_ttest.xml) orders males before fem
 | --- | --- |
 | How does SPSS launch the assistant? | [Extension](../src/statside/worker/STATSIDE.py), [source registration](../src/statside/calling.py), [registration tests](../tests/test_calling.py) |
 | Does it work on the active dataset? | [SPSS connection](../src/statside/spss.py) and [worker](../src/statside/worker/spss_worker.py) read snapshots and submit syntax. Back up your data because some commands add variables. |
-| How do offline and connected modes differ? | [Local handling](../src/statside/desk.py), [model providers](../src/statside/connect.py) and [model tools](../src/statside/agent.py). Inspect the [privacy notes](../README.md#privacy-and-interpretation) before connecting. |
+| How do questions reach the online model? | [Chat session](../src/statside/desk.py), [model providers](../src/statside/connect.py) and [model tools](../src/statside/agent.py). Read the [privacy notes](../README.md#privacy-and-interpretation) before connecting. |
 | How are group order and test row retained? | [Contrast parsing](../src/statside/contrast.py), [row and direction tests](../tests/test_contrasts.py) and [conflicting follow-up tests](../tests/test_contrast_session.py) |
 | What is exported? | [Result extraction](../src/statside/results.py), [Word generation](../src/statside/report.py), [replication ZIP](../src/statside/package.py) and [package checks](../tests/test_free.py). The ZIP contains data. Review it before sharing. |
 
 ## Reproduce the offline checks
 
-Install [uv](https://docs.astral.sh/uv/) on Windows x64 and run from the project root. The initial dependency setup can require a connection. These checks use no provider key.
+Install [uv](https://docs.astral.sh/uv/) on Windows x64 and run from the project root. The initial dependency setup can require a connection. These local verification scripts use no provider key. The screenshots and replays document earlier runs. Verifying a live model connection requires a separate test.
 
 ```powershell
 uv sync --locked --python 3.12 --dev
@@ -44,8 +52,10 @@ uv run --locked python -m pytest -q tests/test_walkthrough.py tests/test_contras
 uv run --locked --with scipy==1.17.1 python validation/run.py all
 ```
 
-The walkthrough uses a simulated window and recorded SPSS output. It checks the human-language question, submitted syntax, selected row, group order, response and Word text. The independent calculations use the same underlying practice responses. Passing these checks provides no estimate of accuracy on unseen requests, reliability across SPSS versions, cloud model quality or comparative usability. A live test still requires opening SPSS, running the commands, and inspecting the original Viewer.
+The walkthrough uses a simulated window and recorded SPSS output. It is designed to check the question, submitted syntax, selected row, group order, response and Word text. The independent calculations use the same underlying practice responses. Passing these checks provides no estimate of accuracy on unseen requests, reliability across SPSS versions, cloud model quality or comparative usability. A live test still requires opening SPSS, running the commands, and inspecting the original Viewer.
 
 ## 中文核验说明
 
-用同一份模拟数据，核对反向题后输入上面的中文问题。输入 `/check` 检查第二行和女生减男生的顺序，再输入「看语法」和「写报告」。对照原始输出、Word 和语法附录。SPSS 按原组码顺序执行，报告按要求换向。中英文示例由留存表回放生成。上面的测试覆盖两个指定问法，不能据此推算陌生问题的出错率。
+当前源码的 AI 提问需要有效的 API Key 和可用的在线模型。统计量由本机 SPSS 计算。旧版截图与本地回放只用于核对特定示例，不能证明在线服务可用。
+
+用同一份模拟数据，核对反向题后输入上面的中文问题。输入 `/check` 检查第二行和女生减男生的顺序，再输入「看语法」和「写报告」。对照原始输出、Word 和语法附录。SPSS 按原组码顺序执行，报告按要求换向。中英文示例由留存表回放生成。回放测试针对两个指定问法，不能据此推算陌生问题的出错率。

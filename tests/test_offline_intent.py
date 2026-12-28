@@ -2,13 +2,14 @@
 
 import pytest
 
+from replay import replay_plan
 from statside import ai, lang, scope
 
 
 @pytest.fixture
 def ask(sav):
     _, profile, setup = sav
-    return lambda question: ai.ask_offline(question, profile, setup)
+    return lambda question: replay_plan(question, profile, setup)
 
 
 def test_scope_issue_precedes_method_and_field_checks(sav, monkeypatch):
@@ -23,7 +24,7 @@ def test_scope_issue_precedes_method_and_field_checks(sav, monkeypatch):
         return expected
 
     monkeypatch.setattr(scope, "issue", check)
-    assert ai.ask_offline(question, profile, setup) == {"reply": expected, "steps": []}
+    assert replay_plan(question, profile, setup) == {"reply": expected, "steps": []}
     assert calls == [(question, profile, setup)]
 
 
@@ -36,10 +37,11 @@ def test_scope_issue_precedes_method_and_field_checks(sav, monkeypatch):
     ("Paired ttest comparing S2 with S1", "T-TEST PAIRS=S2_score WITH S1_score"),
     ("社会支持和焦虑做相关样本t检验", "T-TEST PAIRS=S2_score WITH S1_score"),
 ])
-def test_explicit_method_reaches_syntax_without_running_it(sav, question, command):
+def test_explicit_method_reaches_syntax_without_running_it(sav, question, command, scripted_model):
+    scripted_model(sav[0])
     session, _, setup = sav
     result = session.ask({"question": question, "setup": setup})
-    assert result["by"] == "offline"
+    assert result["by"] == "ai"
     assert command in result["syntax"]
     assert "Pearson" not in result["reply"]
 
@@ -107,7 +109,7 @@ def test_unresolved_target_is_neither_all_fields_nor_a_partial_list(ask, questio
 def test_generic_requests_keep_the_legacy_defaults(sav, question, method):
     _, profile, setup = sav
     expected = [v["name"] for v in profile["variables"] if v["role"] == "demographic"]
-    step, = ai.ask_offline(question, profile, setup)["steps"]
+    step, = replay_plan(question, profile, setup)["steps"]
     assert step["method"] == method
     assert step["targets"] == (expected if method == "descriptives" else []) + ["S1", "S2"]
 
@@ -169,7 +171,7 @@ def test_method_words_inside_a_full_label_are_data(sav):
     _, profile, setup = sav
     setup["scales"][0]["name"] = "Self-control"
     setup["scales"][1]["name"] = "Average workload"
-    result = ai.ask_offline("Is self-control related to average workload?", profile, setup)
+    result = replay_plan("Is self-control related to average workload?", profile, setup)
     assert result["steps"] == [{"method": "correlation", "targets": ["S1", "S2"]}]
 
 
@@ -284,12 +286,13 @@ def test_plan_issue_leaves_matches_and_ambiguous_or_custom_requests_alone(sav, q
     "Are anxiety and social support related in the entire sample?",
     "不分男女，焦虑与社会支持有关系吗？",
 ])
-def test_full_sample_restatement_can_prepare_correlation_after_hold(sav, question):
+def test_full_sample_restatement_can_prepare_correlation_after_hold(sav, question, scripted_model):
+    scripted_model(sav[0])
     session, _, setup = sav
     session.hold_analysis(sample=True)
     assert session.sample_issue("Are anxiety and social support related?")
     result = session.ask({"question": question, "setup": setup})
-    assert result["by"] == "offline" and result["syntax"], result["reply"]
+    assert result["by"] == "ai" and result["syntax"], result["reply"]
     plan = session.plans[result["id"]]
     assert plan["question"] == question
     assert plan["steps"] == [PEARSON]
@@ -304,7 +307,7 @@ def test_full_sample_restatement_can_prepare_correlation_after_hold(sav, questio
 def test_full_sample_qualifier_is_not_a_target_or_a_method(sav, question, step):
     _, profile, setup = sav
     profile["variables"].append(dict(profile["variables"][3], name="cases", label="Cases"))
-    assert ai.ask_offline(question, profile, setup)["steps"] == [step]
+    assert replay_plan(question, profile, setup)["steps"] == [step]
     if step["method"] == "regression":
         assert ai.plan_issue(question, [PEARSON], profile, setup)
 

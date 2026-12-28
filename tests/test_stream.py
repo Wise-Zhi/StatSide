@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from statside import agent, ai, connect, desk, stream
+from statside import agent, ai, connect, desk, lang, stream
 from test_agent import me  # noqa: F401
 from test_desk import ask, my_files  # noqa: F401
 
@@ -82,7 +82,7 @@ def sse(*bits):
 
 
 @pytest.fixture
-def far():
+def far(monkeypatch):
     """Simulate an AI provider that sends chunks slowly."""
     got = []
 
@@ -104,12 +104,28 @@ def far():
 
     srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    yield f"http://127.0.0.1:{srv.server_address[1]}/v1", got
-    srv.shutdown()
+    # Exercise real HTTP framing on loopback without configuring a local model.
+    origin = "https://provider.invalid"
+    local = f"http://127.0.0.1:{srv.server_address[1]}"
+    monkeypatch.setattr(urllib.request, "getproxies", lambda: {})
+    open_model = ai.model_urlopen
+
+    def send(req, timeout):
+        assert req.full_url.startswith(origin + "/v1/")
+        url = local + req.full_url.removeprefix(origin)
+        return open_model(urllib.request.Request(url, req.data, req.headers, method=req.method), timeout=timeout)
+
+    monkeypatch.setattr(ai, "model_urlopen", send)
+    try:
+        yield origin + "/v1", got
+    finally:
+        srv.shutdown()
+        srv.server_close()
 
 
 def post(url, body=b"{}"):
-    with urllib.request.urlopen(urllib.request.Request(url, body, {"x-api-key": "K"}), timeout=5) as r:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(urllib.request.Request(url, body, {"x-api-key": "K"}), timeout=5) as r:
         return r.read()
 
 
@@ -139,6 +155,7 @@ def test_a_broken_listener_does_not_break_the_answer(far):
     ('data: {"choices":[{"delta":{"content":"甲"}}]}', "甲"), ('data: {"choices":[{"delta":{"reasoning_content":"想"}}]}', ""),
     ('data: {"candidates":[{"content":{"parts":[{"text":"想","thought":true},{"text":"乙"}]}}]}', "乙"),
     ('data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"想"}}', ""),
+    ('data: {"error":{"message":"secret"},"choices":[{"delta":{"content":"private request"}}]}', ""),
     ("data: [DONE]", ""), ("event: ping", ""), ('data: {"choices":[]}', "")])
 def test_all_three_formats(line, want):
     assert stream.words(line.encode()) == want
@@ -165,6 +182,36 @@ def test_sentences_show_up_one_by_one_and_checked(me):  # noqa: F811
     assert len(f.seen) == n
 
 
+@pytest.mark.parametrize("terminal", [False, True])
+@pytest.mark.parametrize("question,expected", [
+    ("焦虑和社会支持有关系吗", "网络异常，未完成本次分析。请检查网络后重试。"),
+    ("Is anxiety related to social support?", "Network error. This analysis did not finish. Check your connection and try again."),
+])
+def test_interrupted_reply_is_replaced_in_both_views(me, terminal, question, expected):  # noqa: F811
+    from test_views import FakeTerminal, say
+
+    d, f, _ = me
+
+    def broken(box):
+        d.hearing("Partial answer. More")
+        raise ai.AIError(agent.why("getaddrinfo ENOTFOUND synthetic-private-request"))
+
+    before = lang.now
+    try:
+        d.brain.script = [broken]
+        if terminal:
+            d.term = FakeTerminal()
+            out = say(d, question)
+        else:
+            out = ask(d, f, question)
+        assert d.log[-1][1] == [expected]
+        assert " ".join(expected.split()) in " ".join(out.split())
+        assert "Partial answer" not in out and "synthetic-private-request" not in out
+        assert not f.ran and not d.chat["plans"] and not d.s.plans
+    finally:
+        lang.use(before)
+
+
 def test_stop(me):  # noqa: F811
     d, f, _ = me
 
@@ -185,7 +232,7 @@ def test_stop(me):  # noqa: F811
 
     d.brain = Slow(d.brain.box)
     out = ask(d, f, "讲讲这份数据")
-    assert "● AI  停下了。" in out and not d.next and out.split("─\n")[-2].startswith("> \n")
+    assert "● StatSide  停下了。" in out and not d.next and out.split("─\n")[-2].startswith("> \n")
 
 
 @pytest.mark.parametrize("text", ["停一下我想问别的", "stop using listwise deletion", "男女有差别吗"])
@@ -200,7 +247,7 @@ def test_status_line(me, monkeypatch):  # noqa: F811
     d, f, _ = me
     d.brain = desk.Brain(d.home)
     assert d.status() == ["  未连接 AI · /model  |  326 份  |  焦虑问卷.sav"]
-    monkeypatch.setattr(connect, "house", lambda home: connect.House("deepseek", "u", "deepseek-flash", "k", "deepseek"))
+    monkeypatch.setattr(connect, "house", lambda home: connect.House("deepseek", "https://provider.invalid", "deepseek-flash", "k", "deepseek"))
     d.chat["tests"] = {"a": 2}
     assert d.status()[0].startswith("  DeepSeek · deepseek-flash  |  326 份  |  检验 2 项  |  焦虑")
     d.cols = 30

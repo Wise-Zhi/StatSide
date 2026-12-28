@@ -1,3 +1,6 @@
+Archived session with the synthetic English dataset.
+The current chat requires a configured online model and API key.
+
 ▌ You Open Demo.sav
 
 ● AI  Demo.sav  326 responses · 26 variables

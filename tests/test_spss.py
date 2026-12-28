@@ -60,13 +60,14 @@ def fake(tmp_path, monkeypatch):
 A, B = (r"D:\论文\it's 甲.sav", "数据集1"), (r"D:\论文\乙.sav", "数据集2")
 
 
-def test_read_ask_run(fake):
+def test_read_ask_run(fake, scripted_model):
     fake.set(A, B)
     s = Session()
     p = s.open_from_spss({})
     assert p["linked"] and p["rows"] == 326 and p["filename"] == "it's 甲.sav"
     assert [o["title"] for o in p["others"]] == ["乙.sav"]
     assert fake.ran.startswith("DATASET ACTIVATE 数据集1.\nXSAVE")
+    scripted_model(s)
     r = s.ask({"question": "不同性别的焦虑有差别吗", "setup": {"scales": p["scales"], "missing": []}})
     out = s.run({"id": r["id"], "syntax": "ERASE FILE='x'."})
     assert "t(321) = −1.43" in out["steps"][0]["lines"][0]
@@ -80,10 +81,11 @@ def test_can_choose_the_other_dataset(fake):
     assert p["filename"] == "乙.sav" and fake.ran.startswith("DATASET ACTIVATE 数据集2.")
 
 
-def test_refuses_when_dataset_was_closed(fake):
+def test_refuses_when_dataset_was_closed(fake, scripted_model):
     fake.set(A, B)
     s = Session()
     p = s.open_from_spss({})
+    scripted_model(s)
     r = s.ask({"question": "不同性别的焦虑有差别吗", "setup": {"scales": p["scales"], "missing": []}})
     before = fake.ran
     fake.set(B)
@@ -98,10 +100,11 @@ def test_unmodified_file_is_read_without_touching_spss(fake):
     assert fake.ran == ""  # Leave no trace in the user's output window.
 
 
-def test_added_columns_are_noticed_before_running(fake):
+def test_added_columns_are_noticed_before_running(fake, scripted_model):
     fake.set(A)
     s = Session()
     p = s.open_from_spss({})
+    scripted_model(s)
     r = s.ask({"question": "不同性别的焦虑有差别吗", "setup": {"scales": p["scales"], "missing": []}})
     before = fake.ran
     fake.set(A, vars=27)
@@ -132,8 +135,9 @@ def test_crash_and_hang_become_messages(fake, monkeypatch):
         spss.read_active()
 
 
-def test_only_known_plans_on_linked_data_run(fake):
+def test_only_known_plans_on_linked_data_run(fake, scripted_model):
     s, p, setup = opened(".sav")
+    scripted_model(s)
     r = s.ask({"question": "不同性别的焦虑有差别吗", "setup": setup})
     for d in ({"id": r["id"]}, {"id": "x"}, {"syntax": "ERASE FILE='x'."}):
         with pytest.raises(DataError):

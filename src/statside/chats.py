@@ -28,7 +28,11 @@ def new(data: str) -> dict:
 def save(home: Path, chat: dict) -> None:
     """Skip empty chats. Write to a sibling file before replacing the original to protect against power loss."""
     if not chat["title"]:
-        return
+        if not chat.get("analysis_hold"):
+            return
+        # A very short or locally withheld first question has no title.
+        # Persist the hold so restarting cannot silently reopen a prior result.
+        chat["title"] = L("未完成的请求", "Unfinished request")
     chat["log"], chat["time"] = chat["log"][-KEEP:], time.time()
     f = _shelf(home, chat["data"]) / f"{chat['id']}.json"
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -72,5 +76,6 @@ def when(t: float) -> str:
 
 def recap(log: list, background: str = "") -> str:
     """Carry previous messages into a new session."""
-    text = "\n".join((L("用户：", "User: ") if who == "我" else L("你：", "You: ")) + re.sub(r"\n+", "\n", "\n".join(t)) for who, t in log[-12:])
+    text = "\n".join((L("用户：", "User: ") if who == "我" else L("你：", "You: ")) + re.sub(r"\n+", "\n", "\n".join(t))
+                     for who, t in log[-12:] if who != "StatSide")
     return (L("研究背景：", "Research background: ") + background + "\n\n" if background else "") + text[-6000:]

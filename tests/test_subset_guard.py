@@ -2,6 +2,7 @@
 
 import pytest
 
+from replay import replay_plan
 from statside import ai, chats, desk, lang, plan, scope
 from test_agent import FakeAgent, me as online  # noqa: F401
 from test_desk import NoWindow, ask, my_files  # noqa: F401
@@ -48,7 +49,7 @@ def test_no_default_plan(sav, q):
     assert not out["steps"] and not out["syntax"] and "id" not in out and not s.plans
     assert s.analysis_hold
     assert "筛选" in out["reply"] == scope.issue(q, profile, setup)
-    assert ai.ask_offline(q, profile, setup) == {"reply": out["reply"], "steps": []}
+    assert replay_plan(q, profile, setup) == {"reply": out["reply"], "steps": []}
 
 
 @pytest.mark.parametrize("q", [
@@ -135,6 +136,56 @@ def desktop(sav, tmp_path):
     d.s.runner = lambda *_: pytest.fail("unexpected execution")
     d.s.link = {"name": "Demo"}
     return d
+
+
+@pytest.mark.parametrize("q", [
+    "光看男生的话，焦虑总分和社会支持总分的皮尔逊相关系数是多少？",
+    "男生，做焦虑和社会支持的相关",
+    "我想看下相关系数。对象是女生。",
+    "看看焦虑总分的均值和标准差，这次是大四。",
+    "论男生的话，想知道焦虑和社会支持有没有关系",
+    "男同学那部分，社会支持能预测焦虑吗",
+    "大二，社会支持和焦虑做相关。大二。",
+    "焦虑总分和社会支持总分的相关，20岁那批同学。",
+    "Women, please. What is the Pearson correlation between age and anxiety?",
+    "Run a regression predicting anxiety from social support. Male respondents.",
+    "Age 20, describe anxiety.", "Correlation between anxiety and age. Freshmen.",
+    "For the 18-year-olds, show the mean and standard deviation of anxiety.",
+])
+def test_unresolved_cohort_is_not_lost_between_clauses(sav, q):
+    session, profile, setup = sav
+    assert scope.issue(q, profile, setup)
+    result = session.ask({"question": q, "setup": setup})
+    assert session.sample_pending and session.analysis_hold
+    assert not (session.plans or result["steps"] or result["syntax"])
+
+
+@pytest.mark.parametrize("q", [
+    "比较男女生的焦虑，用Welch检验。均值差按男生减女生。",
+    "先看性别差异，用 Welch 检验。女生均值减男生均值。",
+    "女组在前，按性别做 Welch t 检验。",
+    "请用 Pearson 做年龄和焦虑总分的相关。",
+    "请看年龄和焦虑的相关，先算一次。",
+    "刚才的结果里，男生有多少人？", "把标题改成男生的相关分析",
+    "Compare the mean anxiety of women and men.", "Mean difference, female minus male.",
+    "Compare age and anxiety for all participants.",
+])
+def test_legitimate_contrast_and_review_are_unaffected(sav, q):
+    _, profile, setup = sav
+    assert not scope.issue(q, profile, setup)
+
+
+def test_cohort_in_separate_clause_never_reaches_the_model_or_exports(desktop, monkeypatch):
+    d = desktop
+    for name in ("report", "pack", "do"):
+        monkeypatch.setattr(d, name, lambda *args: pytest.fail("unexpected action"))
+    d.brain.script = [lambda box: pytest.fail("model reached")]
+    d.hear("光看男生的话，焦虑总分和社会支持总分的皮尔逊相关系数是多少？")
+    assert d.s.sample_pending and d.chat["sample_pending"] and d.s.analysis_hold
+    assert not d.brain.heard and not d.s.plans
+    for action in ["/check", "/paper", "写报告"]:
+        d.hear(action)
+        assert d.s.analysis_hold and "没有可用" in d.log[-1][1][0]
 
 
 def test_desktop_interrupts_before_model_or_confirmation_and_does_not_resend(desktop):

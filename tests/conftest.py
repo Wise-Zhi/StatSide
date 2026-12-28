@@ -38,3 +38,31 @@ def survey(request):
 @pytest.fixture
 def sav():
     return opened(".sav")
+
+
+@pytest.fixture
+def scripted_model(monkeypatch):
+    """Opt in to a canned provider reply. No change to the unconfigured path."""
+    import json
+    from replay import replay_plan
+    from statside import ai, connect
+
+    sessions = {}
+
+    def respond(cfg, messages, timeout):
+        session, setup = sessions[id(cfg)]
+        question = messages[-1]["content"]
+        if len(messages) >= 5 and question.startswith(("这个计划不成立", "This plan does not work")):
+            question = messages[-3]["content"]
+        setup = setup() if callable(setup) else setup
+        setup = setup or {"scales": session.profile["scales"], "missing": session.profile["missing_codes"]}
+        return json.dumps(replay_plan(question, session.profile, setup), ensure_ascii=False)
+
+    def attach(session, setup=None):
+        session.config = ai.Config("test-provider", "https://testing.invalid")
+        sessions[id(session.config)] = session, setup
+        monkeypatch.setattr(ai, "_post", respond)
+        monkeypatch.setattr(connect, "require_inference", lambda h, **_: None)
+        return session
+
+    return attach

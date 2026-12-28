@@ -208,7 +208,7 @@ def paras(entries) -> list[Para]:
             for i, x in enumerate("\n".join(lines).split("\n")):
                 out.append(Para("said", "      " if i else prompt(True), x))
             continue
-        start, first = True, who == "AI"
+        start, first = True, who in {"AI", "StatSide"}
         for i, x in enumerate(lines):
             if x.startswith(CODE):
                 x = x[1:].rstrip()
@@ -233,7 +233,7 @@ def paras(entries) -> list[Para]:
                 y = y.lstrip() if y.lstrip().startswith("⎿") else y[2:] if y.startswith("  ") else y  # Reserve two columns on the left here.
                 # Left-align statistics and conclusions while keeping branch lines on the prompt side.
                 lead = "    " if y.startswith("└ ") else "      " if re.match(r"(?:已做 \d+ 项检验|\d+ tests so far) ·", y) else "  "
-                out.append(Para("text", prompt(False) if first else lead, y.rstrip()))
+                out.append(Para("text", prompt(False, notice=who == "StatSide") if first else lead, y.rstrip()))
                 first = False
         while out and out[-1].kind == "gap":
             out.pop()

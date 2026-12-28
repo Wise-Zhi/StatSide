@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
 import re
 import tempfile
 import zipfile
+from dataclasses import dataclass
 from html import unescape
 from pathlib import Path
 
@@ -20,12 +22,46 @@ STAT = re.compile(r"\bp\s*[=<>]|[=<>]\s*[−-]?\d*\.\d")
 
 
 def sha(f: Path) -> str:
-    return hashlib.sha256(f.read_bytes()).hexdigest()
+    return digest(f.read_bytes())
 
 
-def _open(f: Path) -> tuple[str, dict[str, bytes], list]:
+def digest(body: bytes) -> str:
+    return hashlib.sha256(body).hexdigest()
+
+
+def changed() -> DataError:
+    return DataError(L("Word 文件已改动或移走，没有覆盖。请重新查看后再试。",
+                       "The Word file changed or moved. Nothing was overwritten. Review it and try again."))
+
+
+@dataclass(frozen=True)
+class Source:
+    path: Path
+    identity: tuple[int, int, int, int]
+    sha: str
+
+
+def _identity(st: os.stat_result) -> tuple[int, int, int, int]:
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns
+
+
+def snapshot(f: Path) -> tuple[Source, bytes]:
+    """Use the same bytes for validation, paragraph numbering and editing."""
     try:
-        with zipfile.ZipFile(f) as z:
+        if not f.is_file() or f.resolve(strict=True) != f.absolute():
+            raise changed()
+        identity = _identity(f.stat())
+        body = f.read_bytes()
+        if _identity(f.stat()) != identity:
+            raise changed()
+        return Source(f, identity, digest(body)), body
+    except OSError:
+        raise DataError(L(f"读不了 {f.name}，没有修改文件。", f"I cannot read {f.name}. The file was not changed.")) from None
+
+
+def _open(f: Path, body: bytes | None = None) -> tuple[str, dict[str, bytes], list]:
+    try:
+        with zipfile.ZipFile(f if body is None else io.BytesIO(body)) as z:
             files, order = {n.filename: z.read(n) for n in z.infolist()}, z.infolist()
         return files[BODY].decode("utf-8"), files, order
     except (zipfile.BadZipFile, KeyError, UnicodeError):
@@ -55,10 +91,10 @@ def _split(xml: str) -> list[dict]:
     return out
 
 
-def read(f: Path) -> list[dict]:
+def read(f: Path, *, body: bytes | None = None) -> list[dict]:
     """Number paragraphs so the AI can refer to them by number when requesting edits."""
     return [{"n": i, "text": p["text"], **({"style": p["style"]} if p["style"] else {}), **({"fixed": True} if p["fixed"] else {})}
-            for i, p in enumerate(_split(_open(f)[0]), 1) if p["text"].strip() and p["style"] != "Syntax" and not p["table"]]
+            for i, p in enumerate(_split(_open(f, body)[0]), 1) if p["text"].strip() and p["style"] != "Syntax" and not p["table"]]
 
 
 def _filled(p: str, text: str) -> str:
@@ -79,10 +115,10 @@ def edit(f: Path, changes: list[dict], numbers: set[float], backup: Path) -> lis
     return seen
 
 
-def prepare(f: Path, changes: list[dict], numbers: set[float]) -> tuple[bytes, list[tuple[str, str]]]:
+def prepare(f: Path, changes: list[dict], numbers: set[float], *, body: bytes | None = None) -> tuple[bytes, list[tuple[str, str]]]:
     """Preview the exact content to save after user approval without writing to disk."""
     from .agent import NUMBER
-    xml, files, order = _open(f)
+    xml, files, order = _open(f, body)
     parts, todo, seen = _split(xml), [], []
     known = numbers | {float(x) for p in parts for x in NUMBER.findall(p["text"].replace("−", "-"))}
     for c in changes:
@@ -135,9 +171,91 @@ def _replace(f: Path, body: bytes) -> None:
         path.unlink(missing_ok=True)
 
 
-def save(f: Path, body: bytes, backup: Path) -> None:
+def _exclusive(path: str, flags: int) -> int:
+    """Open an existing document without truncating it or sharing it with writers."""
+    if os.name != "nt":
+        import fcntl
+        fd = os.open(path, flags)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except OSError:
+            os.close(fd)
+            raise
+
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                       wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    create.restype = wintypes.HANDLE
+    # GENERIC_READ | GENERIC_WRITE, no sharing (including rename), OPEN_EXISTING.
+    handle = create(path, 0xC0000000, 0, None, 3, 0, None)
+    if handle == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        return msvcrt.open_osfhandle(handle, os.O_RDWR | os.O_BINARY)
+    except OSError:
+        kernel.CloseHandle(wintypes.HANDLE(handle))
+        raise
+
+
+def _rewrite(file, body: bytes) -> None:
+    file.seek(0)
+    if file.write(body) != len(body):
+        raise OSError("Incomplete document write")
+    file.truncate()
+    file.flush()
+    os.fsync(file.fileno())
+
+
+def _save_checked(f: Path, body: bytes, backup: Path, expected: Source) -> None:
+    current, original = snapshot(f)
+    if current != expected:
+        raise changed()
+    backup.mkdir(parents=True, exist_ok=True)
+    old = kept(f, backup)
+    # Keep the previous undo file intact until the document has been written.
+    tmp = tempfile.NamedTemporaryFile(dir=backup, prefix="recovery-", suffix=".docx", delete=False)
+    recovery = Path(tmp.name)
+    keep = False
+    try:
+        with tmp:
+            tmp.write(original)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        # Validate and write through one handle. A path-based replace could
+        # overwrite another save between the last check and the rename.
+        with open(f, "r+b", buffering=0, opener=_exclusive) as file:
+            st = os.fstat(file.fileno())
+            if st.st_nlink != 1 or _identity(st) != expected.identity or file.read() != original:
+                raise changed()
+            try:
+                _rewrite(file, body)
+                recovery.replace(old)
+            except BaseException:
+                # Ctrl+C may arrive between the write and the backup rename.
+                # Retain the recovery copy even if restoration is interrupted.
+                keep = True
+                try:
+                    _rewrite(file, original)
+                except OSError:
+                    raise DataError(L(f"写入失败，未能自动恢复 Word 文件。原文备份保存在 {recovery}。",
+                                      f"The Word file could not be saved or restored automatically. The original is backed up at {recovery}.")) from None
+                keep = False
+                raise
+    finally:
+        if not keep:
+            recovery.unlink(missing_ok=True)
+
+
+def save(f: Path, body: bytes, backup: Path, *, expected: Source | None = None) -> None:
     """Back up the original first. Preserve the previous undo state if writing fails, including when the file is in use."""
     try:
+        if expected is not None:
+            return _save_checked(f, body, backup, expected)
         if not f.exists():
             return _replace(f, body)
         backup.mkdir(parents=True, exist_ok=True)

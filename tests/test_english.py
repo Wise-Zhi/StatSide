@@ -27,11 +27,12 @@ else:
     DOC = "Part 1 is the Anxiety scale with 10 items. Items 3 and 7 are reverse-scored. Part 2 is the Social Support scale; all 12 items are positive."
 
     @pytest.fixture
-    def me(tmp_path, monkeypatch):
+    def me(tmp_path, monkeypatch, scripted_model):
         sav = make_english.main(tmp_path / "survey.sav")
         monkeypatch.setattr(test_desk, "SAV", sav)
         f = FakeSpss(sav)
         d = desk.Desk(f, tmp_path / "r.json", ai.Config(), NoWindow())
+        scripted_model(d.s, lambda: d.setup)
         d.tick(), d.tick()
         yield d, f
         left = {x[max(0, m.start() - 30):m.end() + 30] for x in f.seen for m in [ZH.search(re.sub(r"next to your data:[^─]*|\(中文也行\)", "", x))] if m}

@@ -3,45 +3,37 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>StatSide · 在 SPSS 语法编辑器中用中文提问、分析和写报告</title>
-  <meta name="description" content="StatSide 是一款中英双语的 SPSS 统计助手。用当前数据提问，由本机 SPSS 运行分析，核对检验行、方向和语法，再导出 Word 报告。常规模板支持离线使用。">
-  <link rel="canonical" href="https://wise-zhi.github.io/StatSide/zh.html">
-  <link rel="alternate" hreflang="en" href="https://wise-zhi.github.io/StatSide/">
-  <link rel="alternate" hreflang="zh-CN" href="https://wise-zhi.github.io/StatSide/zh.html">
-  <link rel="alternate" hreflang="x-default" href="https://wise-zhi.github.io/StatSide/">
+  <title>StatSide · SPSS 统计助手（候选版尚未发布）</title>
+  <meta name="description" content="StatSide 候选版尚未发布。中英文 AI 对话需要在线模型和有效的 API Key。本机 SPSS 计算统计量，可核对原表、语法与 Word 报告。">
+  <link rel="alternate" hreflang="en" href="index.html">
+  <link rel="alternate" hreflang="zh-CN" href="zh.html">
+  <link rel="alternate" hreflang="x-default" href="index.html">
   <link rel="stylesheet" href="site.css">
+  <style>
+    @media (max-width: 22rem) {
+      .source pre code { font-size: .75rem; }
+    }
+  </style>
   <meta name="theme-color" content="#004b42">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="StatSide · 在 SPSS 语法编辑器中用中文提问、分析和写报告">
-  <meta property="og:description" content="StatSide 是一款中英双语的 SPSS 统计助手。用当前数据提问，由本机 SPSS 运行分析，核对检验行、方向和语法，再导出 Word 报告。常规模板支持离线使用。">
-  <meta property="og:url" content="https://wise-zhi.github.io/StatSide/zh.html">
-  <meta property="og:image" content="https://wise-zhi.github.io/StatSide/syntax-editor.png">
-  <meta property="og:image:alt" content="在 SPSS 27 语法编辑器里用中文指定 Welch 检验、女生减男生">
+  <meta property="og:title" content="StatSide · SPSS 统计助手（候选版尚未发布）">
+  <meta property="og:description" content="StatSide 候选版尚未发布。中英文 AI 对话需要在线模型和有效的 API Key。本机 SPSS 计算统计量，可核对原表、语法与 Word 报告。">
   <meta property="og:locale" content="zh_CN">
   <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "StatSide",
-  "url": "https://wise-zhi.github.io/StatSide/zh.html",
-  "description": "StatSide 是一款中英双语的 SPSS 统计助手。用当前数据提问，由本机 SPSS 运行分析，核对检验行、方向和语法，再导出 Word 报告。常规模板支持离线使用。",
+  "description": "StatSide 候选版尚未发布。中英文 AI 对话需要在线模型和有效的 API Key。本机 SPSS 计算统计量，可核对原表、语法与 Word 报告。",
   "applicationCategory": "EducationalApplication",
   "applicationSubCategory": "Statistical analysis",
   "operatingSystem": "Windows x64",
-  "softwareVersion": "0.1.2",
-  "softwareRequirements": "IBM SPSS Statistics with Python 3 components, uv, Python 3.12",
+  "softwareRequirements": "已授权的 IBM SPSS Statistics 及 Python 3 组件、uv、Python 3.12、在线模型和有效的 API Key",
   "inLanguage": [
     "en",
     "zh-CN"
   ],
-  "downloadUrl": "https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.1.2.zip",
-  "releaseNotes": "https://github.com/Wise-Zhi/StatSide/blob/main/CHANGELOG.md",
-  "screenshot": [
-    "https://wise-zhi.github.io/StatSide/syntax-editor.png",
-    "https://wise-zhi.github.io/StatSide/syntax-check.png",
-    "https://wise-zhi.github.io/StatSide/terminal.png"
-  ],
-  "sameAs": "https://github.com/Wise-Zhi/StatSide"
+  "screenshot": ["syntax-editor.png", "syntax-check.png", "terminal.png"]
 }
   </script>
 </head>
@@ -49,27 +41,27 @@
   <a class="skip sr" href="#main">跳到正文</a>
   <header>
     <nav class="wrap" aria-label="页面导航">
-      <a class="brand" href="./zh.html"><span class="mark" aria-hidden="true">&gt;_</span>StatSide</a>
+      <a class="brand" href="zh.html"><span class="mark" aria-hidden="true">&gt;_</span>StatSide</a>
       <div class="links">
         <a class="wide" href="#example">实机示例</a>
-        <a class="wide" href="#install">安装</a>
+        <a class="wide" href="#install">源码设置</a>
         <a class="wide" href="#faq">FAQ</a>
-        <a class="lang" lang="en" hreflang="en" href="./">English</a>
-        <a aria-label="查看 GitHub" href="https://github.com/Wise-Zhi/StatSide">GitHub <span aria-hidden="true">↗</span></a>
+        <a class="lang" lang="en" hreflang="en" href="index.html">English</a>
+        <a href="https://github.com/Wise-Zhi/StatSide/issues">GitHub 反馈 <span aria-hidden="true">↗</span></a>
       </div>
     </nav>
   </header>
   <main id="main">
     <section class="wrap hero" aria-labelledby="title">
       <div>
-        <p class="eyebrow">v0.1.2 · Windows x64</p>
+        <p class="eyebrow">候选版尚未发布 · Windows x64</p>
         <h1 id="title">从提问到报告， <span>都在 SPSS 里。</span></h1>
-        <p class="lede">StatSide 是一款中英双语 AI 统计助手。在 SPSS 语法编辑器里对当前数据提问，让本机 SPSS 运行分析。写进 Word 的数字，可以回到原表逐项核对。</p>
+        <p class="lede">在 SPSS 语法编辑器里用中文或英文提问。在线模型理解问题，本机 SPSS 计算统计量。写进 Word 的数字，可以回到原表逐项核对。</p>
         <div class="actions">
-          <a class="download" href="#install">在 SPSS 中安装<span aria-hidden="true">↓</span></a>
-          <a href="https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.1.2.zip">源码 ZIP</a>
+          <a class="download" href="#install">从源码运行<span aria-hidden="true">↓</span></a>
+          <a href="#example">查看示例</a>
         </div>
-        <p class="note">源码预览版。需要已授权的 SPSS 及自带的 Python 3 组件。已在 SPSS 27 实测，常用分析可跳过模型设置。</p>
+        <p class="note">AI 对话须连接在线模型并配置有效的 API Key。统计分析需要已授权的 SPSS 及随附的 Python 3 组件。</p>
       </div>
       <fieldset class="showcase">
         <legend class="sr">切换实机截图</legend>
@@ -78,15 +70,15 @@
         <input class="sr" type="radio" name="view" id="terminal"><label for="terminal">独立终端</label>
         <figure class="editor">
           <a class="frame" href="syntax-editor.png"><img src="syntax-editor.png" alt="在 SPSS 27 语法编辑器里用中文指定 Welch 检验、女生减男生" width="748" height="418"></a>
-          <figcaption>SPSS 27 实机截图。这里使用模拟数据，未连接模型。点击图片可查看原图。</figcaption>
+          <figcaption>早期版本在 SPSS 27 中使用模拟数据的截图。点击图片可查看原图。</figcaption>
         </figure>
         <figure class="check">
           <a class="frame" href="syntax-check.png"><img src="syntax-check.png" alt="输入 /check 后显示两组样本量、相减方向和所用检验行" width="748" height="418" loading="lazy"></a>
-          <figcaption>输入 /check 核对组别、人数和 Welch 行。请再到 SPSS 输出查看器对照原表。</figcaption>
+          <figcaption>旧版核对示例。输入 /check 查看组别、人数和 Welch 行，再到 SPSS 输出查看器对照原表。</figcaption>
         </figure>
         <figure class="terminal">
           <a class="frame" href="terminal.png"><img src="terminal.png" alt="可选的终端里显示相关分析和独立样本 t 检验" width="1248" height="525" loading="lazy"></a>
-          <figcaption>终端回放展示相关分析和默认的独立样本 t 检验。两个视图共用同一会话。</figcaption>
+          <figcaption>旧版终端回放展示相关分析和独立样本 t 检验。当前两个视图都需要在线模型。</figcaption>
         </figure>
       </fieldset>
     </section>
@@ -111,39 +103,30 @@
             </tbody>
           </table>
           <p class="note">在聊天里输入 <code>/check</code> 核对检验行与组序，输入「看语法」展开命令，输入「写报告」导出 Word。</p>
-          <p><a href="https://github.com/Wise-Zhi/StatSide/blob/main/tests/test_contrasts.py">查看测试用例</a> · <a href="syntax-check.png">查看核对截图</a></p>
-          <p><a href="https://github.com/Wise-Zhi/StatSide/blob/main/sample/welch-zh.docx">中文 Word 示例</a> · <a href="https://github.com/Wise-Zhi/StatSide/blob/main/tests/test_walkthrough.py">双语提问与报告回放测试</a></p>
+          <p><a href="evidence.md#中文核验说明">核验步骤与局限</a> · <a href="syntax-check.png">查看核对截图</a></p>
+          <p><a href="https://github.com/Wise-Zhi/StatSide/blob/main/sample/welch-zh.docx">中文 Word 示例</a> · <a href="sample-checks.md#哪些人进入了分析">样本人数对照</a></p>
         </div>
       </section>
     </div>
     <div class="wrap">
       <section id="install" class="section two" aria-labelledby="set">
         <div>
-          <p class="eyebrow">安装与启动</p>
-          <h2 id="set">在 SPSS 里安装。</h2>
-          <p class="intro">新建语法窗口，复制整段代码，全选后按 <kbd>Ctrl+R</kbd>。无需手动下载 ZIP 或操作 PowerShell。</p>
-          <p class="note">首次运行会联网下载并核验安装脚本、源码和独立 Python 环境。请等待几分钟。若检测到不同的旧注册，程序会停止。</p>
-          <p><a href="https://github.com/Wise-Zhi/StatSide/blob/main/docs/installation.md#中文说明">下载内容与撤销方法</a> · <a href="https://github.com/Wise-Zhi/StatSide/blob/main/README.zh-CN.md#从源码运行">手动安装</a></p>
+          <p class="eyebrow">源码设置</p>
+          <h2 id="set">从候选版源码运行。</h2>
+          <p class="intro">候选版尚未在 GitHub 发布。请仅在已有候选版源码时运行以下命令。v0.1.2 的安装器只适用于旧版。</p>
+          <p class="note">先打开一次 SPSS，再退出。安装 uv 后，在候选版项目根目录打开 PowerShell。三条命令依次准备依赖、在本机自检、为当前用户注册 SPSS 命令。自检无需密钥。遇到注册冲突时，程序会停止。</p>
+          <p><a href="installation.md#中文说明">已有注册与撤销说明</a></p>
         </div>
         <div>
           <div class="source">
-            <div class="copy-bar"><span>SPSS · Windows x64</span><button type="button" hidden id="copy" aria-live="polite">复制代码</button></div>
-            <pre><code id="snippet">BEGIN PROGRAM Python3.
-import hashlib, urllib.request
-url = "https://raw.githubusercontent.com/Wise-Zhi/StatSide/v0.1.2/docs/install-0.1.2.py"
-pin = "74e5a65b6a64b4d738c2db3b2de70d4b6f9b4dc5d70224610673e54492f8dc45"
-with urllib.request.urlopen(url, timeout=60) as response:
-    code = response.read(65537)
-if hashlib.sha256(code).hexdigest() != pin:
-    raise RuntimeError("StatSide download could not be verified")
-setup = {"__name__": "statside_setup"}
-exec(compile(code, "StatSide setup", "exec"), setup)
-setup["main"]("install")
-END PROGRAM.</code></pre>
+            <div class="copy-bar"><span>PowerShell</span><button type="button" hidden id="copy" aria-live="polite">复制命令</button></div>
+            <pre><code id="snippet">uv sync --locked --python 3.12
+uv run --locked statside --self-test
+uv run --locked statside --register</code></pre>
           </div>
           <ol>
-            <li>注册成功后打开练习数据。单独选中 <code>STATSIDE.</code> 这一行运行，末尾是英文句点。</li>
-            <li>输入 <strong>1</strong> 留在语法编辑器，输入 <strong>2</strong> 打开终端。选<strong>跳过</strong>可离线使用。</li>
+            <li>注册成功后，在 SPSS 打开练习数据。在空白语法窗口只选中 <code>STATSIDE.</code> 这一行，按 <kbd>Ctrl+R</kbd>。</li>
+            <li>输入 <strong>1</strong> 留在语法编辑器，或输入 <strong>2</strong> 打开终端。选择在线服务，填写 API Key 并确认模型。旧版未设置密钥的用户请用 <code>/model</code> 重新配置。</li>
             <li>确认计分规则和分析样本。不要把聊天记录当作 SPSS 语法运行。</li>
           </ol>
         </div>
@@ -156,17 +139,18 @@ END PROGRAM.</code></pre>
         </div>
         <div>
           <details open>
-            <summary>不用 API Key 也能在 SPSS 里提问吗？</summary>
-            <p>可以。跳过模型设置后，常用问法由本地规则识别，统计过程仍由 SPSS 执行。模板覆盖描述统计、信度、相关、独立样本和配对样本 t 检验、单因素方差分析、卡方及线性回归。首次安装依赖可能需要联网。</p>
+            <summary>没有 API Key 或模型不可用时，AI 对话还能分析吗？</summary>
+            <p>不能。AI 对话需要可用的在线模型。未配置、密钥缺失或无效、额度用完、断网或服务出错时，分析暂停，不会改用本地规则。请检查 <code>/model</code> 设置和服务额度，恢复后重新提问。</p>
+            <p>网络异常时提示“网络异常，未完成本次分析。请检查网络后重试。”</p>
           </details>
           <details>
             <summary>怎么确认分析的是哪批人？</summary>
             <p>需要子样本时请打开只含目标个案的副本。早期预览可能漏掉“只看女生”等条件，请复查旧报告。发现无法保证的筛选时，StatSide 会暂停。输入 <code>/check</code> 将预计人数与原表人数对照。人数相同也可能是不同的人。</p>
-            <p><a href="https://github.com/Wise-Zhi/StatSide/blob/main/docs/sample-checks.md#哪些人进入了分析">查看原表和局限</a> · <a href="syntax-blocked.png">查看拦截示例</a></p>
+            <p><a href="sample-checks.md#哪些人进入了分析">查看原表和局限</a> · <a href="syntax-blocked.png">查看拦截示例</a></p>
           </details>
           <details>
             <summary>能连接 DeepSeek、OpenAI、Claude 或 Gemini 吗？</summary>
-            <p>可在 <code>/model</code> 选择服务商，也能配置兼容的本地接口。模型可以理解更多问法、拟写待审阅的语法并解释结果。可用性和费用取决于接口及账号，拟写的语法和解释需要人工复核。</p>
+            <p>可以。在 <code>/model</code> 选择在线服务和模型，可用性和费用取决于服务商与账户。模型可以建议方法、拟写语法并解释结果。请在运行前检查语法，并对照 SPSS 原表核对解释。</p>
           </details>
           <details>
             <summary>与 IBM AI Output Assistant 有什么区别？</summary>
@@ -174,11 +158,11 @@ END PROGRAM.</code></pre>
           </details>
           <details>
             <summary>数据会发给云端模型吗？</summary>
-            <p>连接云端后，问题、变量标签、类别、同目录部分文件名、统计输出、获准读取的文档和助手生成的报告正文可能发送给服务商。建议在单独的文件夹里使用脱敏副本。复现 ZIP 包含分析数据，请检查后再分享。<a href="https://github.com/Wise-Zhi/StatSide/blob/main/README.zh-CN.md#先了解数据会去哪里">查看隐私说明</a>。</p>
+            <p>提问、上下文、变量标签、类别、同目录部分文件名、统计输出、获准读取的文档和助手生成的报告正文都可能发送给服务商。打开数据时，量表命名也可能调用模型并计费。请在单独的文件夹里使用脱敏副本，只在设置流程中输入密钥。复现 ZIP 包含分析数据，请检查后再分享。</p>
           </details>
           <details>
             <summary>目前验证到了哪一步？</summary>
-            <p>实机测试以 Windows 上的 SPSS 27 为主。<a href="https://github.com/Wise-Zhi/StatSide/blob/main/validation/README.md">数值核验</a>使用模拟数据独立复算，并与留存的原表核对。这些用例无法代表所有新问题。反馈时请用模拟数据，在 <a href="https://github.com/Wise-Zhi/StatSide/issues">GitHub Issues</a> 描述复现步骤。</p>
+            <p>以往实测以 Windows 上的 SPSS 27 为主。<a href="evidence.md#中文核验说明">本地核验</a>使用模拟数据与留存原表，无需调用在线模型。回放无法验证在线模型的表现，也不能保证新问题或样本选择都正确。反馈时请用模拟数据，在 <a href="https://github.com/Wise-Zhi/StatSide/issues">GitHub Issues</a> 描述复现步骤。</p>
           </details>
         </div>
       </section>
@@ -186,11 +170,11 @@ END PROGRAM.</code></pre>
   </main>
   <footer>
     <div class="wrap foot">
-      <div><strong>StatSide</strong> · StatSide 是独立项目，与 IBM 没有隶属关系。<br>本版公开源码供查阅，尚未指定项目级许可证。</div>
+      <div><strong>StatSide</strong> · StatSide 是独立项目，与 IBM 没有隶属关系。<br>候选版尚未发布 · 项目暂未指定许可证。</div>
       <div class="links">
-        <a href="https://github.com/Wise-Zhi/StatSide/blob/main/README.zh-CN.md">使用指南</a>
+        <a href="#install">源码设置</a>
         <a href="https://github.com/Wise-Zhi/StatSide/blob/main/sample/焦虑问卷_模拟.sav">练习数据</a>
-        <a href="https://github.com/Wise-Zhi/StatSide/blob/main/CHANGELOG.md">版本说明</a>
+        <a href="#faq">常见问题</a>
       </div>
     </div>
   </footer>

@@ -1,3 +1,17 @@
+# Unreleased
+
+- **AI 对话需要在线模型和有效的 API Key。** 旧版未配置密钥的用户请用 `/model` 重新设置。未配置、密钥无效、额度耗尽、断网或模型不可用时暂停分析，不会改用本地规则。统计仍由本机 SPSS 执行，安装自检和验证脚本仍可在本机运行。
+- **AI chat requires an online model and a valid API key.** If you used an earlier version without a key, configure it with `/model`. Analysis pauses if setup is incomplete, the key is invalid, the quota runs out or the model is unreachable. StatSide never switches to local rules. SPSS calculations, the installation self-test and verification scripts still run locally.
+
+- **中断后不沿用上一题。** 模型请求失败后，核对、语法和报告不会把之前的数字当成本题结果。SPSS 查看器可能留下中途产生的表，请重新提问后再引用。打开文件、确认计分和核对原表等操作署名 StatSide。
+- **Interrupted requests have no result.** After a model failure, review, syntax and report commands withhold earlier results. Repeat the request before citing a partial table left in the SPSS Viewer. StatSide labels its own file, scoring and review messages.
+- **计费提示。** 重跑、手动确认方案等操作会用一条固定短请求检查模型是否可用，可能消耗少量 API 额度。该请求不含问卷或用户问题。
+- **API usage.** For reruns and manual plan confirmations, a short model check can consume API credit. This fixed prompt contains no survey data or user question.
+
+[当前源码说明](README.zh-CN.md#从源码运行) · [Source setup](README.md#from-source)
+
+v0.1.2 安装器仅适用于下方记录的旧版。The v0.1.2 installer applies only to the earlier release documented below.
+
 # StatSide 0.1.2 · Source preview
 
 [中文安装说明](README.zh-CN.md#从源码运行) · [English setup](README.md#from-source) · [使用指南](docs/usage.md)

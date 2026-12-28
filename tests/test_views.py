@@ -43,10 +43,11 @@ class Spss(FakeSpss):
 
 
 @pytest.fixture
-def me(tmp_path):
+def me(tmp_path, scripted_model):
     from test_desk import SAV
     f = Spss(SAV)
     d = desk.Desk(f, tmp_path / "r.json", ai.Config(), NoWindow())
+    scripted_model(d.s, lambda: d.setup)
     d.terminal = FakeTerminal
     d.enter()
     d.tick(), d.tick()
@@ -64,7 +65,31 @@ def test_talks_in_the_terminal_and_leaves_the_editor_alone(me):
     assert "反向题对吗？" in d.term.text and f.closed == 1 and f.text is None
     f.outputs = ["sav_ttest"]
     assert "t(321)" in say(d, "男生和女生的焦虑有差别吗") and f.text is None
-    assert "正在算" in d.term.busy and d.term.busy[-1] == ""
+    assert "正在想" in d.term.busy and d.term.busy[-1] == ""
+
+
+def test_network_failure_stays_blocked_across_both_windows(me, monkeypatch):
+    d, f = me
+    f.outputs = ["sav_ttest", "sav_correlation"]
+    assert "t(321)" in say(d, "男生和女生的焦虑有差别吗")
+
+    def interrupted(*_):
+        raise ai.AIError(ai.network_error())
+
+    monkeypatch.setattr(ai, "_post", interrupted)
+    say(d, "焦虑和社会支持有关系吗")
+    assert d.term.entries[-1] == ("StatSide", [ai.network_error()])
+    assert len(f.ran) == 1 and d.s.analysis_hold
+    desk.ask_for(d.home, False)
+    d.tick()
+    assert "StatSide  网络异常" in f.text
+    ask(d, f, "/check")
+    assert "没有可用结果" in "".join(d.log[-1][1])
+    desk.ask_for(d.home, True)
+    d.tick()
+    say(d, "写报告")
+    assert "没有可用结果" in d.term.entries[-1][1][0]
+    assert not d.mine() and len(f.ran) == 1
 
 
 def test_both_places_show_the_same_chat(me):

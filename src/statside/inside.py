@@ -21,7 +21,8 @@ from .server import Session, _most_people
 def config() -> ai.Config:
     """Connect only if the user explicitly set STATSIDE_API_KEY. Never use keys from other applications."""
     e = os.environ
-    return ai.Config(e.get("STATSIDE_API_KEY", ""), e.get("STATSIDE_API_URL") or ai.Config.base_url, e.get("STATSIDE_MODEL") or ai.Config.model)
+    return ai.Config(e.get("STATSIDE_API_KEY", "").strip(), e.get("STATSIDE_API_URL", ai.Config.base_url).strip(),
+                     e.get("STATSIDE_MODEL", ai.Config.model).strip())
 
 
 def _name(profile: dict, variable: str) -> str:
@@ -36,12 +37,16 @@ def _parts(title: str, text: list[str], **more) -> dict:
 def describe_setup(profile: dict, setup: dict) -> list[str]:
     out = []
     for s in setup["scales"]:
-        out.append(f"· 量表“{s['name']}”：{len(s['items'])} 题（{s['items'][0]} 到 {s['items'][-1]}），{s['min']:g}–{s['max']:g} 分，"
-                   f"{'取平均分' if s.get('score') == 'mean' else '算总分'}")
-        out.append("  反向题：" + ("、".join(_name(profile, n) for n in s["reverse"]) if s["reverse"] else "没有"))
+        score = L("取平均分", "mean") if s.get("score") == "mean" else L("算总分", "sum")
+        out.append(L(f"· 量表“{s['name']}”：{len(s['items'])} 题（{s['items'][0]} 到 {s['items'][-1]}），{s['min']:g}–{s['max']:g} 分，{score}",
+                     f"· {s['name']} has {len(s['items'])} items ({s['items'][0]} to {s['items'][-1]}), scored {s['min']:g}–{s['max']:g} using the {score}."))
+        reverse = L("、", ", ").join(_name(profile, n) for n in s["reverse"])
+        out.append(L("  反向题：", "  Reverse-scored items: ") + (reverse or L("没有", "none")))
     for m in setup["missing"]:
-        out.append(f"· {_name(profile, m['variable'])} 里的 {m['value']:g} 当作没有回答，不参加计算")
-    return out or ["· 没有认出量表，按单个变量分析"]
+        name = _name(profile, m["variable"])
+        out.append(L(f"· {name} 里的 {m['value']:g} 当作没有回答，不参加计算",
+                     f"· Treat {m['value']:g} in {name} as missing and exclude it from calculations."))
+    return out or [L("· 没有认出量表，按单个变量分析", "· No scales detected. Use individual variables.")]
 
 
 class Inside:
@@ -50,7 +55,18 @@ class Inside:
         self.plan: dict | None = None
 
     def ask(self, d: dict) -> dict:
-        p = self.s.open("SPSS 当前数据.sav", Path(d["file"]).read_bytes(), {"name": "", "path": ""})
+        self.plan = None  # Only the current question can authorize reading its SPSS output.
+        if not self.s.config.ready:
+            self.s.hold_analysis()
+            return _parts(L("请先设置在线模型", "Set up an online model"), [
+                L("请用 STATSIDE_MODEL 指定在线模型并设置 STATSIDE_API_KEY。若设置了 STATSIDE_API_URL，请使用在线服务的 HTTPS 地址。本次未运行分析。",
+                  "Choose an online model with STATSIDE_MODEL and set STATSIDE_API_KEY. If you set STATSIDE_API_URL, use the provider’s HTTPS address. No analysis was run.")])
+        content = Path(d["file"]).read_bytes()
+        # SPSS sends a fresh snapshot on each turn. Reopening identical data is not a filter decision.
+        if self.s.sample_pending and self.s.content == content:
+            if issue := self.s.sample_issue(d.get("question", "")):
+                return _parts(L("回答", "Answer"), [issue])
+        p = self.s.open(L("SPSS 当前数据.sav", "Current SPSS data.sav"), content, {"name": "", "path": ""})
         saved = p["saved"]
         setup = saved or {"scales": p["scales"], "missing": p["missing_codes"], "clean": []}
         setup = {k: setup[k] for k in ("scales", "missing", "clean")}
@@ -58,33 +74,44 @@ class Inside:
             named = set(d["reversed"])
             stray = named - {n for s in setup["scales"] for n in s["items"]}
             if stray:
-                raise DataError(f"{'、'.join(sorted(stray))} 不在认出的量表里，不能当反向题。")
+                raise DataError(L(f"{'、'.join(sorted(stray))} 不在认出的量表里，不能当反向题。",
+                                  f"{', '.join(sorted(stray))} cannot be reverse-scored because they are outside the detected scales."))
             for s in setup["scales"]:
                 s["reverse"] = [n for n in s["items"] if n in named]
         if not saved or d.get("reversed") is not None:
             if not d.get("confirm"):
-                return _parts("先核对一下", ["第一次用这份问卷，我认出了这些：", "", *describe_setup(p, setup), "",
-                        "反向题认错，结果就会全错，请对着问卷看一眼。",
-                        "没问题：再点“问 AI”，勾上“上面的设置我核对过了”，然后确定。",
-                        "反向题不对：在对话框里把真正的反向题选进“反向题”，再勾选、确定。"])
+                return _parts(L("先核对一下", "Check the settings"), [L("第一次用这份问卷，我认出了这些：", "Review these questionnaire settings."),
+                        "", *describe_setup(p, setup), "",
+                        L("反向题认错，结果就会全错，请对着问卷看一眼。", "Check the reverse-scored items against the questionnaire."),
+                        L("没问题：再点“问 AI”，勾上“上面的设置我核对过了”，然后确定。", "Open Ask AI again, confirm that you checked the settings and click OK."),
+                        L("反向题不对：在对话框里把真正的反向题选进“反向题”，再勾选、确定。", "If needed, correct the reverse-scored items in the dialog before confirming.")])
             self.s.remember({"setup": setup})
         r = self.s.ask({"question": d.get("question", ""), "setup": setup})
         if not r["steps"]:
-            return _parts("回答", [r["reply"]])
+            return _parts(L("回答", "Answer"), [r["reply"]])
         self.plan = self.s.plans[r["id"]]
-        rules = [f"{s['name']}的反向题 {'、'.join(s['reverse'])}" for s in r["scoring"] if s["reverse"]]
-        rules += [f"{_name(p, m['variable'])} 的 {m['value']:g} 算没有回答" for m in setup["missing"]]
-        text = [f"做法：{r['reply']}", *(["按你核对过的设置：" + "；".join(rules)] if rules else [])]
-        return _parts("问：" + d["question"].strip(), text, syntax=r["syntax"])
+        rules = [L(f"{s['name']}的反向题 {'、'.join(s['reverse'])}", f"reverse-score {', '.join(s['reverse'])} for {s['name']}")
+                 for s in r["scoring"] if s["reverse"]]
+        rules += [L(f"{_name(p, m['variable'])} 的 {m['value']:g} 算没有回答", f"treat {m['value']:g} in {_name(p, m['variable'])} as missing")
+                  for m in setup["missing"]]
+        text = [L("做法：", "Plan: ") + r["reply"]]
+        if rules:
+            text.append(L("按你核对过的设置：", "Confirmed settings: ") + L("；", ", ").join(rules))
+        return _parts(L("问：", "Question: ") + d["question"].strip(), text, syntax=r["syntax"])
 
     def read(self, d: dict) -> dict:
+        if self.plan is None or self.s.analysis_hold:
+            raise DataError(L("本次没有可核对的分析结果，请重新提问。",
+                              "There is no result to review for this request. Please ask again."))
         got, parts = results.read(Path(d["file"]).read_bytes(), self.plan["specs"]), []
         sample = self.plan["sample"]
         if sample and _most_people(got["steps"]) > sample["kept"]:
-            raise DataError("剔除没有生效，这次的结果请不要用。")
+            raise DataError(L("剔除没有生效，这次的结果请不要用。", "The exclusions did not take effect. Do not use this result."))
+        note = L("注意：", "Note: ")
         for title, s in zip(self.plan["titles"], got["steps"]):
-            parts.append({"title": "答：" + s["verdict"].rstrip("。"), "text": [title, *s["lines"], *(f"注意：{n}" for n in s["notes"])]})
-        parts[-1]["text"] += ["", *(f"注意：{x}" for x in got["problems"] + got["settings"]), "数字都取自上面的 SPSS 表格，可以逐个对照。"]
+            parts.append({"title": L("答：", "Answer: ") + s["verdict"].rstrip("。"), "text": [title, *s["lines"], *(note + n for n in s["notes"])]})
+        parts[-1]["text"] += ["", *(note + x for x in got["problems"] + got["settings"]),
+                             L("数字都取自上面的 SPSS 表格，可以逐个对照。", "You can check each number against the SPSS tables above.")]
         return {"parts": parts}
 
 
@@ -93,13 +120,13 @@ def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     me = Inside()
     for line in sys.stdin:
-        d = json.loads(line)
         try:
+            d = json.loads(line)
             out = {"ask": me.ask, "read": me.read}[d["op"]](d)
         except (DataError, plan.PlanError, ai.AIError) as e:
-            out = _parts("没有完成", [str(e)])
-        except Exception as e:  # noqa: BLE001  Return the cause because the error dialog is hidden inside SPSS.
-            out = _parts("没有完成", [f"程序出错了（{type(e).__name__}）：{e}"])
+            out = _parts(L("没有完成", "Not completed"), [str(e)])
+        except Exception:  # Raw exceptions may contain credentials or file contents.
+            out = _parts(L("没有完成", "Not completed"), [L("未能完成请求，请检查输入后重试。", "The request failed. Check the input and try again.")])
         print(json.dumps(out, ensure_ascii=False), flush=True)
 
 

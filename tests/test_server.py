@@ -10,7 +10,7 @@ import pyreadstat
 import pytest
 
 from conftest import ROOT, make_sample
-from statside import ai, spss
+from statside import ai, connect, spss
 from statside.data import DataError
 from statside.server import Session
 
@@ -28,7 +28,7 @@ def dirty(tmp_path) -> bytes:
 
 
 @pytest.fixture
-def live(tmp_path, monkeypatch):
+def live(tmp_path, monkeypatch, scripted_model):
     ran = []
     def recorded(syntax, link):
         ran.append(syntax)
@@ -38,6 +38,7 @@ def live(tmp_path, monkeypatch):
 
     monkeypatch.setattr(spss, "run", recorded)
     s = Session()
+    scripted_model(s)
     p = s.open("问卷.sav", dirty(tmp_path), {"path": "", "name": "数据集1", "cases": 326, "variables": 26})
     setup = {"clean": [], "scales": p["scales"], "missing": [{"variable": m["variable"], "value": m["value"]} for m in p["missing_codes"]]}
     return s, setup, ran
@@ -108,6 +109,24 @@ def test_changing_rules_after_seeing_results_is_recorded(live, tmp_path):
     c = s.ask({"question": ASK, "setup": later})
     s.run({"id": c["id"]})
     assert "看过结果" in words(s.report({"setup": later})[1])
+
+
+def test_new_chat_retains_scoring_baseline_without_charging_internal_runs(live, monkeypatch):
+    s, setup, ran = live
+    monkeypatch.setattr(connect, "require_inference", lambda h: pytest.fail("Unexpected extra inference check"))
+    first = s.ask({"question": ASK, "setup": setup})
+    s.run(first)
+    steps = s.plans[first["id"]]["steps"]
+    s.sample_pending = s.unreadable = True
+    s.new_chat()
+    assert not s.sample_pending and not s.unreadable and not s.done
+    with pytest.raises(DataError):
+        s.run(first)
+    s.config = ai.Config()
+    later = setup | {"clean": [{"id": "same", "value": None}]}
+    ready = s.prepare(ASK, later, steps)
+    assert s.run(ready)["report"] == {"count": 1, "skipped": 0}
+    assert len(ran) == 2 and "看过结果" in words(s.report({"setup": later})[1])
 
 
 def test_exclusion_with_same_or_smaller_total_can_still_have_wrong_group_counts(live):

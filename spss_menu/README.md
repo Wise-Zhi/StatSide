@@ -4,6 +4,8 @@
 
 [注册源码版命令](../README.zh-CN.md#从源码运行)后，先在空白语法窗口运行 `STATSIDE.`。能看到两个选项，就可以把这一步放进菜单。以后在数据编辑器或输出查看器中点一下菜单即可调用。
 
+菜单只负责启动助手。两种视图都需要可用的在线模型和有效的 API Key。旧版未设置密钥时，请用 `/model` 重新配置。模型不可用时暂停分析，统计量由本机 SPSS 计算。
+
 ## 添加一个菜单项
 
 1. 在希望使用的 SPSS 窗口中点 **视图 → 菜单编辑器**，展开要放置入口的菜单，例如“分析”。
@@ -23,7 +25,7 @@ SPSS 的自定义工具栏也能运行命令语法文件，可指定同一个 `.
 
 ## 仓库中的旧入口
 
-以下入口只供维护和兼容性测试。安装程序不会替你启用。主聊天的模型选择、跳过设置和安全检查未必适用于旧入口。
+以下文件仅供维护和兼容性测试。安装程序不会启用它们。旧入口需单独核对在线模型设置、数据处理和安全检查。
 
-- [open_statside.py](open_statside.py) 是旧侧边栏的脚本入口。需要保留源码目录结构、安装 uv 并能从 SPSS 的环境中找到它。先在工程根目录使用 `.\start.bat --browser` 准备可选依赖，再从 SPSS 的“运行脚本”选择该文件。它会启动一个独立窗口。
-- [问AI.spe](../spss_ext/问AI.spe) 是旧版单次提问扩展，使用问答表单，把结果写入查看器。需要先从源码执行 `.\start.bat`，默认虚拟环境位于 `%USERPROFILE%\.statside\venv`。自定义环境时检查 [STATSIDE_ASK.py](../spss_ext/STATSIDE_ASK.py) 所指路径。旧扩展会在本地创建当前数据的临时副本，并单独读取 `STATSIDE_API_KEY`、`STATSIDE_API_URL` 和 `STATSIDE_MODEL`。只在模拟数据上测试。
+- [open_statside.py](open_statside.py) 是旧侧边栏的脚本入口，使用独立窗口。
+- [问AI.spe](../spss_ext/问AI.spe) 是旧版单次提问扩展，使用问答表单，把结果写入查看器。[旧扩展](../spss_ext/STATSIDE_ASK.py)会在本地创建当前数据的临时副本，并单独读取 `STATSIDE_API_KEY`、`STATSIDE_API_URL` 和 `STATSIDE_MODEL`。只在模拟数据上测试。

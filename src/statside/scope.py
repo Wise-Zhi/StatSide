@@ -22,10 +22,16 @@ _CASES = (r"样本|学生|被试|受试者|答卷|个案|缺失|异常值|离群
           r"|\b(?:cases?|participants?|students?|subjects?|respondents?|responses?|observations?|rows?"
           r"|outliers?|missing|incomplete|adults?|minors?)\b")
 _ONLY = (r"(?:只|仅|限)(?:限于?|在|对|用|看|要|分析|研究|算|做|选取?|保留|包含|包括|考虑|针对|纳入|制?于)?"
+         r"|(?:光|单独|专门|单)(?:看|算|分析|用|研究|选取|对|给)"
          r"|\bonly(?: use| include| keep| analy[sz]e)?\b"
          r"|\b(?:restrict|limit)(?:ed| (?:the )?(?:analysis|sample))? to\b")
 _OP = (r"(?:[=<>]=?|!=|[≠≤≥]|等于|大于|小于|超过|不低于|至少|至多|在\s*\d+\s*[-~到至]\s*\d"
        r"|\bbetween\s+\d+\s+and\s+\d|\b(?:over|under|above|below|at least|at most|greater than|less than)\s*\d)")
+_ACTION = re.compile(
+    r"相关|关系|预测|回归|信度|平均|均值|标准差|描述统计|方差分析|卡方|频数|分析一下|重新分析|再算|重算|写报告|导出"
+    r"|\b(?:correlat\w*|relationships?|pearson|spearman|predict\w*|regress\w*|means?|averages?|sd|standard deviations?"
+    r"|describ\w*|descriptiv\w*|reliability|cronbach|alpha|anova|chi[- ]square|frequenc\w*|rerun|repeat|export)\b"
+)
 
 
 def _term(name: str) -> str:
@@ -61,6 +67,13 @@ def _restricted(q: str, profile: dict, setup: dict) -> bool:
                  r"|筛选(?:出|掉)?(?:样本|个案|数据)|\b(?:select if|filter (?:by|out|to)|subset of)\b", q):
         return True
 
+    # Exact ages and ranges can restrict a sample without an explicit inequality.
+    if _ACTION.search(q) and re.search(
+        r"(?:\d{1,3}|[一二三四五六七八九十两]{1,4})\s*岁"
+        r"|\b(?:aged?\s+(?:of\s+)?\d{1,3}\b|\d{1,3}[ -]year[ -]olds?\b)", q
+    ):
+        return True
+
     # Exclusions can apply to a comparison too, so check them before removing pairs.
     if re.search(rf"(?:{_EXCLUDE})\s*(?:掉|了|所有|全部|有|the |all |those |with |out )*(?:{group}|{_CASES})"
                  rf"|{group}(?:样本|学生)?(?:排除|剔除|去掉|删掉|不算)", q):
@@ -78,10 +91,12 @@ def _restricted(q: str, profile: dict, setup: dict) -> bool:
             and re.search(r"多少|几人|人数|结果|是多少|how many|what was|what were|results?|sample size", q)
             and not re.search(r"再算|重算|分析一下|重新|导出|rerun|repeat|export|recalculate", q)):
         return False
-    if len(re.findall(group, q)) != 1:
+    # A cohort and the operation can be in different clauses, in either order.
+    # Repeating the same cohort never turns it into a two-group comparison.
+    cohorts = set(re.findall(group, q))
+    if len(cohorts) != 1:
         return False
-    return bool(re.search(rf"\b(?:among(?:st)?|within|for|in)\s+(?:the )?{group}", q)
-                or re.search(rf"{group}(?:学生|样本)?的?[^,;。!?]{{0,40}}(?:相关|关系|预测|回归|信度|平均|均值)", q))
+    return bool(_ACTION.search(q) or re.search(rf"\b(?:among(?:st)?|within|for|in)\s+(?:the )?{group}", q))
 
 
 def issue(question: str, profile: dict, setup: dict) -> str:

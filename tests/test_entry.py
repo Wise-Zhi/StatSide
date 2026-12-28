@@ -71,7 +71,11 @@ def test_same_installer_no_language_screen_and_no_model_call(tmp_path, my_files)
         ask(d, f, "跳过")
         d.tick()
         d.tick()
-        assert "反向题" in f.text and not d.term and d.brain.live is None and not f.ran
+        assert "反向题" not in f.text and not d.term and d.brain.live is None and not f.ran
+        assert not d.data and not d.key and d.guide
+        ask(d, f, "取消")
+        ask(d, f, "焦虑和社会支持相关吗")
+        assert "/model" in f.text and "在线模型" in f.text and not f.ran and not d.data
     finally:
         lang.use(old)
 

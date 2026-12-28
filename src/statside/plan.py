@@ -1,4 +1,4 @@
-"""Validate the methods and variables selected by the AI or offline rules before generating SPSS syntax.
+"""Validate the methods and variables selected in the analysis plan before generating SPSS syntax.
 
 Common methods in METHODS use fixed templates. For other methods (method set to syntax), the AI writes syntax that free.py checks before execution on a copy of the data.
 """

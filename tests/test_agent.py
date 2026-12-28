@@ -405,19 +405,23 @@ def test_undo_brings_settings_back(me):
 def test_only_the_usual_commands(me):
     d, f, _ = me
     assert "/undo" in ask(d, f, "/help") and "没有 /abc" in ask(d, f, "/abc")
-    assert "没有可以撤回" in ask(d, f, "/rewind") and "● AI  新聊天。" in ask(d, f, "/clear")
+    assert "没有可以撤回" in ask(d, f, "/rewind") and "● StatSide  新聊天。" in ask(d, f, "/clear")
     assert not d.brain.heard  # None of these actions incur charges.
     assert all(k.startswith("/") for k in desk.COMMANDS)
 
 
-def test_ai_down_still_answers(me):
+def test_ai_down_blocks_analysis_and_reports(me):
     d, f, _ = me
 
     def broken(box):
         raise ai.AIError("Key 不对")
     d.brain.script = [broken]
     out = ask(d, f, "焦虑和社会支持有没有关系")
-    assert "Key 不对" in out and "简单模式" in out and "p < .001" in out
+    assert "Key 不对" in out and "简单模式" not in out and "p < .001" not in out
+    assert d.s.analysis_hold and not f.ran and not d.chat["plans"]
+    for cmd in ("/check", "写报告"):
+        ask(d, f, cmd)
+        assert "没有可用结果" in "".join(d.log[-1][1]) and not f.ran
 
 
 def test_cheating_never_reaches_the_ai(me):

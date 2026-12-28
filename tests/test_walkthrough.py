@@ -1,5 +1,6 @@
 """Replay the published examples with recorded output, without SPSS or an API key."""
 
+import json
 import shutil
 from xml.etree import ElementTree
 from zipfile import ZipFile
@@ -36,10 +37,16 @@ def test_question_to_word(language, tmp_path, monkeypatch):
 
     bridge = FakeSpss(survey)
     bridge.outputs = ["sav_ttest"]
-    chat = desk.Desk(bridge, tmp_path / "session.json", ai.Config(), NoWindow())
+    # Exercise actual validation, test-row selection, group order and Word export with a fixed provider response.
+    def model(cfg, messages, timeout):
+        assert messages[-1]["content"] == question
+        return json.dumps({"reply": "OK", "steps": [{"method": "ttest", "group": "gender", "targets": ["S1"]}]})
+
+    monkeypatch.setattr(ai, "_post", model)
+    chat = desk.Desk(bridge, tmp_path / "session.json", ai.Config("fixture", "https://testing.invalid"), NoWindow())
     chat.tick()
     chat.tick()
-    assert not chat.brain and "Q3 Q7" in bridge.text
+    assert chat.s.config.ready and "Q3 Q7" in bridge.text
     ask(chat, bridge, "1")
     assert chat.sure and not bridge.ran
 

@@ -12,9 +12,11 @@ import json
 import os
 import re
 import secrets
+import socket
 import subprocess
 import threading
 import types
+import urllib.error
 import uuid
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -58,7 +60,7 @@ class Box(tools.Box):
         from . import tools
         return [*tools.TOOLS,
              tools._tool("read_word", L("读 Word 的各段，带编号，改之前先读。name 不写就是我们写的那份报告。", "Read the paragraphs of a Word file with their numbers; do this before editing. Leave name empty for the report we wrote."), {}, {"name": tools.S}),
-             tools._tool("edit_word", L("按用户的要求改 Word 里的字：换掉一段（n 和 text）、在某段后面加一段（after 和 text）、删一段（n 和 delete）。编号都是改之前的。只改用户要改的地方。表格不能改，也不能写进 SPSS 没给过的数字。", "Edit the text of a Word file as the user asked: replace a paragraph (n and text), add one after a paragraph (after and text), or remove one (n and delete). Numbers refer to the file before editing. Change only what the user asked for. Tables cannot be changed, and numbers SPSS did not give cannot be added."), {
+             tools._tool("edit_word", L("按用户的要求修改 Word。可换掉一段（n 和 text）、在某段后面加一段（after 和 text）、删一段（n 和 delete）。编号以本次调用前为准。staged 表示本轮成功后自动保存，再用 read_word 可看暂存内容和新编号。只改用户要改的地方。表格不能改，也不能写进 SPSS 没给过的数字。", "Edit a Word file as requested. Replace a paragraph (n and text), add one after a paragraph (after and text), or remove one (n and delete). Use the numbering before this call. Staged edits save automatically when the turn succeeds. Call read_word again for the draft and updated numbers. Change only what the user asked for. Tables cannot be changed, and numbers SPSS did not give cannot be added."), {
                  "changes": {"type": "array", "minItems": 1, "maxItems": 40, "items": {"type": "object", "properties": {"n": {"type": "integer"}, "after": {"type": "integer"}, "text": tools.S, "delete": {"type": "boolean"}}}}}, {"name": tools.S}),
              tools._tool("get_process", L("用户要用 PROCESS（中介、调节的 bootstrap），而 process_installed 是 false 时用。程序会问他同不同意从官网下载，装好后接着做。问完这一轮就结束。", "Use when the analysis needs the PROCESS macro (bootstrap mediation or moderation) and process_installed is false. The program asks the user before downloading it from the official site, then carries on. This ends the turn."), {}),
              tools._tool("ask_user", L("拿不准时问用户。程序会列成选项让他打数字选，他也可以自己打字。问完这一轮就结束。", "Ask the user when you are unsure. The program shows numbered options; they can also type their own words. This ends the turn."), {
@@ -78,8 +80,11 @@ class Box(tools.Box):
 
     def begin(self, q: str) -> None:
         self.before = json.dumps(self.desk.setup.get("scales"), sort_keys=True)
-        self.q, self.results, self.steps, self.set, self.report, self.wants, self.facts = q, [], [], [], None, None, [q]
+        # A user question can contain an incorrect statistic. Keep it separate
+        # from the program metadata and tool results used to verify the reply.
+        self.q, self.results, self.steps, self.set, self.report, self.wants, self.facts = q, [], [], [], None, None, []
         self.tries, self.edited = 0, []
+        self._draft: tuple[word.Source, bytes] | None = None
         self.may_code = False
         self.scope_block = ""
 
@@ -185,8 +190,7 @@ class Box(tools.Box):
         self.desk.note(self.q or question, steps, [(x["title"], x["sentences"], x.get("tests"), x.get("tables", "")) for x in out["results"]])
         self.steps += steps
         self.results += out["results"]
-        lines = [y for x in self.results if "tables" not in x for y in x["sentences"]]  # Show the results as soon as they are available while the assistant writes the explanation.
-        self.desk.stage(L("正在整理结果", "Summarising results"), [part for line in lines for part in desk.pair(line, desk.plain)] if lines else None)
+        self.desk.stage(L("正在整理结果", "Summarising results"))
         return out
 
     def agreed(self, question: str, steps: list) -> tuple[dict, bool]:
@@ -239,20 +243,57 @@ class Box(tools.Box):
     def read_word(self, name: str = "") -> dict:
         f = self._word(name)
         self.desk.stage(L(f"正在读 {f.name}", f"Reading {f.name}"))
-        return {"name": f.name, "paragraphs": word.read(f)}
+        body = self._draft[1] if self._draft and self._draft[0].path == f else None
+        return {"name": f.name, "paragraphs": word.read(f, body=body)}
 
     def edit_word(self, changes: list, name: str = "") -> dict:
         f = self._word(name)
         numbers = {float(x) for y in (self.q, *self.facts) for x in NUMBER.findall(y.replace("−", "-"))}
-        before = word.sha(f)
-        if f != self.desk.mine() or self.desk.chat["report"].get("sha") != before:
-            body, preview = word.prepare(f, changes, numbers)
-            self.wants = ("edit", f, before, body, preview)
+        # Only the unmodified report from this chat can be edited without a preview.
+        continuing = self._draft is not None and self._draft[0].path == f
+        source, body = self._draft if continuing else word.snapshot(f)
+        body, preview = word.prepare(f, changes, numbers, body=body)
+        if not continuing and (f != self.desk.mine() or self.desk.chat["report"].get("sha") != source.sha):
+            self.wants = ("edit", f, source.sha, body, preview)
             return {"waiting": L("已给用户预览，等他确认。文件还没有改。", "Waiting for approval of the preview. The file is unchanged.")}
-        self.desk.stage(L(f"正在改 {f.name}", f"Editing {f.name}"))
-        self.edited.append((f, word.edit(f, changes, numbers, self.desk.home / "word")))
-        self.desk.chat["report"]["sha"] = word.sha(f)
-        return {"done": True, "file": f.name}
+        if self._draft and not continuing:
+            raise word.changed()
+        self.desk.stage(L(f"正在准备修改 {f.name}", f"Preparing edits to {f.name}"))
+        self._draft = source, body
+        if continuing:
+            self.edited[0][1].extend(preview)
+        else:
+            self.edited.append((f, preview))
+        return {"staged": True, "file": f.name}
+
+    def discard_edits(self) -> None:
+        """Forget this turn's draft and any pending Word preview without writing anything."""
+        if self._draft:
+            self._draft = None
+            self.edited.clear()
+        if self.wants and self.wants[0] == "edit":
+            self.wants = None
+
+    def commit_edits(self) -> None:
+        """Save all edits to the report together so a single undo restores the original."""
+        if self.off or self.scope_block:
+            return self.discard_edits()
+        if not self._draft:
+            return
+        source, body = self._draft
+        try:
+            report = self.desk.chat.get("report")
+            if not isinstance(report, dict) or report.get("sha") != source.sha or self.desk.mine() != source.path:
+                raise word.changed()
+            word.save(source.path, body, self.desk.home / "word", expected=source)
+        except OSError:
+            self.discard_edits()
+            raise word.changed() from None
+        except BaseException:
+            self.discard_edits()
+            raise
+        report["sha"] = word.digest(body)
+        self._draft = None
 
     def ask_user(self, question: str, options: list) -> dict:
         if not 2 <= len(options) <= 4:
@@ -533,6 +574,8 @@ class Stopped(ai.AIError):
 
 class Agent:
     def __init__(self, box: Box, home: Path, h: House):
+        # Validate the provider before replacing its URL with the private relay.
+        ai.Config(h.key, h.url, h.model).check()
         from deepseek_harness import DeepSeekHarness
         _quiet()
         self.house, self.box, self.live = h, box, {}
@@ -545,7 +588,7 @@ class Agent:
         f = root / "patch.yml"  # JSON is also valid YAML.
         f.write_text(json.dumps(patch(h, url, token, work), ensure_ascii=False), encoding="utf-8")
         mine = h.api == "deepseek"
-        env = {"DSH_SYSTEM_PROMPT": SYSTEM, "STATSIDE_AGENT_KEY": h.key or "none", "DEEPSEEK_API_KEY": h.key if mine else ""}
+        env = {"DSH_SYSTEM_PROMPT": SYSTEM, "STATSIDE_AGENT_KEY": h.key, "DEEPSEEK_API_KEY": h.key if mine else ""}
         if mine:
             env["DEEPSEEK_BASE_URL"] = h.url.rstrip("/") + "/anthropic"
         self.h = DeepSeekHarness(provider="deepseek-official" if mine else "mine", model=h.model, max_tokens=4000, cwd=str(work), dsh_home=str(root),
@@ -553,6 +596,9 @@ class Agent:
 
     def ask(self, sid: str, text: str, before: str = "") -> tuple[str, str]:
         """Return (session_id, reply). Use before for context if the previous session cannot be resumed."""
+        if self.stopped:
+            raise Stopped(L("停下了。", "Stopped."))
+        turn = self.tap.begin()
         late = threading.Event()
         clock = threading.Timer(LIMIT, lambda: (late.set(), self.h.client.close()))
         clock.daemon = True
@@ -563,7 +609,7 @@ class Agent:
                 try:
                     s = self.h.resume_session(sid)
                 except Exception:
-                    if late.is_set():
+                    if late.is_set() or self.stopped:
                         raise
             if not s:
                 sid = str(uuid.uuid4())
@@ -571,14 +617,24 @@ class Agent:
                 text = (L(f"之前聊过的，供参考：\n{before}\n\n", f"Said earlier, for reference:\n{before}\n\n") if before else "") + text
             self.live[sid] = s
             r = s.run(text)
-        except Exception as e:  # Convert the various errors into plain language.
-            if self.stopped:
-                raise Stopped(L("停下了。", "Stopped.")) from None
-            raise ai.AIError(L("AI 想太久了，我把它停下了", "The AI took too long, so I stopped it") if late.is_set() else why(str(e))) from e
+        except Exception as e:
+            # Do not chain SDK diagnostics, which can include the entire request.
+            failure, finish = e, "error"
+        else:
+            finish = r.finish_reason
+            failure = _sdk_failure(r.events) if finish != "completed" else ""
         finally:
             clock.cancel()
-        if r.finish_reason != "completed":
-            raise ai.AIError(why(json.dumps(r.events, ensure_ascii=False, default=str)))
+        if self.stopped or isinstance(failure, Stopped):
+            raise Stopped(L("停下了。", "Stopped."))
+        if turn.disconnected:
+            raise ai.AIError(ai.network_error())
+        if late.is_set():
+            raise ai.AIError(L("AI 想太久了，我把它停下了", "The AI took too long, so I stopped it"))
+        if finish in ("stopped", "cancelled", "canceled", "interrupted"):
+            raise Stopped(L("停下了。", "Stopped."))
+        if finish != "completed" or turn.http_error:
+            raise ai.AIError(why(failure, turn.http_error))
         return sid, r.final_response or ""
 
     def stop(self) -> None:
@@ -599,12 +655,109 @@ class Agent:
             self.srv.server_close()
 
 
-def why(text: str) -> str:
-    for pattern, tell in ((r"\b401\b|\b403\b|nvalid.{0,12}key|uthenticat", L("API Key 无效或已过期 · /model", "Invalid or expired API key · /model")),
-                          (r"\b402\b|nsufficient|balance|quota", L("AI 账户没钱了，要去那家网站充值", "The AI account has no credit left. Top it up on the provider's website")),
-                          (r"\b429\b|ate.?limit", L("问得太快了，等一分钟再问", "Too many questions at once. Wait a minute and ask again")),
-                          (r"\b404\b|odel.{0,30}not.{0,6}(found|exist)", L("模型名或地址不对 · /model", "Wrong model name or address · /model")),
-                          (r"ECONN|ENOTFOUND|ETIMEDOUT|fetch failed|onnect", L("连不上 AI，看看网络", "I cannot reach the AI. Check your network"))):
-        if re.search(pattern, text):
-            return tell
+def _sdk_failure(events: list) -> dict | str:
+    """Read the terminal failure only. Messages, tool results and earlier retries are not diagnostics."""
+    for event in reversed(events):
+        if not isinstance(event, dict):
+            continue
+        kind, data = event.get("type"), event.get("data", {})
+        if kind == "error" or (not kind and "error" in event):
+            return event.get("error") or data or event.get("message", "")
+        if not isinstance(data, dict):
+            continue
+        if kind == "turn/end":
+            reason = data.get("reason")
+            if isinstance(reason, dict) and (error := reason.get("error") or reason.get("failure")):
+                return error
+        elif kind == "assistant/attempt" and isinstance(data.get("stream"), list):
+            for item in reversed(data["stream"]):
+                chunk = item.get("chunk") if isinstance(item, dict) else None
+                if isinstance(chunk, dict) and chunk.get("type") == "finish":
+                    reason = chunk.get("reason")
+                    if isinstance(reason, dict) and reason.get("failure"):
+                        return reason["failure"]
+    return ""
+
+
+_NETWORK = re.compile(
+    r"\b(?:ECONN(?:REFUSED|RESET|ABORTED)|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ENETDOWN|EPIPE|"
+    r"UND_ERR_(?:CONNECT_TIMEOUT|HEADERS_TIMEOUT|BODY_TIMEOUT|SOCKET)|getaddrinfo failed|fetch failed|failed to fetch|"
+    r"network ?(?:error|failure|is unreachable|unreachable)|socket hang up|temporary failure in name resolution|"
+    r"dns (?:lookup |resolution )?(?:failure|failed|error)|connecttimeouterror|connectionreseterror|"
+    r"name or service not known|(?:cannot|could not|failed to) connect|(?:connect|connection|read|request) (?:timed out|timeout)|"
+    r"connection (?:error|refused|reset|aborted|lost)|(?:winerror|errno) (?:10050|10051|10054|10060|10061|10065|11001))\b"
+    r"|^timed out$|网络异常|连接超时|网络连接失败", re.I)
+_HTTP_STATUS = re.compile(
+    r"(?:\bHTTP(?:/\d(?:\.\d)?| error)?[ _:]*|\bstatus(?:[ _]?code)?[ :=]+|request failed \()([45]\d\d)\b"
+    r"|^([45]\d\d)(?=$|:| (?:unauthorized|forbidden|payment required|not found|too many requests|bad gateway|service unavailable)\b)",
+    re.I)
+_QUOTA = re.compile(
+    r"insufficient[_ ](?:quota|balance|credit)|quota[_ ](?:exceeded|exhausted)|exceeded (?:your )?(?:current )?quota"
+    r"|余额不足|额度(?:不足|用完|已用尽)", re.I)
+_HTTP_KIND = {401: "AUTH", 402: "QUOTA", 403: "FORBIDDEN", 404: "MODEL_NOT_FOUND", 413: "LENGTH", 429: "RATE_LIMIT"}
+
+
+def why(text: str | dict | Exception, status: int = 0) -> str:
+    """Prefer the provider's HTTP status and SDK failure code to unstructured error text."""
+    if not status and isinstance(text, ai.PROVIDER_IO_ERRORS):
+        # The SDK also opens local files and waits for a subprocess.
+        if isinstance(text, urllib.error.HTTPError):
+            status = text.code
+        elif isinstance(text, TimeoutError) and re.search(r"waiting for (?:an SDK notification|DeepSeek Harness runtime)", str(text)):
+            return L("AI 组件响应超时，请重试。", "The AI component timed out. Please try again.")
+        elif not isinstance(text, OSError) or isinstance(text, (urllib.error.URLError, socket.gaierror, ConnectionError, TimeoutError)):
+            return ai.network_error()
+    if isinstance(text, ai.AIError) and str(text) == ai.model_required():
+        return ai.model_required()
+    if isinstance(text, Exception):
+        text = getattr(text, "data", None) or str(text)
+    code = ""
+    if isinstance(text, dict):
+        detail = text["error"] if isinstance(text.get("error"), dict) else text
+        code = str(detail.get("code") or detail.get("type") or "").upper()
+        value = str(text.get("status") or text.get("statusCode") or detail.get("status") or code)
+        if not status and re.fullmatch("[45][0-9]{2}", value):
+            status = int(value)
+        text = detail.get("message") or detail.get("error", "")
+    text = text if isinstance(text, str) else ""
+    details = f"{code} {text}".strip()
+    if not status and code in ("TRANSPORT", "NETWORK", "NETWORK_ERROR", "TIMEOUT"):
+        return ai.network_error()
+    if not status and (match := _HTTP_STATUS.search(details)):
+        status = int(match[1] or match[2])
+
+    service = L("AI 服务出错，请稍后重试。", "The AI service returned an error. Please try again later.")
+    if status >= 500 or (not status and code == "SERVER"):
+        return service
+    kind = _HTTP_KIND.get(status, code)
+    # Providers use 429 both for a temporary limit and for exhausted credit.
+    if status == 429 and (code == "QUOTA" or _QUOTA.search(details)):
+        kind = "QUOTA"
+    if kind not in _HTTP_KIND.values():
+        if re.search(r"invalid[_ ](?:api[_ ]?)?key|authentication[_ ](?:error|failed)|API Key 不对", details, re.I):
+            kind = "AUTH"
+        elif re.search(r"model.{0,30}not.{0,6}(found|exist)|模型名不对", details, re.I):
+            kind = "MODEL_NOT_FOUND"
+        elif _QUOTA.search(details):
+            kind = "QUOTA"
+        elif re.search(r"rate[_ -]?limit|too many requests|请求太频繁", details, re.I):
+            kind = "RATE_LIMIT"
+        elif re.search(r"context[_ ](?:length[_ ]exceeded|window)|maximum context length", details, re.I):
+            kind = "LENGTH"
+    if kind == "FORBIDDEN":
+        return L("API Key 无权访问此模型 · /model", "The API key cannot access this model · /model")
+    if kind == "AUTH":
+        return L("API Key 无效或已过期 · /model", "Invalid or expired API key · /model")
+    if kind == "MODEL_NOT_FOUND":
+        return L("模型名或地址不对 · /model", "Wrong model name or address · /model")
+    if kind == "QUOTA":
+        return L("AI 账户余额或额度不足，请检查账户。", "The AI account is out of credit or quota. Check your account.")
+    if kind == "RATE_LIMIT":
+        return L("请求太频繁，请稍后重试。", "Too many requests. Please try again later.")
+    if kind == "LENGTH":
+        return L("内容超过模型的长度限制，请缩短后重试。", "The input exceeds the model's length limit. Shorten it and try again.")
+    if status:
+        return service
+    if _NETWORK.search(details):
+        return ai.network_error()
     return L("AI 出错了，没有回答", "The AI ran into an error and did not answer")

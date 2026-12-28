@@ -3,44 +3,37 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>StatSide · AI assistant for the SPSS Syntax Editor</title>
-  <meta name="description" content="Ask questions in English or Chinese, run statistics in local SPSS, check syntax and test rows, and export a Word report. Offline templates and optional AI on Windows.">
-  <link rel="canonical" href="https://wise-zhi.github.io/StatSide/">
-  <link rel="alternate" hreflang="en" href="https://wise-zhi.github.io/StatSide/">
-  <link rel="alternate" hreflang="zh-CN" href="https://wise-zhi.github.io/StatSide/zh.html">
-  <link rel="alternate" hreflang="x-default" href="https://wise-zhi.github.io/StatSide/">
+  <title>StatSide · AI assistant for SPSS · Unreleased candidate</title>
+  <meta name="description" content="Unreleased StatSide candidate. AI chat requires an online model and a valid API key. SPSS computes statistics locally. Check the output behind your Word report.">
+  <link rel="alternate" hreflang="en" href="index.html">
+  <link rel="alternate" hreflang="zh-CN" href="zh.html">
+  <link rel="alternate" hreflang="x-default" href="index.html">
   <link rel="stylesheet" href="site.css">
+  <style>
+    @media (max-width: 22rem) {
+      .source pre code { font-size: .75rem; }
+    }
+  </style>
   <meta name="theme-color" content="#004b42">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="StatSide · AI assistant for the SPSS Syntax Editor">
-  <meta property="og:description" content="Ask questions in English or Chinese, run statistics in local SPSS, check syntax and test rows, and export a Word report. Offline templates and optional AI on Windows.">
-  <meta property="og:url" content="https://wise-zhi.github.io/StatSide/">
-  <meta property="og:image" content="https://wise-zhi.github.io/StatSide/editor-en.png">
-  <meta property="og:image:alt" content="English question and Welch test result in the SPSS 27 Syntax Editor">
+  <meta property="og:title" content="StatSide · AI assistant for SPSS · Unreleased candidate">
+  <meta property="og:description" content="Unreleased StatSide candidate. AI chat requires an online model and a valid API key. SPSS computes statistics locally. Check the output behind your Word report.">
   <meta property="og:locale" content="en_US">
   <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "StatSide",
-  "url": "https://wise-zhi.github.io/StatSide/",
-  "description": "Ask questions in English or Chinese, run statistics in local SPSS, check syntax and test rows, and export a Word report. Offline templates and optional AI on Windows.",
+  "description": "Unreleased StatSide candidate. AI chat requires an online model and a valid API key. SPSS computes statistics locally. Check the output behind your Word report.",
   "applicationCategory": "EducationalApplication",
   "applicationSubCategory": "Statistical analysis",
   "operatingSystem": "Windows x64",
-  "softwareVersion": "0.1.2",
-  "softwareRequirements": "IBM SPSS Statistics with Python 3 components, uv, Python 3.12",
+  "softwareRequirements": "Licensed IBM SPSS Statistics with Python 3 components, uv, Python 3.12, an online model and a valid API key",
   "inLanguage": [
     "en",
     "zh-CN"
   ],
-  "downloadUrl": "https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.1.2.zip",
-  "releaseNotes": "https://github.com/Wise-Zhi/StatSide/blob/main/CHANGELOG.md",
-  "screenshot": [
-    "https://wise-zhi.github.io/StatSide/editor-en.png",
-    "https://wise-zhi.github.io/StatSide/editor-check-en.png"
-  ],
-  "sameAs": "https://github.com/Wise-Zhi/StatSide"
+  "screenshot": ["editor-en.png", "editor-check-en.png"]
 }
   </script>
 </head>
@@ -48,27 +41,27 @@
   <a class="skip sr" href="#main">Skip to content</a>
   <header>
     <nav class="wrap" aria-label="Main navigation">
-      <a class="brand" href="./"><span class="mark" aria-hidden="true">&gt;_</span>StatSide</a>
+      <a class="brand" href="index.html"><span class="mark" aria-hidden="true">&gt;_</span>StatSide</a>
       <div class="links">
         <a class="wide" href="#example">Example</a>
-        <a class="wide" href="#install">Install</a>
+        <a class="wide" href="#install">Source setup</a>
         <a class="wide" href="#faq">FAQ</a>
         <a class="lang" lang="zh-CN" hreflang="zh-CN" href="zh.html">中文</a>
-        <a aria-label="View on GitHub" href="https://github.com/Wise-Zhi/StatSide">GitHub <span aria-hidden="true">↗</span></a>
+        <a href="https://github.com/Wise-Zhi/StatSide/issues">GitHub Issues <span aria-hidden="true">↗</span></a>
       </div>
     </nav>
   </header>
   <main id="main">
     <section class="wrap hero" aria-labelledby="title">
       <div>
-        <p class="eyebrow">v0.1.2 · Windows x64</p>
+        <p class="eyebrow">Unreleased · Windows x64</p>
         <h1 id="title">From a question to a report, <span>inside SPSS.</span></h1>
-        <p class="lede">StatSide is a bilingual AI assistant for the SPSS Syntax Editor. Ask about the active data, run the analysis in SPSS, and check the output behind your Word report.</p>
+        <p class="lede">Ask in English or Chinese in the SPSS Syntax Editor. An online model interprets your question. SPSS computes the statistics on your computer so you can check the numbers in your Word report.</p>
         <div class="actions">
-          <a class="download" href="#install">Install in SPSS<span aria-hidden="true">↓</span></a>
-          <a href="https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.1.2.zip">Source ZIP</a>
+          <a class="download" href="#install">Run from source<span aria-hidden="true">↓</span></a>
+          <a href="#example">See example</a>
         </div>
-        <p class="note">Source preview. Requires licensed SPSS with Python 3. Tested on SPSS 27. Common analyses work without a model key.</p>
+        <p class="note">AI chat requires an online model and a valid API key. Statistical analysis requires licensed SPSS with Python 3 components.</p>
       </div>
       <fieldset class="showcase">
         <legend class="sr">Choose a screenshot</legend>
@@ -77,15 +70,15 @@
         <input class="sr" type="radio" name="view" id="terminal"><label for="terminal">Terminal</label>
         <figure class="editor">
           <a class="frame" href="editor-en.png"><img src="editor-en.png" alt="English question and Welch result in the SPSS 27 Syntax Editor" width="748" height="418"></a>
-          <figcaption>Live SPSS 27 Syntax Editor with synthetic data and offline templates. <a href="editor-en-full.png">Full window</a> · <a href="editor-syntax-en.png">Submitted syntax</a></figcaption>
+          <figcaption>Earlier SPSS 27 session with synthetic data. <a href="editor-en-full.png">Full window</a> · <a href="editor-syntax-en.png">Submitted syntax</a></figcaption>
         </figure>
         <figure class="check">
           <a class="frame" href="editor-check-en.png"><img src="editor-check-en.png" alt="The Syntax Editor shows the Welch row, group sizes and subtraction order" width="748" height="418" loading="lazy"></a>
-          <figcaption>The /check reply identifies the second row and Female minus Male. Confirm both in the original Viewer.</figcaption>
+          <figcaption>In this earlier example, /check shows the second row and Female minus Male. Confirm both in the original Viewer.</figcaption>
         </figure>
         <figure class="terminal">
           <a class="frame" href="terminal-en.png"><img src="terminal-en.png" alt="English request for Welch's t test and result in the StatSide terminal" width="1390" height="462" loading="lazy"></a>
-          <figcaption>The optional terminal showing the same question and result with no model connected. Select the image for full size.</figcaption>
+          <figcaption>Terminal replay of the earlier example. Both chat views now require an online model.</figcaption>
         </figure>
       </fieldset>
     </section>
@@ -110,39 +103,30 @@
             </tbody>
           </table>
           <p class="note">Type <code>/check</code> for the row and group order, <code>show the syntax</code> to inspect the commands, and <code>write the report</code> to export a Word file.</p>
-          <p><a href="https://github.com/Wise-Zhi/StatSide/blob/main/tests/test_contrasts.py">Inspect the test cases</a> · <a href="editor-check-en.png">See the English check screen</a></p>
-          <p><a href="https://github.com/Wise-Zhi/StatSide/blob/main/sample/welch-en.docx">English Word report</a> · <a href="https://github.com/Wise-Zhi/StatSide/blob/main/tests/test_walkthrough.py">Bilingual replay test</a></p>
+          <p><a href="evidence.md">Verification steps and limits</a> · <a href="editor-check-en.png">See the English check screen</a></p>
+          <p><a href="https://github.com/Wise-Zhi/StatSide/blob/main/sample/welch-en.docx">English Word report</a> · <a href="sample-checks.md">Compare sample counts</a></p>
         </div>
       </section>
     </div>
     <div class="wrap">
       <section id="install" class="section two" aria-labelledby="set">
         <div>
-          <p class="eyebrow">Setup</p>
-          <h2 id="set">Install inside SPSS.</h2>
-          <p class="intro">Open a blank Syntax Editor. Copy the entire block, select it and press <kbd>Ctrl+R</kbd>. No manual ZIP or PowerShell step.</p>
-          <p class="note">The first run downloads the checked installer, source and a private Python environment. Allow several minutes. A different registration is left alone.</p>
-          <p><a href="https://github.com/Wise-Zhi/StatSide/blob/main/docs/installation.md">What downloads and how to uninstall</a> · <a href="https://github.com/Wise-Zhi/StatSide/blob/main/README.md#from-source">Manual setup</a></p>
+          <p class="eyebrow">Source setup</p>
+          <h2 id="set">Run from source.</h2>
+          <p class="intro">This candidate has not been released on GitHub. Run these commands only if you already have its source. The v0.1.2 installer is for the earlier release.</p>
+          <p class="note">Open SPSS once, then exit. With uv installed, open PowerShell in the candidate project folder. These commands prepare dependencies, run a local self-test without a key and register the SPSS command for your user account. Registration stops on a conflict.</p>
+          <p><a href="installation.md">Existing registrations and removal</a></p>
         </div>
         <div>
           <div class="source">
-            <div class="copy-bar"><span>SPSS · Windows x64</span><button type="button" hidden id="copy" aria-live="polite">Copy code</button></div>
-            <pre><code id="snippet">BEGIN PROGRAM Python3.
-import hashlib, urllib.request
-url = "https://raw.githubusercontent.com/Wise-Zhi/StatSide/v0.1.2/docs/install-0.1.2.py"
-pin = "74e5a65b6a64b4d738c2db3b2de70d4b6f9b4dc5d70224610673e54492f8dc45"
-with urllib.request.urlopen(url, timeout=60) as response:
-    code = response.read(65537)
-if hashlib.sha256(code).hexdigest() != pin:
-    raise RuntimeError("StatSide download could not be verified")
-setup = {"__name__": "statside_setup"}
-exec(compile(code, "StatSide setup", "exec"), setup)
-setup["main"]("install")
-END PROGRAM.</code></pre>
+            <div class="copy-bar"><span>PowerShell</span><button type="button" hidden id="copy" aria-live="polite">Copy commands</button></div>
+            <pre><code id="snippet">uv sync --locked --python 3.12
+uv run --locked statside --self-test
+uv run --locked statside --register</code></pre>
           </div>
           <ol>
-            <li>After registration, open your practice data. Run <code>STATSIDE.</code> on its own line, including the period.</li>
-            <li>Choose <strong>1</strong> for the Syntax Editor or <strong>2</strong> for the terminal. Choose <strong>Skip</strong> to work offline.</li>
+            <li>After registration, open the practice data in SPSS. Select only <code>STATSIDE.</code> in a blank syntax window and press <kbd>Ctrl+R</kbd>.</li>
+            <li>Choose <strong>1</strong> for the editor or <strong>2</strong> for the terminal. Select an online provider, enter your API key in setup and confirm the model. If you used an earlier version without a key, configure it with <code>/model</code>.</li>
             <li>Confirm scoring and case selection. Never run the chat transcript as syntax.</li>
           </ol>
         </div>
@@ -155,17 +139,18 @@ END PROGRAM.</code></pre>
         </div>
         <div>
           <details open>
-            <summary>Can I ask SPSS questions without an API key?</summary>
-            <p>Yes. Skip model setup and use local rules for common questions. Templates cover descriptive statistics, reliability, correlations, independent and paired t tests, one-way ANOVA, chi-square tests and linear regression. SPSS still runs the procedures. Initial dependency installation may require internet access.</p>
+            <summary>What if I have no API key or the model is unavailable?</summary>
+            <p>AI chat requires a working online model. Analysis pauses if setup is incomplete, the key is missing or invalid, the quota runs out or a service or network error occurs. StatSide never switches to local rules. Check <code>/model</code> and your provider quota before retrying.</p>
+            <p>For a connection failure you’ll see “Network error. This analysis did not finish. Check your connection and try again.”</p>
           </details>
           <details>
             <summary>How do I check a subgroup analysis?</summary>
             <p>Work on a separate copy containing only the intended cases. Earlier previews could miss a restriction such as “women only”. Check old reports before reuse. When StatSide detects an unresolved restriction, it pauses. Compare counts with the original table using <code>/check</code>. Equal counts alone cannot establish case identity.</p>
-            <p><a href="https://github.com/Wise-Zhi/StatSide/blob/main/docs/sample-checks.md">See the SPSS tables and limitations</a> · <a href="editor-blocked-en.png">See a blocked request</a></p>
+            <p><a href="sample-checks.md">See the SPSS tables and limitations</a> · <a href="editor-blocked-en.png">See a blocked request</a></p>
           </details>
           <details>
             <summary>Can I use a model such as DeepSeek, OpenAI, Claude or Gemini?</summary>
-            <p>Use <code>/model</code> to configure a supported provider or a compatible local endpoint. A model can interpret broader questions, suggest syntax for review and explain results. Availability and fees depend on the provider and your API access. Check commands and interpretations before relying on them.</p>
+            <p>Yes. Choose an online provider and model with <code>/model</code>. Availability and fees depend on your account. The model can suggest methods, draft syntax and explain results. Review the commands and check interpretations against the SPSS output.</p>
           </details>
           <details>
             <summary>How is this different from IBM AI Output Assistant?</summary>
@@ -173,11 +158,11 @@ END PROGRAM.</code></pre>
           </details>
           <details>
             <summary>What can leave my computer?</summary>
-            <p>Cloud requests may include questions, labels, categories, file names in the same folder, statistical output, approved document contents and text from reports the assistant created. Use de-identified copies in a separate folder. A replication ZIP includes the analysis data. Check it before sharing. <a href="https://github.com/Wise-Zhi/StatSide/blob/main/README.md#privacy-and-interpretation">Read the privacy notes</a>.</p>
+            <p>Provider requests may include questions, context, labels, categories, nearby file names, statistical output, approved document contents and text from reports the assistant created. Automatic scale naming may incur charges when you open data. Use de-identified copies in a separate folder. Enter keys only in setup. Inspect replication ZIPs before sharing because they include data.</p>
           </details>
           <details>
             <summary>What has been verified?</summary>
-            <p>Live checks focused on SPSS 27 on Windows. The <a href="https://github.com/Wise-Zhi/StatSide/blob/main/validation/README.md">replication checks</a> compare recorded tables with calculations from synthetic data. The checks cover selected cases and cannot establish accuracy on new questions. For failures, share a minimal synthetic example in <a href="https://github.com/Wise-Zhi/StatSide/issues">GitHub Issues</a>.</p>
+            <p>Earlier live checks focused on SPSS 27 on Windows. <a href="evidence.md">Local verification scripts</a> use synthetic data and recorded tables without calling a model. Replay cannot establish live model quality, accuracy on new questions or correct case selection. Report failures with a synthetic example in <a href="https://github.com/Wise-Zhi/StatSide/issues">GitHub Issues</a>.</p>
           </details>
         </div>
       </section>
@@ -185,11 +170,11 @@ END PROGRAM.</code></pre>
   </main>
   <footer>
     <div class="wrap foot">
-      <div><strong>StatSide</strong> · An independent project with no IBM affiliation.<br>Source preview · No project-wide license specified.</div>
+      <div><strong>StatSide</strong> · An independent project with no IBM affiliation.<br>Unreleased candidate · No project-wide license specified.</div>
       <div class="links">
-        <a href="https://github.com/Wise-Zhi/StatSide/blob/main/README.md">User guide</a>
+        <a href="#install">Source setup</a>
         <a href="https://github.com/Wise-Zhi/StatSide/blob/main/src/statside/sample/en/practice_data.sav">Practice data</a>
-        <a href="https://github.com/Wise-Zhi/StatSide/blob/main/CHANGELOG.md">Release notes</a>
+        <a href="#faq">FAQ</a>
       </div>
     </div>
   </footer>

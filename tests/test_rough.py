@@ -50,7 +50,7 @@ def test_a_surprise_does_not_close_the_assistant(me, monkeypatch):  # noqa: F811
     assert "▌ 你  /help" in ask(d, f, "/help")
 
 
-def test_without_the_harness_it_falls_back(me, monkeypatch):  # noqa: F811
+def test_without_the_harness_it_stops(me, monkeypatch):  # noqa: F811
     d, f = me
     monkeypatch.setenv("STATSIDE_API_KEY", "x")
 
@@ -60,7 +60,8 @@ def test_without_the_harness_it_falls_back(me, monkeypatch):  # noqa: F811
     d.brain = desk.Brain(d.home)
     f.outputs = ["sav_ttest"]
     out = ask(d, f, "男生和女生的焦虑有没有差别")
-    assert "t(321)" in out and "简单模式" in out
+    assert "AI 组件没有装好" in out and "t(321)" not in out and "简单模式" not in out
+    assert not f.ran and not d.s.plans and d.s.analysis_hold
 
 
 def test_waits_while_a_dialog_is_open(monkeypatch):
@@ -134,16 +135,20 @@ def test_the_ai_may_not_turn_a_result_around(said, sig, left):
 
 
 def test_says_how_to_add_a_key(me):  # noqa: F811
-    assert "/model" in me[1].text
+    d, f = me
+    d.s.config = ai.Config()
+    assert "/model" in ask(d, f, "男生和女生的焦虑有没有差别") and not f.ran
 
 
-def test_plan_shows_each_answer_as_it_comes(me):  # noqa: F811
+def test_plan_shows_progress_before_releasing_the_answers(me):  # noqa: F811
     d, f = me
     t = {"method": "ttest", "group": "gender", "targets": [d.setup["scales"][0]["id"]]}
     d.agreed = [{"question": "假设一", "why": "", "steps": [t]}, {"question": "假设二", "why": "", "steps": [t]}]
     f.outputs = ["sav_ttest", "sav_ttest"]
     ask(d, f, desk.GO[0])
-    assert any("2/2" in x and "● AI  假设一" in x and "● AI  假设二" not in x for x in f.seen)
+    progress = [x for x in f.seen if "2/2" in x]
+    assert progress and all("t(321)" not in x and ".155" not in x for x in progress)
+    assert "● StatSide  假设一" in f.text and "● StatSide  假设二" in f.text and f.text.count("t(321)") == 2
 
 
 def test_paste_with_several_paragraphs(me):  # noqa: F811
@@ -154,7 +159,7 @@ def test_paste_with_several_paragraphs(me):  # noqa: F811
     assert "以往研究" in d.chat["background"] and "假设三" in d.chat["background"]
 
 
-def test_numbers_show_before_the_explanation(me):  # noqa: F811
+def test_numbers_wait_for_the_complete_explanation(me):  # noqa: F811
     d, f = me
     d.brain = FakeAgent(d)
     f.outputs = ["sav_ttest"]
@@ -166,13 +171,13 @@ def test_numbers_show_before_the_explanation(me):  # noqa: F811
         return "男生和女生有显著差别。写的时候照抄就行。"
     d.brain.script = [script]
     out = ask(d, f, "男生和女生的焦虑有没有差别")
-    assert "t(321)" in seen[0] and "正在整理结果" in seen[0]
+    assert "t(321)" not in seen[0] and "正在整理结果" in seen[0]
     assert "有显著差别" not in out and "说反了" in out and "照抄就行" in out and out.count("t(321)") == 1
 
 
 def test_typing_on_the_line_goes_back_into_the_box(me):  # noqa: F811
     d, f = me
-    for spot in ("─" * 9, desk.HINT.strip(), "● AI  焦虑问卷.sav"):  # Click the divider, instructions or earlier messages, then type.
+    for spot in ("─" * 9, desk.HINT.strip(), "● StatSide  焦虑问卷.sav"):  # Click the divider, instructions or earlier messages, then type.
         clean, i = f.text, f.text.rindex(spot) + 4
         f.text = f.text[:i] + "详细" + f.text[i:]
         d.tick(), d.tick()
@@ -222,7 +227,7 @@ def test_fast_typing_is_never_redrawn(me):  # noqa: F811
         assert len(f.seen) == n
     f.text = f.text.replace("\n> /new", "\n> /new\n")
     d.tick()
-    assert "▌ 你  /new" in f.seen[n] and "● AI  新聊天。" in f.text
+    assert "▌ 你  /new" in f.seen[n] and "● StatSide  新聊天。" in f.text
 
 
 def test_our_own_columns_do_not_count_as_a_change(me, monkeypatch, tmp_path):  # noqa: F811

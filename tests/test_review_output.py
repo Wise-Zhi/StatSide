@@ -56,12 +56,13 @@ def test_check_reports_problems_and_never_implies_a_new_run(me):
     assert "重跑" not in latest(d) and len(f.ran) == 1
 
 
-def test_check_terminal_english_and_blank(tmp_path, my_files):
+def test_check_terminal_english_and_blank(tmp_path, my_files, scripted_model):
     old = lang.now
     try:
         lang.use("en")
         f = Spss(SAV)
         d = desk.Desk(f, tmp_path / "store.json", ai.Config(), NoWindow())
+        scripted_model(d.s, lambda: d.setup)
         d.terminal = FakeTerminal
         d.start("terminal")
         d.tick()

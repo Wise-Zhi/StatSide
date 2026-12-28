@@ -106,10 +106,12 @@ def test_relay_credentials_do_not_follow_redirects(exchange, monkeypatch, target
 
 
 @pytest.mark.parametrize("base", ["http://localhost:11434", "http://127.0.0.1:8080", "http://[::1]:9000"])
-def test_local_model_needs_no_key(exchange, base):
+@pytest.mark.parametrize("key", ["", "secret"])
+def test_local_endpoint_is_not_a_chat_provider(exchange, base, key):
     seen, _ = exchange
-    assert connect.ask_models(connect.House("openai-completions", base, "m", "")) == ["chat"]
-    assert seen[0][0] == base + "/models" and "authorization" not in seen[0][1]
+    with pytest.raises(ai.AIError):
+        connect.ask_models(connect.House("openai-completions", base, "m", key))
+    assert not seen and not ai.Config(key, base).ready
 
 
 @pytest.mark.parametrize("url", [

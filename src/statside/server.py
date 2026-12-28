@@ -7,7 +7,7 @@ import re
 import secrets
 import threading
 import zlib
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from copy import deepcopy
 from dataclasses import replace
 from hashlib import sha256
@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-from . import ai, clean, free, plan, report, results, sample_audit, scope, spss
+from . import ai, clean, connect, free, plan, report, results, sample_audit, scope, spss
 from .data import DataError, Dataset, drop_derived, load, to_sav_bytes
 from .lang import L
 from .local_http import content_length, discard
@@ -25,6 +25,22 @@ from .recognize import recognize
 STATIC = Path(__file__).parent / "static"
 SAMPLE = Path(__file__).parent / "sample" / "zh" / "练习数据.sav"
 MAX_UPLOAD = 100 * 1024 * 1024
+
+
+def _model_error(error: Exception, key: str) -> ai.AIError:
+    """Preserve safe provider guidance without exposing credentials or raw transport errors."""
+    if isinstance(error, ai.PROVIDER_IO_ERRORS):
+        return ai.AIError(ai.network_error())
+    if isinstance(error, ai.AIError):
+        message = str(error)
+        if message == ai.network_error() or key.strip() not in message:
+            return ai.AIError(message)
+    return ai.AIError(L("在线模型未完成本次分析。请检查模型设置后重试。",
+                        "The online model did not finish this analysis. Check the model settings and try again."))
+
+
+def _expired_plan() -> DataError:
+    return DataError(L("此分析计划已失效，请重新提问。", "This analysis plan has expired. Please ask again."))
 
 
 def _rules(setup: dict) -> str:
@@ -133,7 +149,8 @@ def _complete(old: dict, new: dict) -> bool:
 class Session:
     def __init__(self, config: ai.Config | None = None, store: Path | None = None, runner=None):
         self.runner = runner or (lambda syntax, link: spss.run(syntax, link))
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
+        self._revision = 0  # Browser requests belong to one chat, dataset and provider selection.
         self.config = config or ai.Config()
         self.memory = Memory(store)  # Skip recording if no path was supplied.
         self.ds: Dataset | None = None
@@ -148,6 +165,15 @@ class Session:
         self.content = b""  # Data file as opened, for the reproducibility package
         self.first: dict[str, str] = {}  # Rules in effect when results first appeared for each dataset. Retain them across reloads.
 
+    def new_chat(self) -> None:
+        """Retire all plans and results. Keep the dataset, settings and original scoring baseline."""
+        with self.lock:
+            self._revision += 1
+            self.plans, self.done = {}, {}
+            self.analysis_hold = False
+            self.sample_pending = False
+            self.unreadable = False
+
     def open(self, name: str, content: bytes, link: dict | None = None) -> dict:
         ds = load(name, content)
         if link:
@@ -155,10 +181,8 @@ class Session:
         profile = recognize(ds) | {"linked": bool(link)}
         profile["saved"] = self.memory.recall(ds, profile["missing_codes"])
         with self.lock:
-            self.ds, self.profile, self.link, self.plans, self.done, self.content = ds, profile, link, {}, {}, content
-            self.analysis_hold = False
-            self.sample_pending = False
-            self.unreadable = False
+            self.ds, self.profile, self.link, self.content = ds, profile, link, content
+            self.new_chat()
         return profile
 
     def hold_analysis(self, sample=False) -> None:
@@ -167,7 +191,7 @@ class Session:
             self.analysis_hold = True
             self.unreadable = False
             self.sample_pending |= sample
-            self.plans.clear()
+            self.plans = {}  # Also invalidate in-flight replies that captured the previous plan set.
 
     def sample_issue(self, request: str) -> str:
         """Only the user's own explicit decision can resolve a previous sample restriction."""
@@ -191,10 +215,12 @@ class Session:
         if self.sample_pending:
             return L("这次筛选请求没有可用结果。未完成筛选，请勿沿用上一题的数字。",
                      "No result is available for this filter request. The filter was not applied. Do not reuse earlier results.")
-        return L("这次请求没有可用结果，不能沿用上次的数字。请明确样本和分析方法后再分析。",
-                 "No result is available for this request. Do not reuse previous numbers. Specify the sample and method and run again.")
+        return L("这次请求没有可用结果，不能沿用上次的数字。请解决前面的问题后重新提问。",
+                 "No result is available for this request. Do not reuse previous numbers. Resolve the issue above and try again.")
 
     def review_issue(self, record: dict) -> str:
+        if issue := self.hold_message():
+            return issue
         for key in ("request", "question"):
             if issue := scope.issue(record.get(key) or "", self.profile or {}, record["setup"]):
                 return issue
@@ -223,22 +249,76 @@ class Session:
         profile["others"] = [{"name": x["name"], "title": title(x)} for x in info["open"] if x["variables"] and x["name"] != me["name"]]
         return profile
 
-    def run(self, d: dict) -> dict:
-        """Run only syntax generated by this application. The page cannot submit syntax."""
-        saved = self.plans.get(str(d.get("id")))
+    def _runnable(self, plan_id: str) -> dict:
+        saved = self.plans.get(plan_id)
         if not saved:
-            raise DataError(L("数据已经换过了，请重新提问。", "The data has changed. Please ask again."))
+            raise _expired_plan()
         if not self.link:
             raise DataError(L("这份数据不是从 SPSS 里读取的，不能一键运行。", "This data was not read from SPSS, so it cannot be run directly."))
-        recovering = self.analysis_hold
-        self.analysis_hold = True
-        self.unreadable = False
-        self.trial(saved)
+        return saved
+
+    def _sidebar_run(self, d: dict) -> dict:
+        """Check inference once per manual click, before any SPSS work, including trial syntax."""
+        plan_id = str(d.get("id"))
+        with self.lock:
+            saved = self._runnable(plan_id)
+            if d["revision"] != self._revision or ("setup" in d and _rules(d["setup"]) != saved["rules"]):
+                raise _expired_plan()
+            cfg = self.config
+            if not cfg.ready:
+                self.hold_analysis()
+                raise ai.AIError(ai.model_required())
+            provider = connect.House("openai-completions", cfg.base_url, cfg.model, cfg.api_key)
+            plans, ds, link, original_link = self.plans, self.ds, self.link, self.link.copy()
+            original_plan, previous = deepcopy(saved), self.done.get(plan_id)
+
+        def verify() -> None:
+            # Leave a newer chat, replacement plan or more recent result untouched.
+            if (self._revision != d["revision"] or self.plans is not plans
+                    or plans.get(plan_id) is not saved or self.done.get(plan_id) is not previous):
+                raise _expired_plan() from None
+            if (saved != original_plan or self.ds is not ds or self.link is not link or link != original_link
+                    or self.config is not cfg or (cfg.base_url, cfg.model, cfg.api_key) != (provider.url, provider.model, provider.key)):
+                self.hold_analysis()
+                raise _expired_plan() from None
+
+        try:
+            connect.require_inference(provider)
+        except Exception as error:
+            with self.lock:
+                verify()
+                self.hold_analysis()
+            raise _model_error(error, provider.key) from None
+        return self._execute(d, verify)
+
+    def run(self, d: dict) -> dict:
+        """Execute an explicit plan from a caller that manages its own model connection."""
+        return self._execute(d)
+
+    def _execute(self, d: dict, verify: Callable[[], None] | None = None) -> dict:
+        """Run only syntax generated by this application. The page cannot submit syntax."""
+        plan_id = str(d.get("id"))
+        with self.lock:
+            if verify is not None:
+                verify()
+            saved = self._runnable(plan_id)
+            recovering = self.analysis_hold
+            self.analysis_hold = True
+            self.unreadable = False
+
+        def submit(syntax: str, *, hidden=False) -> bytes:
+            with self.lock:
+                if self.plans.get(plan_id) is not saved:
+                    raise _expired_plan()
+                command, link = self._named(syntax), self.link
+            return self._quietly(command, link) if hidden else self.runner(command, link)
+
+        self._trial(saved, lambda syntax: submit(syntax, hidden=True))
         oms, digest = [], []  # Keep these only in completed records in done. Exclude them from plans, API responses, and reports.
 
         def capture():
             for syntax, specs in saved["batches"]:
-                xml = self.runner(self._named(syntax), self.link)
+                xml = submit(syntax)
                 oms.append(zlib.compress(xml))
                 digest.extend(results.digest(xml))
                 yield xml, specs
@@ -248,8 +328,8 @@ class Session:
         if saved["sample"] and _most_people(out["steps"]) > saved["sample"]["kept"]:
             raise DataError(L(f"剔除没有生效：应该只算 {saved['sample']['kept']} 份，SPSS 却用了更多。这次结果请不要用，重新读取数据再试。", f"The removal did not work: only {saved['sample']['kept']} responses should count, but SPSS used more. Please do not use this result; read the data again and retry."))
         with self.lock:
-            if self.plans.get(str(d["id"])) is not saved:
-                raise DataError(L("运行时数据换过了，请重新提问。", "The data changed while running. Please ask again."))
+            if self.plans.get(plan_id) is not saved:
+                raise _expired_plan()
             sample_audit.attach(self.ds, saved, out)
             if (recovering or self.done) and any(not x.get("free") and not x.get("table") for x in out["steps"]):
                 self.unreadable = True
@@ -258,7 +338,7 @@ class Session:
             for pid, previous in self.done.items():
                 # An explicit rerun by ID replaces its own result. A second plan
                 # must never add conflicting numbers to the same report.
-                if pid == str(d["id"]):
+                if pid == plan_id:
                     continue
                 if (saved["rules"] == previous["rules"] and saved["steps"] == previous["steps"]
                         and (saved.get("request") or saved["question"]) == (previous.get("request") or previous["question"])
@@ -270,16 +350,16 @@ class Session:
             for pid in repeated:
                 self.done.pop(pid)
             self.first.setdefault(self.ds.filename, saved["rules"])
-            replaced = self.done.pop(str(d["id"]), None)
+            replaced = self.done.pop(plan_id, None)
             record = {**saved, "result": out, "digest": digest, "_oms": tuple(oms), "_oms_checks": checks,
                       "_display_specs": saved["specs"]}
             if replaced and replaced["digest"] != digest:
                 record["updated"] = True
             record["_record_id"] = _record_id(record)
-            self.done[str(d["id"])] = record
+            self.done[plan_id] = record
             self.analysis_hold = False
             self.sample_pending = False
-        return deepcopy(out) | {"report": self._report_size(d.get("setup") or saved["setup"])}
+            return deepcopy(out) | {"report": self._report_size(d.get("setup") or saved["setup"])}
 
     def reword(self, setup: dict) -> bool:
         """After a language change, regenerate results for the current settings from the original output. Leave all results unchanged on any mismatch."""
@@ -317,19 +397,27 @@ class Session:
 
     def quietly(self, syntax: str) -> bytes:
         """Run once without adding output to the Viewer."""
-        link = {**self.link, "hidden": True}
+        return self._quietly(syntax, self.link)
+
+    def _quietly(self, syntax: str, target: dict) -> bytes:
+        link = {**target, "hidden": True}
         try:
             return self.runner(syntax, link)
         finally:
-            self.link.update({k: link[k] for k in ("cases", "variables")})
+            # An ongoing trial belongs to the original dataset even if a new one was opened.
+            target.update({k: link[k] for k in ("cases", "variables") if k in link})
 
     def trial(self, saved: dict) -> None:
         """Test AI-generated syntax silently first. Return SPSS errors verbatim to the AI for correction without cluttering the Viewer."""
+        self._trial(saved, lambda syntax: self.quietly(self._named(syntax)))
+
+    @staticmethod
+    def _trial(saved: dict, submit: Callable[[str], bytes]) -> None:
         for syntax, specs in saved["batches"]:
             if specs[0]["method"] != plan.FREE:
                 continue
             head = "" if syntax.startswith(saved["head"]) else saved["head"] + "\n"
-            got = results.free(self.quietly(self._named(head + syntax)))
+            got = results.free(submit(head + syntax))
             if got["errors"]:
                 raise plan.SpssSaid(L("SPSS 报错：", "SPSS reported an error: ") + " ".join(got["errors"])[:900])
             if not got["tables"] and not got["charts"] and not got["texts"] and not re.search(r"\b(?:GGRAPH|GRAPH|XGRAPH|IGRAPH|/PLOT)\b", specs[0]["syntax"], re.I):
@@ -357,6 +445,8 @@ class Session:
 
     def _included(self, setup: dict) -> list[dict]:
         """Include only analyses run with current settings to avoid mixing samples in one report."""
+        if self.analysis_hold:
+            return []
         return [r for r in list(self.done.values()) if r["rules"] == _rules(setup)]
 
     def _report_size(self, setup: dict) -> dict:
@@ -408,52 +498,90 @@ class Session:
         return self.status()
 
     def configure(self, d: dict) -> dict:
-        base = str(d.get("base_url") or ai.Config.base_url).strip()
-        key = str(d.get("api_key") or "").strip()
-        if not key and base == self.config.base_url:  # Do not reuse the old API key when switching providers.
-            key = self.config.api_key
-        new = ai.Config("" if d.get("clear") else key, base, str(d.get("model") or ai.Config.model).strip())
-        new.check()
-        self.config = new
+        with self.lock:
+            if d.get("clear"):
+                new = replace(self.config, api_key="")
+            else:
+                base = str(d.get("base_url", ai.Config.base_url) or "").strip()
+                model = str(d.get("model", ai.Config.model) or "").strip()
+                key = str(d.get("api_key") or "").strip()
+                if not key and base == self.config.base_url:  # Never carry a key across providers.
+                    key = self.config.api_key
+                new = ai.Config(key, base, model)
+                if key:
+                    new.check()
+                else:
+                    new.check_endpoint()  # An incomplete selection cannot be used for chat.
+            if new != self.config:
+                self.config = new
+                self._revision += 1
+                if self.plans or self.done or not new.ready:
+                    self.hold_analysis()
         return self.status()
 
     def sent(self, d: dict) -> dict:
         _, profile = self._need()
         return ai.describe(profile, d.get("setup", {}))
 
+    def _unavailable(self, plans: dict) -> dict:
+        if self.plans is plans:
+            self.hold_analysis()
+        return {"reply": ai.model_required(), "steps": [], "syntax": "", "by": "unavailable"}
+
     def ask(self, d: dict) -> dict:
-        ds, profile = self._need()
-        setup, question = d.get("setup", {}), str(d.get("question", "")).strip()
-        if not question:
-            raise DataError(L("请先写下想分析什么。", "Please write what you want to analyse first."))
-        plan.Context(ds, setup)  # Report invalid settings to the user before contacting the model.
-        if issue := scope.issue(question, profile, setup) or self.sample_issue(question):
-            self.hold_analysis(sample=True)
-            return {"reply": issue, "steps": [], "syntax": "", "by": "rule"}
-        question = question[:2000]
-        if ai.CHEATING.search(question):
-            self.hold_analysis()
-            return {"reply": ai.CHEATING_REPLY, "steps": [], "syntax": "", "by": "rule"}
-        if self.config.ready:
-            # The sidebar appends even locally refused turns to its history.
-            history, blocked = [], False
-            for turn in d.get("history", [])[-6:]:
-                if turn.get("role") != "assistant":
-                    blocked = bool(scope.issue(str(turn.get("content", "")), profile, setup))
-                if not blocked:
-                    history.append(turn)
-            out = ai.ask_model(self.config, question, ai.describe(profile, setup), history,
+        with self.lock:
+            if d.get("revision", self._revision) != self._revision:
+                raise DataError(L("对话已改变，请重新提问。", "The chat changed. Please ask again."))
+            cfg, plans = self.config, self.plans
+            if self.ds is None and not cfg.ready:
+                return self._unavailable(plans)
+            ds, profile = self._need()
+            setup, question = d.get("setup", {}), str(d.get("question", "")).strip()
+            if not question:
+                raise DataError(L("请先写下想分析什么。", "Please write what you want to analyse first."))
+            if issue := scope.issue(question, profile, setup) or self.sample_issue(question):
+                self.hold_analysis(sample=True)
+                return {"reply": issue, "steps": [], "syntax": "", "by": "rule"}
+            question = question[:2000]
+            if ai.CHEATING.search(question):
+                self.hold_analysis()
+                return {"reply": ai.CHEATING_REPLY, "steps": [], "syntax": "", "by": "rule"}
+            if not cfg.ready:
+                return self._unavailable(plans)
+            try:
+                plan.Context(ds, setup)  # Report invalid settings before contacting the model.
+            except (plan.PlanError, DataError):
+                self.hold_analysis()
+                raise
+        # The sidebar may include locally refused turns in its history.
+        history, blocked = [], False
+        for turn in d.get("history", [])[-6:]:
+            if turn.get("role") != "assistant":
+                blocked = bool(scope.issue(str(turn.get("content", "")), profile, setup))
+            if not blocked:
+                history.append(turn)
+        try:
+            out = ai.ask_model(cfg, question, ai.describe(profile, setup), history,
                                lambda steps: plan.build(ds, setup, steps, question))
-            by = "ai"
-        else:
-            out, by = ai.ask_offline(question, profile, setup), "offline"
-        if not out["steps"]:
-            self.hold_analysis()
-            return {"reply": out["reply"], "steps": [], "syntax": "", "by": by}
-        if by == "ai" and (issue := ai.plan_issue(question, out["steps"], profile, setup)):
-            self.hold_analysis()
-            return {"reply": issue, "steps": [], "syntax": "", "by": "rule"}
-        return {"reply": out["reply"], "by": by, **self.prepare(question, setup, out["steps"])}
+        except Exception as error:
+            with self.lock:
+                if self.config is cfg and self.plans is plans:
+                    self.hold_analysis()
+            raise _model_error(error, cfg.api_key) from None
+        # Do not publish a late plan after a data change, a hold or a key reset.
+        with self.lock:
+            if not self.config.ready:
+                return self._unavailable(plans)
+            if self.config is not cfg or self.plans is not plans:
+                raise DataError(L("数据、模型或分析状态已改变，请重新提问。",
+                                  "The data, model or analysis state changed. Please ask again."))
+            if not out["steps"]:
+                self.hold_analysis()
+                return {"reply": out["reply"], "steps": [], "syntax": "", "by": "ai"}
+            if issue := ai.plan_issue(question, out["steps"], profile, setup):
+                self.hold_analysis()
+                return {"reply": issue, "steps": [], "syntax": "", "by": "rule"}
+            return {"reply": out["reply"], "by": "ai", **self.prepare(question, setup, out["steps"])}
 
     def prepare(self, question: str, setup: dict, steps: list[dict], limit: int = plan.MAX_STEPS, *, request: str = "") -> dict:
         """Generate and store syntax for subsequent execution by ID only."""
@@ -508,16 +636,23 @@ def make_server(session: Session, port: int = 0) -> tuple[ThreadingHTTPServer, s
             port = self.server.server_address[1]
             return self.headers.get("Host") in {f"127.0.0.1:{port}", f"localhost:{port}"}
 
+        def _stale(self):
+            self._json(409, {"stale": True, "error": L("对话、数据或模型已改变。请刷新侧边栏后重试。",
+                                                      "The chat, data or model changed. Refresh the sidebar and try again.")})
+
         def do_GET(self):
             if not self._host_ok():
                 return self._json(403, {"error": "拒绝访问"})
             if self.path.split("?")[0] != "/":
                 return self._json(404, {"error": "没有这个页面"})
             html = (STATIC / "index.html").read_text(encoding="utf-8").replace("__TOKEN__", token)
+            html = html.replace("__CHAT__", str(session._revision))
+            html = html.replace("__LANG__", L("zh-CN", "en")).replace("__NETWORK_ERROR__", ai.network_error())
             csp = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"
             self._send(200, html.encode(), "text/html; charset=utf-8", {"Content-Security-Policy": csp})
 
         def do_POST(self):
+            revision = session._revision
             size = content_length(self.headers)
             key = self.headers.get("X-Token", "")
             if not self._host_ok() or not key.isascii() or not secrets.compare_digest(key, token):
@@ -531,22 +666,44 @@ def make_server(session: Session, port: int = 0) -> tuple[ThreadingHTTPServer, s
                 return self._json(413, {"error": "文件超过 100 MB。"})
             body = self.rfile.read(size)
             try:
-                if self.path == "/api/load":
-                    return self._json(200, session.open(unquote(self.headers.get("X-Filename", "")), body))
-                if self.path == "/api/sample":
-                    return self._json(200, session.open(SAMPLE.name, SAMPLE.read_bytes()))
+                data = {} if self.path == "/api/load" else json.loads(body or b"{}")
+                with session.lock:
+                    if revision != session._revision or self.headers.get("X-Chat", str(revision)) != str(revision):
+                        return self._stale()
+                    if self.path == "/api/new":
+                        session.new_chat()
+                        return self._json(200, {"revision": session._revision})
+                    if self.path == "/api/load":
+                        profile = session.open(unquote(self.headers.get("X-Filename", "")), body)
+                        return self._json(200, profile | {"revision": session._revision})
+                    if self.path == "/api/sample":
+                        profile = session.open(SAMPLE.name, SAMPLE.read_bytes())
+                        return self._json(200, profile | {"revision": session._revision})
+                    settings = {"/api/config": session.configure, "/api/from-spss": session.open_from_spss,
+                                "/api/remember": session.remember, "/api/forget": session.forget, "/api/dock": session.set_dock,
+                                "/api/status": lambda _: session.status()}
+                    if self.path in settings:
+                        result = settings[self.path](data)
+                        return self._json(200, result | {"revision": session._revision})
+                    plans = session.plans
+                # Keep the lock free during model requests, SPSS execution and document generation.
                 if self.path in {"/api/export", "/api/report"}:
-                    name, content = session.export() if self.path == "/api/export" else session.report(json.loads(body or b"{}"))
+                    name, content = session.export() if self.path == "/api/export" else session.report(data)
+                    if revision != session._revision or (self.path == "/api/report" and (plans is not session.plans or session.analysis_hold)):
+                        return self._stale()
                     return self._send(200, content, "application/octet-stream", {"X-Filename": quote(name)})
-                actions = {"/api/ask": session.ask, "/api/config": session.configure, "/api/sent": session.sent, "/api/dock": session.set_dock, "/api/run": session.run, "/api/audit": session.audit, "/api/remember": session.remember, "/api/forget": session.forget,
-                           "/api/from-spss": session.open_from_spss,
-                           "/api/status": lambda _: session.status()}
+                actions = {"/api/ask": session.ask, "/api/sent": session.sent, "/api/run": session._sidebar_run, "/api/audit": session.audit}
                 if self.path not in actions:
                     return self._json(404, {"error": "没有这个接口"})
-                self._json(200, actions[self.path](json.loads(body or b"{}")))
+                result = actions[self.path](data | {"revision": revision})
+                if revision != session._revision:
+                    return self._stale()
+                self._json(200, result)
             except spss.DataChanged as e:
                 self._json(400, {"error": str(e), "changed": True})
             except (DataError, plan.PlanError, ai.AIError, spss.SpssError) as e:
+                if revision != session._revision:
+                    return self._stale()
                 self._json(400, {"error": str(e)})
             except Exception as e:
                 self._json(500, {"error": f"程序出错了：{type(e).__name__}"})

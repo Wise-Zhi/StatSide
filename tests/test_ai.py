@@ -4,9 +4,11 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
+from replay import replay_plan
 from statside import ai
 from statside.server import Session, make_server
 
@@ -15,13 +17,15 @@ from statside.server import Session, make_server
     ("男生和女生的焦虑有差别吗？", "ttest"), ("不同年级的社会支持一样吗", "anova"), ("社会支持会影响焦虑吗", "regression"),
     ("焦虑和社会支持的关系", "correlation"), ("焦虑的信度怎么样", "reliability"), ("性别和年级有关系吗", "chisq"), ("描述一下样本", "descriptives"),
 ])
-def test_offline_questions(survey, q, method):
+def test_scripted_questions(survey, q, method, scripted_model):
+    scripted_model(survey[0])
     s, _, setup = survey
     r = s.ask({"question": q, "setup": setup})
     assert [x["method"] for x in r["steps"]] == [method] and r["syntax"]
 
 
-def test_offline_regression_direction(sav):
+def test_scripted_regression_direction(sav, scripted_model):
+    scripted_model(sav[0])
     s, _, setup = sav
     assert "/DEPENDENT S1_score" in s.ask({"question": "社会支持对焦虑的影响", "setup": setup})["syntax"]
     assert "/DEPENDENT S2_score" in s.ask({"question": "焦虑对社会支持的影响", "setup": setup})["syntax"]
@@ -38,14 +42,15 @@ def test_offline_regression_direction(sav):
     ("S2 可以预测 S1 吗", "regression", ["S2", "S1"]),
 ])
 @pytest.mark.parametrize("filename", ["sample/焦虑问卷_模拟.sav", "src/statside/sample/en/practice_data.sav"])
-def test_offline_questions_across_label_languages(question, method, keys, filename):
+def test_scripted_questions_across_label_languages(question, method, keys, filename, scripted_model):
     file = Path(__file__).parents[1] / filename
     session = Session()
+    scripted_model(session)
     profile = session.open(file.name, file.read_bytes())
     setup = {"scales": profile["scales"], "missing": profile["missing_codes"]}
     before = json.dumps([profile, setup], ensure_ascii=False)
     result = session.ask({"question": question, "setup": setup})
-    assert result["by"] == "offline" and result["syntax"]
+    assert result["by"] == "ai" and result["syntax"]
     step, = session.plans[result["id"]]["steps"]
     assert step["method"] == method
     if method == "regression":
@@ -57,13 +62,15 @@ def test_offline_questions_across_label_languages(question, method, keys, filena
     assert json.dumps([profile, setup], ensure_ascii=False) == before
 
 
-def test_offline_cross_language_group_order(survey):
+def test_scripted_cross_language_group_order(survey, scripted_model):
     s, p, setup = survey
-    step, = ai.ask_offline("Do men and women differ in anxiety?", p, setup)["steps"]
+    scripted_model(s, setup)
+    step, = replay_plan("Do men and women differ in anxiety?", p, setup)["steps"]
     assert step["group"] == p["variables"][1]["name"]
     assert step["targets"] == ["S1"]
     def commands(q):
         syntax = s.ask({"question": q, "setup": setup})["syntax"]
+        assert "T-TEST" in syntax
         return [line for line in syntax.splitlines() if not line.startswith("*")]
     assert commands("Do men and women differ in anxiety?") == commands("男生和女生的焦虑有差别吗")
 
@@ -71,21 +78,21 @@ def test_offline_cross_language_group_order(survey):
 def test_overlapping_translations_and_unknown_constructs(sav):
     _, p, setup = sav
     setup["scales"][0]["name"] = "考试焦虑"
-    assert not ai.ask_offline("Is anxiety related to social support?", p, setup)["steps"]
+    assert not replay_plan("Is anxiety related to social support?", p, setup)["steps"]
     setup["scales"][0]["name"] = "焦虑"
     setup["scales"][1]["name"] = "社交焦虑"
-    assert not ai.ask_offline("social anxiety", p, setup)["steps"]
-    assert not ai.ask_offline("社交焦虑", p, setup)["steps"]
-    assert not ai.ask_offline("social_support and anxiety_extra", p, setup)["steps"]
+    assert not replay_plan("social anxiety", p, setup)["steps"]
+    assert not replay_plan("社交焦虑", p, setup)["steps"]
+    assert not replay_plan("social_support and anxiety_extra", p, setup)["steps"]
 
 
 def test_ambiguous_bilingual_labels_need_an_explicit_key(sav):
     _, p, setup = sav
     setup["scales"][1]["name"] = "Anxiety"
     for q in ("焦虑和年龄的关系", "Reliability of anxiety", "不同年级的焦虑一样吗"):
-        reply = ai.ask_offline(q, p, setup)
+        reply = replay_plan(q, p, setup)
         assert not reply["steps"] and "S1" in reply["reply"] and "S2" in reply["reply"]
-    step, = ai.ask_offline("S2 与年龄相关吗", p, setup)["steps"]
+    step, = replay_plan("S2 与年龄相关吗", p, setup)["steps"]
     assert step == {"method": "correlation", "targets": ["S2", "age"]}
 
 
@@ -94,27 +101,27 @@ def test_bilingual_scale_names_supplied_by_the_user(sav):
     setup["scales"][0]["name"] = "远程协作（Remote collaboration）"
     setup["scales"][1]["name"] = "Team cohesion / 团队凝聚力"
     for q in ("Is remote collaboration related to team cohesion?", "远程协作和团队凝聚力相关吗"):
-        assert ai.ask_offline(q, p, setup)["steps"] == [{"method": "correlation", "targets": ["S1", "S2"]}]
+        assert replay_plan(q, p, setup)["steps"] == [{"method": "correlation", "targets": ["S1", "S2"]}]
 
 
 def test_unmatched_construct_does_not_expand_to_all_scales(sav):
     _, p, setup = sav
     for question in ("社交焦虑的信度", "Reliability of test anxiety", "描述睡眠质量"):
-        assert ai.ask_offline(question, p, setup)["steps"] == []
-    assert ai.ask_offline("所有量表的信度", p, setup)["steps"][0]["targets"] == ["S1", "S2"]
+        assert replay_plan(question, p, setup)["steps"] == []
+    assert replay_plan("所有量表的信度", p, setup)["steps"][0]["targets"] == ["S1", "S2"]
 
 
 def test_scale_id_and_raw_field_collision_is_not_silent(sav):
     _, p, setup = sav
     p["variables"].append(dict(p["variables"][3], name="S1", label="School year"))
-    assert not ai.ask_offline("S1 和 S2 有关系吗", p, setup)["steps"]
+    assert not replay_plan("S1 和 S2 有关系吗", p, setup)["steps"]
 
 
 @pytest.mark.parametrize("name", ["焦虑（Brief", "焦虑 / ", "焦虑（后测）", "Pain / Score"])
 def test_unpaired_label_does_not_create_a_new_alias(sav, name):
     _, p, setup = sav
     setup["scales"][0]["name"] = name
-    assert not ai.ask_offline("Are brief and score related to social support?", p, setup)["steps"]
+    assert not replay_plan("Are brief and score related to social support?", p, setup)["steps"]
 
 
 @pytest.mark.parametrize("q", ["帮我调到显著", "把结果做成显著的", "帮我编一些数据", "p-hacking 一下"])
@@ -176,11 +183,18 @@ BAD = json.dumps({"reply": "比较。", "steps": [{"method": "ttest", "group": "
 def ask(sav, replies, status=200):
     s, _, setup = sav
     m = FakeModel(replies, status)
-    s.configure({"api_key": "test-key", "base_url": m.url, "model": "m"})
+    def transport(request, timeout):
+        assert request.full_url == "https://testing.invalid/chat/completions"
+        test_request = urllib.request.Request(m.url + "/chat/completions", request.data, dict(request.header_items()))
+        return urllib.request.urlopen(test_request, timeout=timeout)
+
     try:
-        return m, s.ask({"question": "男女焦虑", "setup": setup})
+        s.configure({"api_key": "test-key", "base_url": "https://testing.invalid", "model": "m"})
+        with patch.object(ai, "model_urlopen", transport):
+            return m, s.ask({"question": "男女焦虑", "setup": setup})
     finally:
         m.server.shutdown()
+        m.server.server_close()
 
 
 def test_model_plan_is_used(sav):

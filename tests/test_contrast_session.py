@@ -19,13 +19,13 @@ BOTH = "重新比较男女焦虑，沿用上次的检验行和方向"
 
 
 @pytest.fixture
-def session(sav, tmp_path):
+def session(sav, tmp_path, scripted_model):
     s, _, setup = sav
     xml = (Path(__file__).with_name("spss27") / "sav_ttest.xml").read_bytes()
     s.link = {"name": "Demo"}
     s.runner = lambda *_: xml
     d = desk.Desk(None, tmp_path / "memory.json", ai.Config(), window=object())
-    d.s, d.setup, d.sure = s, setup, True
+    d.s, d.setup, d.sure = scripted_model(s, lambda: d.setup), setup, True
     d.key, d.data = ("sample.sav", "Demo"), {"path": "sample.sav", "name": "Demo"}
     d.stamp = "same-data"
     d.chat = chats.new(d.data["path"]) | {"stamp": d.stamp}

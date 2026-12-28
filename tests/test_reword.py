@@ -29,7 +29,7 @@ def local(monkeypatch):
     lang.use("zh")
     monkeypatch.setattr(spss, "run", forbidden)
     monkeypatch.setattr(ai, "ask_model", forbidden)
-    monkeypatch.setattr(ai, "ask_offline", forbidden)
+    monkeypatch.setattr(ai, "ask_offline", forbidden, raising=False)
     monkeypatch.setattr("socket.create_connection", forbidden)
     yield
     lang.use(previous)

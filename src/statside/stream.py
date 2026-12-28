@@ -1,7 +1,7 @@
 """Show AI responses as they arrive.
 
 Harness returns only complete responses, so route it through a local relay that forwards requests unchanged to the provider and reads the response stream in transit.
-The relay stores and modifies nothing, listens only locally, and includes a secret in the path.
+The relay retains no request or response content, listens only locally, and includes a secret in the path.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import secrets
 import threading
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
 
@@ -26,6 +27,8 @@ def words(line: bytes) -> str:
         return ""
     try:
         d = json.loads(line[5:])
+        if d.get("error") or d.get("type") == "error":
+            return ""
         if d.get("type") == "content_block_delta":
             return d["delta"].get("text") or ""
         if d.get("choices"):
@@ -37,15 +40,53 @@ def words(line: bytes) -> str:
     return ""
 
 
+@dataclass
+class Turn:
+    """Keep a confirmed disconnect until the user submits another turn."""
+    http_error: int = 0
+    disconnected: bool = False
+
+    def failed(self, error: Exception) -> None:
+        # Never retain an exception or its request details across the thread boundary.
+        if isinstance(error, ai.AIError) and str(error) != ai.network_error():
+            self.http_error = 400
+        else:
+            self.disconnected = True
+
+
 class Tap:
+    def begin(self) -> Turn:
+        # A late reader can only update its own turn.
+        self.turn = turn = Turn()
+        return turn
+
     def __init__(self, to: str, tell: Callable[[str], None]):
         """Pass all response text received so far to tell. Start each request with an empty buffer."""
+        tap = self
+        self.begin()
         secret, base = "/" + secrets.token_urlsafe(16), to.rstrip("/")
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *_): ...
 
+            def disconnected(self) -> None:
+                # Only the SDK sees this non-retryable response. A synthetic 502
+                # makes Harness retry six times and hides the original failure.
+                body = b'{"error":{"message":"STATSIDE_NETWORK_ERROR"}}'
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
             def pass_on(self) -> None:
+                try:
+                    self.forward()
+                except OSError:
+                    # The SDK can close its side of the relay when the user stops.
+                    self.close_connection = True
+
+            def forward(self) -> None:
                 size = content_length(self.headers)
                 if not self.path.startswith(secret + "/"):
                     discard(self, size)
@@ -53,29 +94,50 @@ class Tap:
                 if size is None or size > MAX_JSON:
                     discard(self, size)
                     return self.send_error(400 if size is None else 413)
+                turn = tap.turn
                 body = self.rfile.read(size)
+                if turn.disconnected:
+                    # A retry after response headers have already been sent stops here.
+                    return self.disconnected()
                 heads = {k: v for k, v in self.headers.items() if k.lower() not in SKIP} | {"Accept-Encoding": "identity"}
                 req = urllib.request.Request(base + self.path[len(secret):], body or None, heads, method=self.command)
                 try:
                     r = ai.model_urlopen(req, timeout=120)
                 except urllib.error.HTTPError as e:
                     r = e
-                except OSError:
-                    return self.send_error(502, "ECONNREFUSED")
+                except (*ai.PROVIDER_IO_ERRORS, ai.AIError) as error:
+                    turn.failed(error)
+                    return self.disconnected() if turn.disconnected else self.send_error(400)
                 with r:
+                    turn.http_error = r.status if r.status >= 400 else 0
                     self.send_response(r.status)
-                    for k, v in r.headers.items():
+                    for k, v in (r.headers or {}).items():
                         if k.lower() not in SKIP | {"content-encoding"}:
                             self.send_header(k, v)
                     self.send_header("Connection", "close")
                     self.end_headers()
-                    self.flow(r)
+                    self.flow(r, turn)
 
-            def flow(self, r) -> None:
+            def flow(self, r, turn: Turn) -> None:
                 said, rest = "", b""
-                while chunk := r.read1(65536):
+                while True:
+                    try:
+                        chunk = r.read1(65536)
+                    except (*ai.PROVIDER_IO_ERRORS, ai.AIError) as error:
+                        # Headers are already on the wire. Preserve any explicit HTTP error.
+                        if r.status < 400:
+                            turn.failed(error)
+                        return
+                    if not chunk:
+                        # HTTPResponse.read1 can return EOF with bytes still outstanding.
+                        remaining = getattr(r, "length", None)
+                        if r.status < 400 and isinstance(remaining, int) and remaining > 0:
+                            turn.disconnected = True
+                        return
                     self.wfile.write(chunk)
                     self.wfile.flush()
+                    if r.status >= 400 or turn is not tap.turn or turn.disconnected:
+                        continue
                     *lines, rest = (rest + chunk).split(b"\n")
                     new = "".join(map(words, lines))
                     if new:

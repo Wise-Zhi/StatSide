@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="__LANG__">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -96,7 +96,7 @@ footer{padding:0 12px 12px}
 .tool{border:0;background:none;min-height:28px;padding:0 6px;font-size:13px;color:var(--sub);min-width:0}
 .tool span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #data{flex:0 1 auto}
-#ai{margin-left:auto;flex:none}
+#ai{margin-left:auto;max-width:55%;overflow:hidden}
 #send{width:32px;padding:0;flex:none}
 
 #menu{position:fixed;inset:auto;margin:0;padding:4px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);box-shadow:0 4px 16px #0002;width:min(300px,calc(100vw - 24px))}
@@ -117,17 +117,15 @@ details{margin:12px 0}summary{cursor:pointer}
   <button class="icon" id="gear" aria-label="设置" title="设置" aria-expanded="false"></button>
 </header>
 <main id="main">
+  <p id="chatmsg" class="err" role="alert" hidden></p>
   <section id="settings" hidden>
-    <h1>连接 AI</h1>
-    <p class="sub">不连接也能用，但只听得懂几种常见问法。Key 只保存在内存里，关掉窗口就没了。</p>
+    <h1 data-en="Set up an online model">设置在线模型</h1>
+    <p class="sub" data-en="Chat requires an online model and an API key. The key stays in memory until the sidebar service exits. SPSS runs the calculations on this computer.">对话分析需要在线模型和 API Key。Key 只保存在内存中，退出侧边栏服务后清除。统计计算由本机 SPSS 完成。</p>
     <form id="cfg">
-      <label class="field">DeepSeek API Key<input id="key" type="password" autocomplete="off" spellcheck="false"></label>
-      <details><summary>用别的模型</summary>
-        <label class="field">接口地址<input id="base" spellcheck="false"></label>
-        <label class="field">模型名<input id="model" spellcheck="false"></label>
-        <p class="sub">支持 OpenAI 兼容接口。本机 Ollama 填 http://localhost:11434/v1。</p>
-      </details>
-      <div class="row"><button class="main">保存</button><button type="button" id="clear">清除 Key</button><button type="button" class="link" id="back">返回</button></div>
+      <label class="field"><span data-en="Provider URL (OpenAI-compatible HTTPS)">在线服务地址（兼容 OpenAI 的 HTTPS 接口）</span><input id="base" type="url" required spellcheck="false"></label>
+      <label class="field"><span data-en="Model name">模型名</span><input id="model" required spellcheck="false"></label>
+      <label class="field">API Key<input id="key" type="password" autocomplete="off" spellcheck="false" required></label>
+      <div class="row"><button class="main" data-en="Save">保存</button><button type="button" id="clear" data-en="Clear key">清除 Key</button><button type="button" class="link" id="back" data-en="Back">返回</button></div>
       <p id="cfgmsg" class="sub" role="status"></p>
     </form>
     <p id="mem" class="sub" hidden></p>
@@ -143,11 +141,11 @@ details{margin:12px 0}summary{cursor:pointer}
 <footer id="foot">
   <div id="switch" class="row sub" role="status" hidden></div>
   <form id="form">
-    <textarea id="q" rows="1" aria-label="想分析什么" placeholder="想分析什么？"></textarea>
+    <textarea id="q" rows="1" disabled aria-label="想分析什么"></textarea>
     <div class="row">
       <button type="button" class="tool" id="data" aria-haspopup="menu"></button>
       <button type="button" class="tool" id="ai" title="连接 AI"></button>
-      <button class="main" id="send" aria-label="发送" title="发送"></button>
+      <button class="main" id="send" disabled aria-label="发送" title="发送"></button>
     </div>
   </form>
 </footer>
@@ -156,7 +154,18 @@ details{margin:12px 0}summary{cursor:pointer}
 <input type="file" id="file" accept=".sav,.zsav,.xlsx,.csv" hidden>
 <script>
 const TOKEN="__TOKEN__", $=id=>document.getElementById(id);
+const L=(zh,en)=>document.documentElement.lang==="en"?en:zh;
+const connectLabel=L("设置在线模型","Set up an online model");
+const needModel=L("请先设置在线模型和 API Key。","Set up an online model and API key first.");
+if(document.documentElement.lang==="en"){
+  for(const e of document.querySelectorAll("[data-en]")) e.textContent=e.dataset.en;
+  for(const [id,label] of [["new","New chat"],["gear","Settings"],["q","What would you like to analyse?"],["send","Send"]]){
+    $(id).title=label; $(id).setAttribute("aria-label",label);
+  }
+}
 let profile=null, setup=null, confirmed=false, pending="", history=[], asked=new Set(), busy=false, state={}, applied=null, ran=false, size={count:0,skipped:0};
+let revision=Number("__CHAT__"), resetting=false, configuring=false;
+const current=stamp=>stamp===revision && !resetting && $("chatmsg").hidden;
 
 const PATHS={
   plus:"M8 3v10M3 8h10", gear:"M2 5h7M13 5h1M2 11h1M7 11h7M9 5a2 2 0 1 0 4 0a2 2 0 1 0-4 0M3 11a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
@@ -173,14 +182,26 @@ function h(tag, props={}, ...kids){
 }
 const btn=(label,onclick,cls="",ic)=>h("button",{type:"button",class:cls,onclick},ic?icon(ic):"",label);
 
+const connectionError=path=>["/api/ask","/api/run"].includes(path)?"__NETWORK_ERROR__":L("侧边栏的后台没有响应，请关掉重开。","The sidebar is not responding. Close and reopen it.");
 async function api(path, body, headers={}){
+  const stamp=revision;
   let r;
-  try{ r=await fetch(path,{method:"POST",headers:{"X-Token":TOKEN,...headers},body:body instanceof Blob?body:JSON.stringify(body??{})}); }
-  catch{ throw new Error("侧边栏的后台没有响应，请关掉重开。"); }
-  if(!r.ok){ const j=await r.json().catch(()=>({})); throw Object.assign(new Error(j.error||"出错了，请再试一次。"),{changed:j.changed}); }
+  try{ r=await fetch(path,{method:"POST",headers:{"X-Token":TOKEN,"X-Chat":String(stamp),...headers},body:body instanceof Blob?body:JSON.stringify(body??{})}); }
+  catch{ throw new Error(connectionError(path)); }
+  if(!r.ok){
+    const j=await r.json().catch(()=>({}));
+    if(j.stale && stamp===revision && ((!resetting && !configuring && !reading) || ["/api/new","/api/config","/api/from-spss","/api/load","/api/sample"].includes(path))){
+      blockChat(j.error,true);
+    }
+    throw Object.assign(new Error(j.error||connectionError(path)),{changed:j.changed,stale:j.stale});
+  }
   return r;
 }
-const post=async(p,b,hd)=>(await api(p,b,hd)).json();
+async function post(path,body,headers){
+  const r=await api(path,body,headers);
+  try{ return await r.json(); }
+  catch{ throw new Error(connectionError(path)); }
+}
 
 function copyBtn(label, text, cls=""){
   const b=btn(label,async()=>{
@@ -195,15 +216,15 @@ const show=e=>e.scrollIntoView({block:"start"});
 
 /* Data */
 async function open(run){
-  if(reading) return; reading=true;
+  if(reading || configuring || !current(revision)) return; reading=true;
   $("menu").hidePopover(); closeSettings(); $("loadmsg").textContent="";
   const wait=h("div",{class:"busy",role:"status"},"正在读取数据…"); (profile?$("log"):$("hello")).append(wait); wait.scrollIntoView({block:"end"});
   try{
     profile=await run();
-    applied=null; ran=false; $("report").hidden=true;
+    revision=profile.revision; busy=false; applied=null; ran=false; size={count:0,skipped:0}; $("report").hidden=true;
     const was=profile.saved;
     setup=was?{clean:was.clean,scales:was.scales,missing:was.missing}:{clean:[],scales:profile.scales.map(s=>({...s,name:short(s),score:"sum"})),missing:profile.missing_codes.map(m=>({variable:m.variable,value:m.value}))};
-    history=[]; asked.clear(); confirmed=false; $("log").replaceChildren(); $("hello").hidden=true;
+    history=[]; asked.clear(); pending=""; confirmed=false; $("log").replaceChildren(); $("hello").hidden=true;
     review(); drawTools();
   }catch(e){ if(profile) say(h("p",{class:"err",role:"alert"},e.message)); else $("loadmsg").textContent=e.message; }
   wait.remove(); reading=false;
@@ -246,7 +267,7 @@ function review(old){
     profile.warnings.map(w=>h("p",{class:"note"},w)),
     seen?h("p",{class:"note"},"你已经看过结果了。现在再改剔除标准或计分，报告里会注明。"):"",
     profile.saved&&!old?h("p",{class:"sub"},`这份问卷 ${new Date(profile.saved.at*1000).toLocaleDateString("zh-CN")} 核对过，已按上次的填好。确认没变就点“没问题”。`):"",
-    h("p",{},setup.scales.length||profile.missing_codes.length?"下面是我的理解，请核对一下：":"没有认出量表，可以直接提问。"),
+    h("p",{},setup.scales.length||profile.missing_codes.length?"下面是我的理解，请核对一下：":L("没有认出量表，将按单个变量核对。","No scales detected. Check individual variables.")),
     setup.scales.map(scaleRow),
     profile.missing_codes.map(m=>{
       const same=x=>x.variable===m.variable&&x.value===m.value;
@@ -309,13 +330,15 @@ function accept(node, fine){
   const table=!["sav","zsav"].includes(profile.source), msg=h("p",{class:"err",role:"alert"});
   const list=setup.scales.map(s=>`${s.name}（${s.items.length} 题${s.reverse.length?`，反向 ${s.reverse.join("、")}`:""}）`).join("、");
   const cut=applied?.removed?`，剔除 ${applied.removed} 份，剩 ${applied.kept} 份`:"";
-  const done=h("div",{},h("p",{},`${profile.rows} 份问卷${cut}`,list?`，量表：${list}。 `:"。 ",btn("修改",()=>review(done),"link")),
+  const done=h("div",{id:"accepted"},h("p",{},`${profile.rows} 份问卷${cut}`,list?`，量表：${list}。 `:"。 ",btn("修改",()=>review(done),"link")),
     fine?h("p",{class:"sub"},fine):"",applied?.removed?h("div",{class:"done",style:"margin-bottom:8px"},copyBtn("复制剔除说明",applied.text)):"",
     table?h("div",{class:"note"},h("p",{},"表格已整理成 SPSS 能用的格式。请下载这份 .sav，在 SPSS 里打开它再分析。"),
       btn("下载 .sav",async()=>{ msg.textContent="";
         try{ const r=await api("/api/export"), a=h("a",{href:URL.createObjectURL(await r.blob()),download:decodeURIComponent(r.headers.get("X-Filename"))}); a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),10000);}
         catch(e){msg.textContent=e.message;} })):"",msg);
-  node.replaceWith(done); if(ran) drawReport(size);
+  node.replaceWith(done);
+  // Reviewing settings cannot restore actions after a failed request.
+  if(!$("report").hidden) drawReport(size);
   if(pending){ const t=pending; pending=""; $("q").value=""; ask(t); } else if(!asked.size) suggest();
   $("q").focus();
 }
@@ -323,6 +346,7 @@ function accept(node, fine){
 /* Suggestions */
 function suggest(){
   document.querySelector(".next")?.remove();
+  if(!current(revision) || !state.ready || !confirmed) return;
   const demo=profile.variables.filter(v=>v.role==="demographic"&&v.levels&&v.levels.length>=2&&Object.keys(v.value_labels).length), s=setup.scales, out=["描述一下样本"];
   if(s[0]) out.push(`${s.map(x=>x.name).slice(0,2).join("和")}的信度怎么样`);
   if(s[0]) for(const d of demo) out.push(`不同${short(d)}的${s[0].name}有差别吗`);
@@ -332,21 +356,80 @@ function suggest(){
 }
 
 /* Replies */
-function answer(r){
+function holdAnalysis(){
+  pending=""; history=[]; size={count:0,skipped:0};
+  $("report").hidden=true; $("report").disabled=true;
+  document.querySelector(".next")?.remove();
+  for(const box of document.querySelectorAll("#log .analysis")){
+    box.replaceWith(h("p",{class:"sub"},L("此题的操作和结果已隐藏。","Actions and results for this question are hidden.")));
+  }
+}
+function blockChat(message,stale){
+  closeSettings(); holdAnalysis(); busy=false;
+  $("log").inert=$("foot").inert=true;
+  $("chatmsg").hidden=false;
+  $("chatmsg").replaceChildren(message," ",stale?btn(L("刷新侧边栏","Refresh sidebar"),()=>location.reload(),"link"):btn(L("重试","Retry"),newChat,"link"));
+  $("new").disabled=stale; $("gear").disabled=true;
+  $("chatmsg").scrollIntoView({block:"nearest"}); drawTools();
+}
+async function newChat(){
+  if(resetting || reading || configuring || $("new").disabled) return;
+  resetting=true; closeSettings(); $("menu").hidePopover();
+  $("new").disabled=$("gear").disabled=true; $("report").hidden=true;
+  $("log").inert=$("foot").inert=true;
+  drawTools();
+  try{
+    const fresh=await post("/api/new");
+    if(!Number.isInteger(fresh.revision) || fresh.revision===revision) throw new Error();
+    revision=fresh.revision;
+  }catch(e){
+    resetting=false;
+    if(!e.stale) blockChat(L("未能开始新对话，请重试。","Could not start a new chat. Please try again."),false);
+    return;
+  }
+  resetting=false; busy=false; ran=false; asked.clear(); holdAnalysis();
+  $("chatmsg").hidden=true; $("chatmsg").replaceChildren();
+  $("new").disabled=$("gear").disabled=false; $("log").inert=$("foot").inert=false;
+  const keep=confirmed && $("accepted");
+  $("log").replaceChildren();
+  if(keep){ $("log").append(keep); suggest(); }
+  else if(profile) review();
+  $("q").value=""; grow(); drawTools(); $("q").focus();
+}
+function answer(r,question){
+  const stamp=revision;
+  if(r.by==="unavailable") return h("p",{class:"note"},needModel," ",btn(connectLabel,openSettings,"link"));
   const box=h("div",{},h("p",{},r.reply));
-  if(!r.steps.length) return box;
+  if(!state.ready || r.by!=="ai" || !r.steps.length || !r.id) return box;
+  box.className="analysis";
   box.append(...r.steps.map((s,i)=>h("div",{class:"plan"},h("h2",{},r.steps.length>1?`${i+1}. ${s.title}`:s.title),
     h("dl",{},s.rows.map(([k,v])=>[h("dt",{},k),h("dd",{},v)])),s.reason?h("p",{class:"sub"},s.reason):"")));
   const out=h("div",{}), many=r.steps.length>1, each=f=>r.steps.map(s=>[many?h("strong",{},s.title):"",f(s)]);
   if(profile.linked){
-    const run=btn("在 SPSS 里运行",async()=>{
-      run.disabled=true; const t0=Date.now(), wait=h("div",{class:"busy result",role:"status"},"SPSS 正在运行…"); out.replaceChildren(wait);
-      const clock=setInterval(()=>wait.textContent=`SPSS 正在运行… ${Math.round((Date.now()-t0)/1000)} 秒`,1000);
-      try{ const res=await post("/api/run",{id:r.id,setup}); out.replaceChildren(result(res,r.steps)); drawReport(res.report); run.className=""; run.lastChild.textContent="再运行一次"; }
-      catch(e){ out.replaceChildren(h("p",{class:"err result",role:"alert"},e.message," ",e.changed?btn("重新读取",()=>fromSpss({name:profile.dataset}),"link"):"")); }
-      clearInterval(clock); run.disabled=false; out.scrollIntoView({block:"nearest"});
+    const run=btn(L("在 SPSS 里运行","Run in SPSS"),async()=>{
+      if(!current(stamp) || busy || reading || configuring || !confirmed || !state.ready || !box.isConnected) return;
+      busy=true; drawTools();
+      const progress=L("正在验证在线模型并运行 SPSS…","Checking the online model and running SPSS…");
+      run.disabled=true; const t0=Date.now(), wait=h("div",{class:"busy result",role:"status"},progress); out.replaceChildren(wait);
+      const clock=setInterval(()=>wait.textContent=`${progress} ${Math.round((Date.now()-t0)/1000)} ${L("秒","s")}`,1000);
+      try{
+        const res=await post("/api/run",{id:r.id,setup});
+        if(!current(stamp) || !box.isConnected) return;
+        out.replaceChildren(result(res,r.steps)); drawReport(res.report); run.className=""; run.lastChild.textContent=L("再运行一次","Run again");
+      }catch(e){
+        if(!current(stamp) || !box.isConnected) return;
+        holdAnalysis();
+        const error=h("p",{class:"err result",role:"alert"},e.message," ",e.changed?btn(L("重新读取","Reload data"),()=>fromSpss({name:profile.dataset}),"link"):"");
+        $("log").append(error); error.scrollIntoView({block:"nearest"});
+        if(!$("q").value){ $("q").value=question; grow(); }
+      }finally{
+        clearInterval(clock);
+        if(current(stamp)){ busy=false; drawTools(); if(box.isConnected){ run.disabled=false; out.scrollIntoView({block:"nearest"}); } }
+      }
     },"main","play");
-    box.append(h("div",{class:"row"},run,h("span",{class:"sub"},r.sample?`只算留下的 ${r.sample.kept} 份，不删数据，不保存文件`:r.scoring.length?"会加上得分列，不会保存文件":"不会保存文件")));
+    box.append(h("div",{class:"row"},run,h("span",{class:"sub"},r.sample?`只算留下的 ${r.sample.kept} 份，不删数据，不保存文件`:r.scoring.length?"会加上得分列，不会保存文件":"不会保存文件")),
+      h("p",{class:"sub"},L("每次运行前会向在线模型发送一条不含用户数据的验证请求，服务商可能收费。",
+        "Each run sends the model a short check without user data. Your provider may charge for it.")));
   }else{
     box.append(h("div",{class:"row"},copyBtn("复制语法",r.syntax,"main")),
       h("p",{class:"sub",style:"margin-top:8px"},"在 SPSS 里新建语法窗口，粘贴，选“运行 → 全部”。",state.active?btn("改用 SPSS 里打开的数据，就能一键运行",()=>fromSpss({name:state.active.name}),"link"):""));
@@ -373,19 +456,28 @@ function result(res, steps){
     h("p",{class:"sub"},"数字直接取自 SPSS，完整表格在它的输出窗口里。"));
 }
 
-function drawReport(s){ ran=true; size=s; $("report").hidden=false; $("report").disabled=!size.count; $("report").replaceChildren(icon("doc"),`Word 报告（${size.count}）`); $("report").title=size.count?`把 ${size.count} 次分析写成 Word`:"设置改过了，按新设置运行一次才能写报告"; }
+function drawReport(s){
+  ran=true; size=s; const b=$("report");
+  b.hidden=!state.ready; b.disabled=!size.count;
+  b.replaceChildren(icon("doc"),L(`Word 报告（${size.count}）`,`Word report (${size.count})`));
+  b.title=size.count?L(`把 ${size.count} 次分析写成 Word`,`Include ${size.count} analyses in Word`):L("设置改过了，按新设置运行一次才能写报告","Run an analysis with the new settings to create a report.");
+}
 $("report").onclick=async()=>{
-  const b=$("report"); b.disabled=true; closeSettings();
+  const stamp=revision, b=$("report"); if(!current(stamp) || busy || b.hidden || b.disabled || !state.ready) return;
+  b.disabled=true; busy=true; drawTools(); closeSettings();
   try{
     const r=await api("/api/report",{setup}), name=decodeURIComponent(r.headers.get("X-Filename")), old=size.skipped;
-    const a=h("a",{href:URL.createObjectURL(await r.blob()),download:name}); a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+    const file=await r.blob(); if(!current(stamp) || b.hidden || !state.ready) return;
+    const a=h("a",{href:URL.createObjectURL(file),download:name}); a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),10000);
     say(h("p",{},`报告写好了：${name}`),old?h("p",{class:"note"},`有 ${old} 次分析是按旧设置算的，没放进去。需要的话，把那个问题重新问一遍。`):"").scrollIntoView({block:"nearest"});
-  }catch(e){ say(h("p",{class:"err",role:"alert"},e.message)).scrollIntoView({block:"nearest"}); }
-  b.disabled=false;
+  }catch(e){ if(current(stamp)) say(h("p",{class:"err",role:"alert"},e.message)).scrollIntoView({block:"nearest"}); }
+  finally{ if(current(stamp)){ busy=false; drawTools(); b.disabled=false; } }
 };
 
 async function ask(text){
-  text=text.trim(); if(!text||busy) return;
+  const stamp=revision;
+  text=text.trim(); if(!text || busy || !current(stamp) || reading || configuring) return;
+  if(!state.ready){ holdAnalysis(); if($("settings").hidden) openSettings(); return; }
   closeSettings();
   if(!profile){ $("q").value=text; $("loadmsg").textContent="先给我数据，再回答这个问题。"; $("hellobtns").querySelector("button")?.focus(); return; }
   if(!confirmed){
@@ -396,11 +488,18 @@ async function ask(text){
   const mine=h("div",{class:"me"},text), wait=h("div",{class:"busy",role:"status"},"正在想…"); $("log").append(mine,wait); wait.scrollIntoView({block:"end"});
   let node;
   try{
-    const r=await post("/api/ask",{question:text,setup,history}); node=answer(r);
-    history.push({role:"user",content:text},{role:"assistant",content:r.reply+(r.steps.length?`（${r.steps.map(s=>s.title).join("、")}）`:"")});
-  }catch(e){ node=h("p",{class:"err",role:"alert"},e.message); $("q").value=text; grow(); asked.delete(text); }
+    const r=await post("/api/ask",{question:text,setup,history});
+    if(!current(stamp)) return;
+    if(!r.steps.length) holdAnalysis();
+    if(r.by==="unavailable"){ state.ready=false; drawTools(); $("q").value=text; grow(); asked.delete(text); }
+    else history.push({role:"user",content:text},{role:"assistant",content:r.reply+(r.steps.length?`（${r.steps.map(s=>s.title).join("、")}）`:"")});
+    node=answer(r,text);
+  }catch(e){
+    if(!current(stamp)) return;
+    holdAnalysis(); node=h("p",{class:"err",role:"alert"},e.message); $("q").value=text; grow(); asked.delete(text);
+  }
   wait.replaceWith(node); suggest(); show(mine);
-  busy=false; $("send").disabled=false; $("q").focus();
+  busy=false; $("send").disabled=!state.ready; $("q").focus();
 }
 
 /* Toolbar and settings */
@@ -423,11 +522,17 @@ function drawHello(){
 }
 function drawTools(){
   $("data").replaceChildren(icon("table"),h("span",{},profile?profile.filename:"选择数据")); $("data").title=profile?profile.filename:"选择数据";
-  $("ai").textContent=state.ready?state.model:"连接 AI";
+  $("ai").replaceChildren(h("span",{},state.ready?state.model:connectLabel)); $("ai").title=connectLabel;
+  $("q").disabled=!state.ready || !current(revision); $("send").disabled=$("q").disabled || busy;
+  $("q").placeholder=state.ready?L("想分析什么？","What would you like to analyse?"):needModel;
 }
 function showStatus(s){
+  const wasReady=state.ready;
+  if(wasReady && !s.ready) holdAnalysis();
   state=s; drawHello(); drawTools();
-  $("base").value=s.base_url; $("model").value=s.model; $("key").placeholder=s.has_key?"已填写，留空则不变":"sk-…";
+  if(!wasReady && s.ready && confirmed) suggest();
+  $("base").value=s.base_url; $("model").value=s.model; $("key").required=!s.has_key;
+  $("key").placeholder=s.has_key?L("已填写，留空则不变","Leave blank to keep the current key"):"sk-…";
   $("mem").hidden=!s.remembered;
   if(s.remembered&&$("mem").dataset.n!==String(s.remembered)){ $("mem").dataset.n=s.remembered;
     const b=btn("清空",async()=>{ if(b.lastChild.textContent==="清空") return b.lastChild.textContent="再点一次就清空"; showStatus(await post("/api/forget")); },"link");
@@ -450,14 +555,24 @@ async function openSettings(){
   if(profile) try{ const d=await post("/api/sent",{setup}); if(!$("sent")) $("settings").append(h("details",{id:"sent"},h("summary",{},"会发给 AI 的内容"),h("p",{class:"sub"},"除了你的提问和对话，只有下面这些。没有任何一份原始答卷。"),h("pre",{},JSON.stringify(d,null,1)))); }catch{}
 }
 async function configure(body){
-  try{ showStatus(await post("/api/config",body)); $("key").value=""; $("cfgmsg").className="sub"; $("cfgmsg").textContent=body.clear?"已清除。":"已保存。"; }
+  if(configuring || reading || !current(revision)) return;
+  configuring=true;
+  try{
+    const next=await post("/api/config",body);
+    if(next.revision!==revision){
+      revision=next.revision; busy=false; holdAnalysis();
+      $("log").querySelector(".busy")?.remove(); $("log").querySelector(".waiting")?.remove();
+    }
+    showStatus(next); $("key").value=""; $("cfgmsg").className="sub"; $("cfgmsg").textContent=body.clear?L("已清除。","Key cleared."):state.ready?L("已保存。","Saved."):needModel;
+  }
   catch(e){ $("cfgmsg").className="err"; $("cfgmsg").textContent=e.message; }
+  finally{ configuring=false; }
 }
 $("cfg").onsubmit=e=>{e.preventDefault();configure({api_key:$("key").value,base_url:$("base").value,model:$("model").value});};
-$("clear").onclick=()=>configure({clear:true,base_url:$("base").value,model:$("model").value});
+$("clear").onclick=()=>configure({clear:true});
 $("gear").onclick=$("ai").onclick=openSettings; $("back").onclick=closeSettings;
 $("dock").onclick=async()=>showStatus(await post("/api/dock",{on:$("dock").getAttribute("aria-pressed")!=="true"}));
-$("new").onclick=()=>{ if(busy) return; closeSettings(); history=[]; asked.clear(); pending=""; if(profile){ const keep=$("log").firstElementChild; $("log").replaceChildren(keep); if(confirmed) suggest(); } $("q").value=""; grow(); $("q").focus(); };
+$("new").onclick=newChat;
 $("file").onchange=e=>{openFile(e.target.files[0]);e.target.value="";};
 addEventListener("dragover",e=>{e.preventDefault();$("over").hidden=false;});
 addEventListener("dragleave",e=>{if(!e.relatedTarget)$("over").hidden=true;});
@@ -468,7 +583,14 @@ $("form").onsubmit=e=>{e.preventDefault();ask($("q").value);};
 $("q").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();ask($("q").value);}};
 for(const [id,n] of [["new","plus"],["dock","dock"],["gear","gear"],["send","up"]]) $(id).append(icon(n));
 drawHello(); drawTools();
-(async function watch(){ try{ const s=await post("/api/status"); if($("settings").hidden){ showStatus(s); follow(); } }catch{} setTimeout(watch,2000); })();
+(async function watch(){
+  const stamp=revision;
+  if(current(stamp) && !reading && !configuring) try{
+    const s=await post("/api/status");
+    if(current(stamp) && $("settings").hidden){ showStatus(s); follow(); }
+  }catch{}
+  setTimeout(watch,2000);
+})();
 </script>
 </body>
 </html>

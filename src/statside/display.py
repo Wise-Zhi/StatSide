@@ -22,8 +22,10 @@ def units(text: str) -> str:
     return STATISTIC
 
 
-def prompt(user: bool, *, editor=False) -> str:
-    """Format the first six positions of a chat line. Keep text role markers in both the syntax editor and terminal."""
+def prompt(user: bool, *, editor=False, notice=False) -> str:
+    """Keep the question, assistant and service notices distinct in both views."""
+    if notice:
+        return "● StatSide  "
     if user:
         return (EDITOR_MARK + " " if editor else "❯ ") + L(*_USER_LABELS)
     return "● AI  "
