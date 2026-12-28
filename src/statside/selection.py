@@ -120,22 +120,28 @@ def _tokens(q: str, profile: dict, setup: dict):
     if not field:
         return None
     pieces.append(q[end:])
-    return "".join(pieces), field, values, [t for i, t in enumerate(values) if i in selected]
+    # Only unwrap matching quotes around a complete, uniquely resolved label.
+    text = re.sub(r"""“~”|‘~’|「~」|『~』|"~"|'~'""", "~", "".join(pieces))
+    return text, field, values, [t for i, t in enumerate(values) if i in selected]
 
 
 _LIST = r"~(?:\s*(?:和|与|及|、|,|and|&)\s*~)*"
+_ZH_FIELD = r"(?:按(?:照)?|分)\s*#(?:分组|分层|分开)?"
 _BY_FIELD = re.compile(
-    r"(?:按(?:照)?|分)\s*#(?:分组|分层|分开)?|(?:在)?(?:每个?|各个?)\s*#(?:内|中)?"
+    rf"{_ZH_FIELD}|(?:在)?(?:每个?|各个?)\s*#(?:内|中)?"
     r"|\b(?:split|stratify) (?:the (?:sample|data) )?by #(?: and\b)?"
-    r"|\b(?:separately |stratified )?(?:by|within each|for each|per) (?:level of )?#", re.ASCII)
+    r"|\b(?:separately |stratified )?(?:by|within each|for each|per) (?:(?:level|value|category) of )?#", re.ASCII)
+# A redundant grouping field is safe only when _tokens identified one field
+# and _scope verified that the named levels exhaust its dictionary.
 _BY_LEVEL = re.compile(
-    rf"(?:把|在)?(?:~~|{_LIST})(?:中|内)?(?:分开|分别|各自?(?:算一次)?)|(?:分别|分开)(?:在|对)?{_LIST}"
+    rf"(?:{_ZH_FIELD}(?:计算|分析|求|算(?:一下)?)?\s*,?\s*)?"
+    rf"(?:把|在)?(?:~~|{_LIST})(?:中|内)?(?:分开|分别|各自?(?:算一次)?)(?:的)?|(?:分别|分开)(?:在|对)?{_LIST}"
     rf"|(?:\bseparately |(?<=\bseparate correlations ))(?:for|in) {_LIST}"
     rf"|(?:\bfor )?{_LIST} separately\b", re.ASCII)
 _POOL = re.compile(r"合在一起|合并|合起来|一起算|\b(?:pool|combine)\b", re.ASCII)
 _INCLUDE = re.compile(
     rf"(?:只|仅|光|单独)(?:看|分析|用|保留|纳入|选取|在|对|限于?)?\s*(?:#(?:为|是))?{_LIST}"
-    rf"(?:的)?(?:学生|同学|样本|人群)?(?:中|里|内|的话)?"
+    rf"(?:的)?(?:学生|同学|样本|人群|记录|个案|观测值)?(?:中|里|内|的话)?"
     r"|在~(?:学生|同学|样本|人群)?(?:中|里|内)"
     rf"|合并{_LIST}|(?:把)?{_LIST}(?:合在一起|合并|合起来|一起算)"
     rf"|\b(?:only )?(?:use|using|for|among|in|within|on) (?:only )?(?:the )?{_LIST}"
@@ -187,7 +193,7 @@ _CORRELATION = re.compile(
     rf"(?:请|帮我|我想|看|算(?:一下)?|计算|分析|做|求|进行|检验)*+"
     rf"(?:{_PAIR}(?:之间)?(?:的|做|算|是否|是否有|有|有没有)?(?:相关(?:性|系数|分析)?|关系|关联)"
     rf"|(?:相关(?:性|系数|分析)?)[,：:]?{_PAIR})(?:是多少|如何|吗|呢)?"
-    rf"|(?:(?:could|can|would)you)?(?:please)?(?:calculate|compute|run|show|find|test|what(?:is|'s))?(?:the|a)?"
+    rf"|(?:(?:could|can|would)you)?(?:please)?(?:calculate|compute|run|show|report|find|test|what(?:is|'s))?(?:the|a)?"
     rf"(?:(?:correlations?(?:coefficient)?|relationship)(?:between|of|for)?{_PAIR}|correlate{_PAIR})"
     rf"|(?:are)?{_PAIR}(?:correlated|related)|(?:is|does)?@(?:correlatewith|correlatedwith|relatedto)@")
 

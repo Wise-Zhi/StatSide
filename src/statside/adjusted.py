@@ -15,14 +15,16 @@ _JOIN = r"(?:和|与|及|跟|、|,|&|and)"
 _CONTROLS = rf"@(?:(?:{_JOIN}|,and|以及)@)*"
 _ADJUST = (
     rf"(?:(?:在)?(?:控制|调整|校正)(?:了)?{_CONTROLS}(?:的?影响)?(?:(?:以|之)?后)?(?:的)?"
+    rf"|(?:把|将|以){_CONTROLS}(?:作为|设为|当作|为)控制变量"
     rf"|(?:after|while)?(?:controlling(?:for)?|adjustingfor|adjustedfor){_CONTROLS}"
     rf"|holding{_CONTROLS}constant)"
 )
 _START = r"(?:(?:请|帮我)?(?:计算|算(?:一下)?|求|分析|做|检验|看)?|(?:please)?(?:calculate|compute|find|run|test|show)?)"
 _PAIR = rf"@(?:{_JOIN}|with)@"
 _PEARSON = r"pearson(?:['’]s)?"
+_ALL_RECORDS = r"(?:(?:用|使用|基于)(?:全部|所有)(?:记录|个案|观测值))?"
 _ANALYSIS = (
-    rf"{_START}(?:{_PAIR}(?:之间)?(?:的|(?:是否)?(?:还|仍然?)?有?|有没有)?"
+    rf"{_ALL_RECORDS}{_START}(?:{_PAIR}(?:之间)?(?:的|(?:是否)?(?:还|仍然?)?有?|有没有)?"
     rf"(?:显著)?(?:{_PEARSON}|皮尔逊)?偏?相关(?:性|系数|分析)?(?:吗|呢|是多少)?"
     rf"|(?:whatis|what's|isthere)?(?:the|a)?(?:(?:{_PEARSON})?(?:partial)?|partial{_PEARSON})"
     rf"correlation(?:coefficient)?(?:between|of|for){_PAIR}"

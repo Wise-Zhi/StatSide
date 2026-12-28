@@ -161,7 +161,7 @@ def split_requested(question: str, profile: dict, setup: dict) -> bool:
                r"|\b(?:not|don['’]t|no|without|avoid)\s+(?:run |perform |analy[sz]e [^,.;!?]{1,60} )?"
                r"(?:split\w*|stratif\w*|grouping|separate\w*)\b(?:(?!\bbut\b)[^,;.!?。\n])*", " ", q)
     # Explicit stratification applies even to a comparison within each stratum.
-    each = rf"(?:[每各]个?\s*{field}|\b(?:each|every|per)\s+(?:of (?:the )?|level of )?{field})"
+    each = rf"(?:[每各]个?\s*{field}|\b(?:each|every|per)\s+(?:of (?:the )?|(?:level|value|category) of )?{field})"
     if re.search(r"\b(?:split(?:ting)?|stratif(?:y|ied|ying))(?: the (?:data|sample|analysis|file))? by\b"
                  r"|\b(?:within[- ]group|group[- ]specific)\b"
                  rf"|\bwithin {each}|{each}\s*(?:内|中|separately\b)", q):
