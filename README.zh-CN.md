@@ -136,6 +136,8 @@ uv run --locked statside --register
 
 ## 如何核验
 
+**模型复核有时会给出不同判断。** 用同一份模拟问卷，在三个新会话里都问「用全样本分别比较不同年级的焦虑总分和社会支持总分，做单因素方差分析」。DeepSeek Flash 给出了相同方案，一次在执行前叫停，两次通过。三次试验不足以估计失败率。看到“未运行”时，请核实分组变量和各项因变量。若已知观测是独立的还是重复测量，可补充说明。请勿把旧结果当作这次的答案。
+
 [Windows 自动测试](.github/workflows/tests.yml)使用模拟问卷和留存的 SPSS 原表，并用 [R 独立复算](validation/r_reference.R)大一学生的 Welch 检验（女生减男生）和所有年级女生的 Spearman 相关。日常使用 StatSide 无需安装 R。语法编辑器、中文输入法和数据集切换仍需在真实 SPSS 中检验。详见[核验说明](validation/README.md)。
 
 ## 版本与许可 · Release and license

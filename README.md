@@ -123,6 +123,8 @@ The first dependency download requires internet access. The self-test runs local
 
 ## Verification
 
+**Model review can vary.** In three fresh sessions on the simulated survey, DeepSeek Flash proposed the same one-way ANOVA plan for the same Chinese request. It declined the plan once before execution and approved it twice. This small check cannot estimate a failure rate. If review stops a run, check the design, grouping variable and outcomes. Clarify whether observations are independent or repeated, if known. A prior result cannot answer a request that did not run.
+
 The [Windows test job](.github/workflows/tests.yml) uses the bundled synthetic survey and archived SPSS tables. It also runs [independent calculations in R](validation/r_reference.R) for a first-year Welch test (women minus men) and a Spearman correlation among women across all years. A live SPSS session is still needed to test the editor, input methods and dataset switching. R is optional for StatSide users.
 
 The [walkthrough test](tests/test_walkthrough.py) is designed to check the English and Chinese questions and the submitted syntax, replay a saved SPSS 27 output table and compare the Word text to the published examples. It uses test data and requires no live SPSS session or model. See [how to check each claim](docs/evidence.md).
