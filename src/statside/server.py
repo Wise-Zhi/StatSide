@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import secrets
 import threading
@@ -15,7 +16,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-from . import ai, clean, connect, free, plan, report, results, sample_audit, scope, scope_review, spss
+from pandas.util import hash_pandas_object
+
+from . import ai, clean, connect, free, intent, live_guard, plan, report, results, sample_audit, scope, scope_review, spss, turn_review
 from .data import DataError, Dataset, drop_derived, load, to_sav_bytes
 from .lang import L
 from .local_http import content_length, discard
@@ -50,10 +53,40 @@ def _rules(setup: dict) -> str:
                        pick(setup.get("scales"), "id", "items", "reverse", "min", "max", "score")])
 
 
+def _snapshot(ds: Dataset) -> bytes:
+    """Bind the dictionary, order and values, not just the number of cases."""
+    content = sha256(repr((ds.filename, ds.variables, tuple(ds.frame.dtypes.items()))).encode())
+    content.update(hash_pandas_object(ds.frame, index=True).to_numpy().tobytes())
+    return content.digest()
+
+
+def _execution_id(run: dict) -> bytes:
+    """Bind the in-memory compiled commands and resolved roles before any trial or live submit.
+
+    These process-local values include dataclass references and native scalar
+    codes. They never leave this session or depend on the display language.
+    """
+    keys = ("request", "plan_request", "question", "steps", "setup", "rules", "syntax", "head", "batches",
+            "specs", "sample", "_confirmed_scope", "_reference_chat", "_tool_source", "_snapshot", "_missing_declarations")
+    return sha256(repr(tuple(run.get(k) for k in keys)).encode("utf-8")).digest()
+
+
+def _reference() -> str:
+    return "SS-" + secrets.token_hex(4).upper()
+
+
 def _record_id(run: dict) -> bytes:
     """Bind the displayed steps to their question and executed plan. Keep this value in memory."""
-    fields = [run.get(k) for k in ("question", "request", "steps", "syntax", "rules", "setup", "titles", "_confirmed_scope")]
-    return sha256(json.dumps([fields, run["result"]], sort_keys=True, ensure_ascii=False).encode()).digest()
+    # Bind every executable field to the output, including the raw split batches.
+    fields = [_execution_id(run).hex(), run.get("titles"), run["result"], run.get("record_ref"),
+              run.get("commands"), run.get("digest"), run.get("scoring"), run.get("_procedure_id", b"").hex(),
+              [h.hex() for h in run["_oms_checks"]]]
+    return sha256(json.dumps(fields, sort_keys=True, ensure_ascii=False).encode()).digest()
+
+
+def _procedure_id(run: dict) -> bytes:
+    """Keep the exact compiled steps fixed if an older record has a separate request caption."""
+    return _execution_id(run | {"request": "", "question": ""})
 
 
 def _record_intact(run: dict) -> bool:
@@ -61,8 +94,15 @@ def _record_intact(run: dict) -> bool:
         return (run["_record_id"] == _record_id(run)
                 and len(run["_oms"]) == len(run["batches"]) > 0
                 and tuple(sha256(b).digest() for b in run["_oms"]) == run["_oms_checks"])
-    except (KeyError, ValueError, TypeError):
+    except (KeyError, ValueError, TypeError, AttributeError):
         return False
+
+
+def _report_question(record: dict) -> str:
+    question = record.get("request") or record["question"]
+    if (origin := record.get("plan_request")) and origin != question:
+        return L(f"{origin}  ｜  本项为{question}", f"{origin}  |  This item covers {question}")
+    return question
 
 
 def _sections(question: str, title: str, s: dict) -> list[dict]:
@@ -108,7 +148,8 @@ def _read_batches(batches: Iterable[tuple[bytes, list[dict]]]) -> dict:
 
 def _same_analysis(old: dict, new: dict) -> bool:
     """Allow changes only to scale names, score titles, and role descriptions. Check variables, order, and group codes even when methods match."""
-    if (any(old.get(k) != new.get(k) for k in ("contrast", "selection", "condition", "codes", "controls", "indicators"))
+    if (any(old.get(k) != new.get(k) for k in ("contrast", "selection", "condition", "codes", "controls",
+                                               "indicators", "reference", "regression_controls", "omnibus", "posthoc"))
             or any(old[k] != new[k] for k in ("method", "kind", "commands", "syntax"))):
         return False
     for a, b in zip(old["refs"], new["refs"], strict=True):
@@ -150,6 +191,12 @@ def _complete(old: dict, new: dict) -> bool:
 class Session:
     def __init__(self, config: ai.Config | None = None, store: Path | None = None, runner=None):
         self.runner = runner or (lambda syntax, link: spss.run(syntax, link))
+        # Preserve the original desktop owner even when diagnostics wrap the runner.
+        self._desktop = getattr(runner, "__self__", None)
+        self._bridged = (callable(getattr(self._desktop, "bridge", None))
+                         and callable(getattr(self._desktop, "_require_live", None)))
+        self._one_shot = False  # Only open_from_spss opts into the standalone SPSS client.
+        self._reference_ready = None
         self.lock = threading.RLock()
         self._revision = 0  # Browser requests belong to one chat, dataset and provider selection.
         self.config = config or ai.Config()
@@ -158,24 +205,133 @@ class Session:
         self.profile: dict | None = None
         self.dock = None  # Set by app.py in desktop mode.
         self.link: dict | None = None  # One-click execution requires data read from SPSS.
+        # SPSS retains MISSING VALUES across chats. Never change the source dataset or its stamp.
+        self._applied_missing: dict = {}
         self.plans: dict[str, dict] = {}
+        self._tool_tickets: dict[str, tuple] = {}
+        self._running: set[str] = set()
         self.done: dict[str, dict] = {}  # Completed analyses for the report
         self.analysis_hold = False
         self.sample_pending = False
         self.adjustment_pending = False
         self.unreadable = False
         self.content = b""  # Data file as opened, for the reproducibility package
-        self.first: dict[str, str] = {}  # Rules in effect when results first appeared for each dataset. Retain them across reloads.
+        self._source: tuple[str, ...] = ()
+        self.first: dict[tuple[str, ...], str] = {}  # First completed scoring rules per source, across reloads.
 
     def new_chat(self) -> None:
         """Retire all plans and results. Keep the dataset, settings and original scoring baseline."""
         with self.lock:
             self._revision += 1
             self.plans, self.done = {}, {}
+            self._tool_tickets.clear()
+            self._reference_ready = None
             self.analysis_hold = False
             self.sample_pending = False
             self.adjustment_pending = False
             self.unreadable = False
+
+    def detach(self) -> None:
+        """Retire the active dataset and its approvals while retaining scoring history."""
+        with self.lock:
+            self.ds = self.profile = self.link = None
+            self._one_shot = False
+            self.content = b""
+            self._source = ()
+            self._applied_missing.clear()
+            self.new_chat()
+            self.analysis_hold = True
+
+    def _scoring_source(self, ds: Dataset, link: dict | None) -> tuple[str, ...]:
+        """Capture the original source before scoring can change the live dictionary."""
+        if not link:
+            return ("upload", _snapshot(ds).hex())
+        if path := link.get("path"):
+            return ("file", os.path.normcase(os.path.abspath(path)))
+        # An unsaved dataset name is unique only inside its SPSS instance.
+        bridge = getattr(self._desktop, "bridge", None)
+        owner = getattr(bridge, "owner", None)
+        instance = f"pid:{owner}" if owner else f"bridge:{id(bridge)}"
+        if name := link.get("name"):
+            return ("unsaved", instance, name.casefold())
+        return ("snapshot", instance, _snapshot(ds).hex())
+
+    def live_missing(self) -> list[dict]:
+        """Additional codes already verified in SPSS for this open snapshot."""
+        with self.lock:
+            return [{"variable": name, "value": value}
+                    for name, (codes, _) in self._applied_missing.items() for value in codes]
+
+    def same_live_data(self, live: Dataset, setup: dict, pending=None) -> bool:
+        """Allow only our declared missing values, including a just-returned command."""
+        with self.lock:
+            ds = self.ds
+            if not ds or not live.frame.equals(ds.frame) or len(live.variables) != len(ds.variables):
+                return False
+            observed = {}
+            for original, current in zip(ds.variables, live.variables):
+                applied = self._applied_missing.get(original.name)
+                if applied is None and current == original:
+                    continue
+                active = {float(m["value"]) for m in setup.get("missing", []) if m["variable"] == original.name}
+                actual = (tuple(sorted(active)), tuple(sorted(current.missing_ranges)))
+                if actual != applied and actual != (pending or {}).get(original.name):
+                    return False
+                if replace(current, missing_ranges=original.missing_ranges) != original:
+                    return False
+                if actual != applied:
+                    observed[original.name] = actual
+            # A trial and the next batch see the dictionary left by this batch.
+            # Never accept a declaration merely because a plan was prepared.
+            self._applied_missing.update(observed)
+            return True
+
+    def require_live(self, setup: dict, *, pending=None, submitted=False) -> None:
+        """Only SPSS-backed sessions have a live source. Uploaded files and injected runners do not."""
+        if self._bridged:
+            if self._desktop.s is not self:
+                raise _expired_plan()
+            self._desktop._require_live(setup, pending=pending, submitted=submitted)
+        elif self._one_shot:
+            try:
+                _, current = live_guard.read(self.link, None)
+                drop_derived(current)
+                if self.same_live_data(current, setup, pending):
+                    return
+            except (spss.SpssError, OSError, ValueError, KeyError, TypeError):
+                pass
+            self.hold_analysis()
+            raise spss.DataChanged(live_guard.changed())
+
+    def _checked_run(self, syntax: str, link: dict, saved: dict | None = None, *,
+                     before_run: Callable[[], None] | None = None) -> bytes:
+        """Guard regular commands, hidden trials and package replay at the actual handoff."""
+        if not self._bridged and not self._one_shot:
+            return self.runner(syntax, link)
+        setup = saved["setup"] if saved else getattr(self._desktop, "setup", None)
+        if setup is None:
+            setup = next(reversed(self.done.values()))["setup"] if self.done else {}
+        source, plans = self.link, self.plans
+        self.require_live(setup)
+        if source is not self.link or plans is not self.plans:
+            raise _expired_plan()
+        # The live read can yield to a different desktop turn. Check the
+        # original authorization again before either trial or visible output.
+        if before_run is not None:
+            before_run()
+        if self._one_shot:
+            target = dict(link, active_only=True)
+            xml = self.runner(syntax, target)
+            link.update({k: target[k] for k in ("cases", "variables")})
+        else:
+            xml = self.runner(syntax, link)
+        if source is not self.link or plans is not self.plans:
+            raise _expired_plan()
+        declared = saved.get("_missing_declarations") if saved else None
+        self.require_live(setup, pending=declared, submitted=True)
+        if source is not self.link or plans is not self.plans or (saved and not self._tool_current(saved)):
+            raise _expired_plan()
+        return xml
 
     def open(self, name: str, content: bytes, link: dict | None = None) -> dict:
         ds = load(name, content)
@@ -184,7 +340,10 @@ class Session:
         profile = recognize(ds) | {"linked": bool(link)}
         profile["saved"] = self.memory.recall(ds, profile["missing_codes"])
         with self.lock:
+            self._source = self._scoring_source(ds, link)
+            self._one_shot = False
             self.ds, self.profile, self.link, self.content = ds, profile, link, content
+            self._applied_missing.clear()
             self.new_chat()
         return profile
 
@@ -196,13 +355,14 @@ class Session:
             self.sample_pending |= sample
             self.adjustment_pending |= adjustment
             self.plans = {}  # Also invalidate in-flight replies that captured the previous plan set.
+            self._tool_tickets.clear()
+            self._reference_ready = None
 
     def sample_issue(self, request: str) -> str:
         """A full sample and an unadjusted analysis are separate decisions."""
         previous = next(reversed(self.done.values()), None)
         last = previous["steps"][0]["selection"]["mode"] if previous and previous.get("_confirmed_scope") else ""
-        full = re.search(r"全样本|全部样本|所有(?:人|样本|受访者)|不分男女|"
-                         r"\b(?:(?:full|entire|whole) (?:sample|dataset|data set)|all (?:cases|participants|respondents))\b", request, re.I)
+        full = ai._FULL_SAMPLE.search(scope._current_request(request).lower())
         negative = re.search(r"不要|不想|不用|不应|不能|不取|别用|排除|并非|不是|"
                              r"\b(?:no|not|never|without|except|exclude|\w+n['’]t)\b", request, re.I)
         if self.adjustment_pending or last == "adjust":
@@ -223,8 +383,8 @@ class Session:
             return L("没能自动读懂这次的 SPSS 原表，没有可用结果。请在查看器中手动核对。不会沿用上次的数字。",
                      "I could not read the SPSS table for this request. No result is available. Check the Viewer manually. Previous results are hidden.")
         if self.adjustment_pending:
-            return L("本次控制变量尚未核实，没有可用的偏相关结果。请勿沿用上次的数字。",
-                     "The controls remain unverified. No partial correlation is available. Do not reuse previous numbers.")
+            return L("本次控制变量尚未核实，没有可用的分析结果。请勿沿用上次的数字。",
+                     "The controls remain unverified. No result is available. Do not reuse previous numbers.")
         if self.sample_pending:
             return L("这次筛选请求没有可用结果。未完成筛选，请勿沿用上一题的数字。",
                      "No result is available for this filter request. The filter was not applied. Do not reuse earlier results.")
@@ -234,19 +394,32 @@ class Session:
     def review_issue(self, record: dict) -> str:
         if issue := self.hold_message():
             return issue
-        if not _record_intact(record):
+        if (not _record_intact(record)
+                or not self.ds or record.get("_snapshot") != _snapshot(self.ds)
+                or not record.get("record_ref") or len(record.get("commands", ())) != len(record["batches"])):
             return L("原问题、筛选条件、分析步骤或结果与记录不一致，无法核实。请重新分析。",
                      "The request, filter, steps or results differ from the saved record. Run the analysis again.")
-        if record.get("_confirmed_scope"):
-            for text in {record["question"], record.get("request") or record["question"]}:
-                if issue := scope_review.conflict(text, self.profile, record["setup"], record["steps"]):
-                    return issue
-        else:
-            for key in ("request", "question"):
-                text = record.get(key) or ""
-                if issue := (scope.issue(text, self.profile or {}, record["setup"])
-                             or ai.request_issue(text, record["steps"], self.profile or {}, record["setup"])):
-                    return issue
+        if "_tool_source" in record and (not self._tool_current(record, review=True)
+                                          or record.get("_execution_id") != _execution_id(record)):
+            return str(_expired_plan())
+        if any("reference" in step for step in record["steps"]):
+            if (not self._desktop or self._desktop.s is not self
+                    or record.get("_reference_chat") != (self._revision, self._desktop.chat["id"])
+                    or record.get("_execution_id") != _execution_id(record)):
+                return str(_expired_plan())
+        # New records have the same request at both boundaries. A separately
+        # sealed caption may only be reviewed against identical, unrestricted
+        # commands. Never issue another execution permit from a stored result.
+        if record.get("_execution_id") != _execution_id(record):
+            if (record.get("_procedure_id") != _procedure_id(record) or record.get("_confirmed_scope")
+                    or any(step["method"] == plan.FREE for step in record["steps"])):
+                return str(_expired_plan())
+            request = record.get("request") or ""
+            if issue := (scope.issue(request, self.profile, record["setup"])
+                         or scope.issue(record["question"], self.profile, record["setup"])
+                         or turn_review.request_issue(record["question"], request, record["steps"],
+                                                     self.profile, record["setup"])):
+                return issue
         try:
             sample_audit.verify(self.ds, record)
         except DataError as error:
@@ -256,22 +429,54 @@ class Session:
     def ensure_reportable(self, setup: dict) -> None:
         if issue := self.hold_message():
             raise DataError(issue)
-        for record in self._included(setup):
+        records = self._included(setup)
+        for record in records:
             if issue := self.review_issue(record):
                 raise DataError(issue)
+        if records:
+            self.require_live(setup)
 
     def open_from_spss(self, d: dict) -> dict:
         info, content = spss.read_active(str(d.get("name") or ""))
         title = lambda x: Path(x["path"]).name or x["name"] or L("SPSS 当前数据", "Current SPSS data")
         me = {k: info[k] for k in ("path", "name", "cases", "variables")}
         profile = self.open(Path(title(info)).stem + ".sav", content, me)
+        self._one_shot = True
         profile["dataset"] = me["name"]
         profile["others"] = [{"name": x["name"], "title": title(x)} for x in info["open"] if x["variables"] and x["name"] != me["name"]]
         return profile
 
+    def _tool_source(self):
+        chat = self._desktop.chat["id"] if self._bridged else None
+        link = self.link or {}
+        return self._revision, chat, link.get("name"), link.get("path"), link.get("cases")
+
+    def _tool_ticket(self, saved):
+        """Bind transient desktop state only for execution, never for later report review."""
+        binding = (saved["_execution_id"], id(saved), id(self.ds), id(self.link))
+        if not self._bridged:
+            return binding
+        desk = self._desktop
+        return (*binding, id(desk.chat), desk.chat["session"], desk.stamp, desk.key, desk.sure, id(desk.brain))
+
+    def _tool_current(self, saved, *, review=False):
+        if "_tool_source" not in saved:
+            return True
+        if review and self.link is None and not self._bridged and not self._one_shot:
+            # An offline reader can still review its sealed OMS and unchanged
+            # in-memory data after releasing the injected execution adapter.
+            return saved["_tool_source"][0] == self._revision
+        if self._bridged and (self._desktop.s is not self or (not review and self._desktop.setup != saved["setup"])):
+            return False
+        return saved["_tool_source"] == self._tool_source()
+
     def _runnable(self, plan_id: str) -> dict:
         saved = self.plans.get(plan_id)
         if not saved:
+            raise _expired_plan()
+        if (saved.get("_execution_id") != _execution_id(saved)
+                or not self.ds or saved.get("_snapshot") != _snapshot(self.ds)):
+            self.hold_analysis()
             raise _expired_plan()
         if not self.link:
             raise DataError(L("这份数据不是从 SPSS 里读取的，不能一键运行。", "This data was not read from SPSS, so it cannot be run directly."))
@@ -282,6 +487,8 @@ class Session:
         plan_id = str(d.get("id"))
         with self.lock:
             saved = self._runnable(plan_id)
+            if "_tool_source" in saved or "_reference_chat" in saved or intent.reference_issue(d):
+                raise _expired_plan()
             if d["revision"] != self._revision or ("setup" in d and _rules(d["setup"]) != saved["rules"]):
                 raise _expired_plan()
             cfg = self.config
@@ -313,25 +520,103 @@ class Session:
 
     def run(self, d: dict) -> dict:
         """Execute an explicit plan from a caller that manages its own model connection."""
-        return self._execute(d)
+        from . import syntax_consent
+        saved = self.plans.get(str(d.get("id")))
+        if not saved or not free.asks_first(saved["steps"]) or not syntax_consent.interactive(self):
+            return self._execute(d)
+        try:
+            out = self._execute(d)
+        except spss.DataChanged:
+            self.hold_analysis()
+            raise DataError(syntax_consent.expired()) from None
+        for item in out["steps"]:
+            item["notes"].insert(0, syntax_consent.notice())
+        return out
+
+    def _require_intact(self, saved: dict) -> None:
+        if (not self._tool_current(saved) or saved.get("_execution_id") != _execution_id(saved)
+                or not self.ds or saved.get("_snapshot") != _snapshot(self.ds)):
+            self.hold_analysis()
+            raise _expired_plan()
+
+    def verify_output(self, saved: dict, out: dict) -> None:
+        """Use the same output gate for the desktop, sidebar and legacy Viewer dialog."""
+        self._require_intact(saved)
+        if saved["sample"] and _most_people(out["steps"]) > saved["sample"]["kept"]:
+            raise DataError(L(f"剔除没有生效：应该只算 {saved['sample']['kept']} 份，SPSS 却用了更多。这次结果请不要用，重新读取数据再试。", f"The removal did not work: only {saved['sample']['kept']} responses should count, but SPSS used more. Please do not use this result; read the data again and retry."))
+        sample_audit.attach(self.ds, saved, out)
+        unreadable = [item for item in out["steps"]
+                      if not item.get("free") and (not item.get("table") or not item.get("sources"))]
+        if unreadable:
+            self.unreadable = True
+            details = [item["verdict"] for item in unreadable if not item.get("table") and item.get("verdict")]
+            raise DataError("\n".join(dict.fromkeys([*details, self.hold_message()])))
 
     def _execute(self, d: dict, verify: Callable[[], None] | None = None) -> dict:
+        plan_id = str(d.get("id"))
+        with self.lock:
+            if plan_id in self._running:
+                raise _expired_plan()
+            self._running.add(plan_id)
+        try:
+            return self._execute_once(d, verify)
+        finally:
+            with self.lock:
+                self._running.discard(plan_id)
+
+    def _execute_once(self, d: dict, verify: Callable[[], None] | None) -> dict:
         """Run only syntax generated by this application. The page cannot submit syntax."""
+        from . import syntax_consent
+
         plan_id = str(d.get("id"))
         with self.lock:
             if verify is not None:
                 verify()
             saved = self._runnable(plan_id)
+            ticket = None
+            if "_tool_source" in saved:
+                ticket = self._tool_tickets.pop(plan_id, None)
+                if (ticket != self._tool_ticket(saved)
+                        or not self._tool_current(saved) or d.get("setup", saved["setup"]) != saved["setup"]):
+                    raise _expired_plan()
+                if free.asks_first(saved["steps"]) and not syntax_consent.interactive(self):
+                    raise DataError(syntax_consent.expired())
+            if "_reference_chat" in saved or any("reference" in step for step in saved["steps"]):
+                permit, self._reference_ready = self._reference_ready, None
+                if (not permit or permit[0] != plan_id or permit[1] is not saved
+                        or saved.get("_reference_chat") != (self._revision, permit[2].chat)
+                        or d.get("setup", saved["setup"]) != saved["setup"] or self.link != permit[3]
+                        or not self._reference_current(permit[2], saved["question"], saved["setup"])):
+                    raise _expired_plan()
             self.analysis_hold = True
             self.unreadable = False
 
+        def require_ticket():
+            if self.plans.get(plan_id) is not saved:
+                raise _expired_plan()
+            if ticket is not None and (ticket != self._tool_ticket(saved) or self._bridged and self._desktop.halt):
+                self.hold_analysis()
+                raise _expired_plan()
+
+        def before_run():
+            with self.lock:
+                require_ticket()
+                self._require_intact(saved)
+
+        commands = []
         def submit(syntax: str, *, hidden=False) -> bytes:
             with self.lock:
-                if self.plans.get(plan_id) is not saved:
-                    raise _expired_plan()
+                before_run()
                 command, link = self._named(syntax), self.link
-            return self._quietly(command, link) if hidden else self.runner(command, link)
+                if not hidden:
+                    if reviewed:
+                        syntax_consent.consume(self, saved, command, hidden=False)
+                    commands.append(command)
+            if hidden:
+                return self._quietly(command, link, trial=saved, before_run=before_run)
+            return self._checked_run(command, link, saved, before_run=before_run)
 
+        reviewed = bool(free.asks_first(saved["steps"])) and syntax_consent.interactive(self)
         self._trial(saved, lambda syntax: submit(syntax, hidden=True))
         oms, digest = [], []  # Keep these only in completed records in done. Exclude them from plans, API responses, and reports.
 
@@ -344,18 +629,9 @@ class Session:
 
         out = _read_batches(capture())
         checks = tuple(sha256(data).digest() for data in oms)
-        if saved["sample"] and _most_people(out["steps"]) > saved["sample"]["kept"]:
-            raise DataError(L(f"剔除没有生效：应该只算 {saved['sample']['kept']} 份，SPSS 却用了更多。这次结果请不要用，重新读取数据再试。", f"The removal did not work: only {saved['sample']['kept']} responses should count, but SPSS used more. Please do not use this result; read the data again and retry."))
         with self.lock:
-            if self.plans.get(plan_id) is not saved:
-                raise _expired_plan()
-            sample_audit.attach(self.ds, saved, out)
-            unreadable = [item for item in out["steps"]
-                          if not item.get("free") and (not item.get("table") or not item.get("sources"))]
-            if unreadable:
-                self.unreadable = True
-                details = [item["verdict"] for item in unreadable if not item.get("table") and item.get("verdict")]
-                raise DataError("\n".join(dict.fromkeys([*details, self.hold_message()])))
+            require_ticket()
+            self.verify_output(saved, out)
             repeated = []
             for pid, previous in self.done.items():
                 # An explicit rerun by ID replaces its own result. A second plan
@@ -371,14 +647,18 @@ class Session:
                     repeated.append(pid)
             for pid in repeated:
                 self.done.pop(pid)
-            self.first.setdefault(self.ds.filename, saved["rules"])
+            self.first.setdefault(self._source, saved["rules"])
             replaced = self.done.pop(plan_id, None)
             record = {**saved, "result": out, "digest": digest, "_oms": tuple(oms), "_oms_checks": checks,
-                      "_display_specs": saved["specs"]}
+                      "_procedure_id": _procedure_id(saved),
+                      "_display_specs": saved["specs"], "commands": tuple(commands),
+                      "record_ref": _reference()}
             if replaced and replaced["digest"] != digest:
                 record["updated"] = True
             record["_record_id"] = _record_id(record)
             self.done[plan_id] = record
+            if self.link:
+                self._applied_missing.update(saved["_missing_declarations"])
             self.analysis_hold = False
             self.sample_pending = False
             self.adjustment_pending = False
@@ -393,9 +673,11 @@ class Session:
                 for pid, run in self.done.items():
                     if run["rules"] != rules:
                         continue
-                    if not _record_intact(run):
+                    if (not _record_intact(run) or run.get("_execution_id") != _execution_id(run)
+                            or run.get("_snapshot") != _snapshot(self.ds)):
                         return False
-                    built = plan.build(self.ds, setup, run["steps"], run["question"], limit=len(run["steps"]))
+                    built = plan.build(self.ds, setup, run["steps"], run.get("request") or run["question"],
+                                       limit=len(run["steps"]), structured="_tool_source" in run)
                     if built["sample"] != run["sample"] or _rules(run["setup"]) != rules:
                         return False
                     out = _read_batches(_replay(run, built))
@@ -422,23 +704,32 @@ class Session:
         """Run once without adding output to the Viewer."""
         return self._quietly(syntax, self.link)
 
-    def _quietly(self, syntax: str, target: dict) -> bytes:
+    def _quietly(self, syntax: str, target: dict, *, trial: dict | None = None,
+                 before_run: Callable[[], None] | None = None) -> bytes:
+        from . import syntax_consent
+        if syntax_consent.interactive(self):
+            if trial is not None:
+                syntax_consent.consume(self, trial, syntax, hidden=True)
+            else:
+                syntax_consent.consume_replay(self, syntax)
         link = {**target, "hidden": True}
         try:
-            return self.runner(syntax, link)
+            return self._checked_run(syntax, link, trial, before_run=before_run)
         finally:
             # An ongoing trial belongs to the original dataset even if a new one was opened.
             target.update({k: link[k] for k in ("cases", "variables") if k in link})
 
     def trial(self, saved: dict) -> None:
-        """Test AI-generated syntax silently first. Return SPSS errors verbatim to the AI for correction without cluttering the Viewer."""
+        """Standalone trial for explicit low-level callers only."""
         self._trial(saved, lambda syntax: self.quietly(self._named(syntax)))
 
-    @staticmethod
-    def _trial(saved: dict, submit: Callable[[str], bytes]) -> None:
+    def _trial(self, saved: dict, submit: Callable[[str], bytes]) -> None:
+        from . import syntax_consent
         for syntax, specs in saved["batches"]:
             if specs[0]["method"] != plan.FREE:
                 continue
+            if syntax_consent.interactive(self):
+                syntax_consent.require(self, saved)
             head = "" if syntax.startswith(saved["head"]) else saved["head"] + "\n"
             got = results.free(submit(head + syntax))
             if got["errors"]:
@@ -476,14 +767,16 @@ class Session:
         use = self._included(setup)
         return {"count": len(use), "skipped": len(self.done) - len(use)}
 
-    def report(self, d: dict) -> tuple[str, bytes]:
-        ds, _ = self._need()
+    def report(self, d: dict, *, selection=None) -> tuple[str, bytes]:
+        from . import records
         setup = d.get("setup", {})
-        self.ensure_reportable(setup)
-        use = self._included(setup)
-        if not use:
-            raise DataError(L("还没有按现在的设置运行过分析，先运行一个再生成报告。", "Nothing has been run with the current settings yet. Run an analysis before making the report."))
-        used = {s["name"] for r in use for s in r["scoring"]}
+        with self.lock:
+            ds, _ = self._need()
+            use = records.selected(self, setup, selection)
+            if not use:
+                raise DataError(L("还没有按现在的设置运行过分析，先运行一个再生成报告。", "Nothing has been run with the current settings yet. Run an analysis before making the report."))
+            late = self.first[self._source] != use[-1]["rules"]
+            dataset_name = (self.link or {}).get("name") or free.DATA
         cleaning = None
         if setup.get("clean"):
             cleaning = clean.apply(ds, setup)
@@ -491,17 +784,21 @@ class Session:
         # Use the same plan for the body and appendix so candidate missing codes for unrelated variables are never reported as applied.
         combined = plan.build(ds, setup, [x for r in use for x in r["steps"]], limit=10**6)
         missing = set(combined["missing_variables"])
+        used = {s["name"] for s in combined["scoring"]}
         body = report.build({
             "title": L(f"{Path(ds.filename).stem} 分析报告", f"{Path(ds.filename).stem} analysis report"), "rows": len(ds.frame), "cleaning": cleaning,
-            "late": self.first[ds.filename] != use[-1]["rules"],
+            "late": late,
             "scoped": any(r.get("_confirmed_scope") for r in use),
             "scales": [{"name": s["name"], "items": len(s["items"]), "reverse": s.get("reverse", []), "min": s["min"], "max": s["max"],
                         "method": "mean" if s.get("score") == "mean" else "sum"} for s in setup.get("scales", []) if s["name"] in used],
             "missing": [{"variable": ds.var(m["variable"]).label or m["variable"], "value": m["value"]}
                         for m in setup.get("missing", []) if m["variable"] in missing],
-            "sections": [x for r in use for t, s in zip(r["titles"], r["result"]["steps"]) for x in _sections(r.get("request") or r["question"], t, s)],
+            "sections": [x | {"ref": r["record_ref"], "sources": s.get("sources", []),
+                              "custom": bool(s.get("free"))}
+                         for r in use for t, s in zip(r["titles"], r["result"]["steps"], strict=True)
+                         for x in _sections(_report_question(r), t, s)],
             # Combine the syntax and include data preparation statements only once.
-            "syntax": free.named(free.unstyled(combined["syntax"]), (self.link or {}).get("name") or free.DATA),
+            "syntax": free.named(free.unstyled(combined["syntax"]), dataset_name),
         })
         return L(f"{Path(ds.filename).stem} 分析报告.docx", f"{Path(ds.filename).stem} analysis report.docx"), body
 
@@ -544,8 +841,17 @@ class Session:
         return self.status()
 
     def sent(self, d: dict) -> dict:
-        _, profile = self._need()
-        return ai.describe(profile, d.get("setup", {}))
+        with self.lock:
+            self._require_revision(d)
+            _, profile = self._need()
+            setup = d.get("setup", {})
+            self.require_live(setup)
+            return ai.describe(profile, setup)
+
+    def _require_revision(self, request: dict) -> None:
+        revision = request.get("revision", self._revision)
+        if type(revision) is not int or revision != self._revision:
+            raise DataError(L("对话已改变，请重新提问。", "The chat changed. Please ask again."))
 
     def _unavailable(self, plans: dict) -> dict:
         if self.plans is plans:
@@ -554,13 +860,15 @@ class Session:
 
     def ask(self, d: dict) -> dict:
         with self.lock:
-            if d.get("revision", self._revision) != self._revision:
-                raise DataError(L("对话已改变，请重新提问。", "The chat changed. Please ask again."))
+            self._require_revision(d)
             cfg, plans = self.config, self.plans
             if self.ds is None and not cfg.ready:
                 return self._unavailable(plans)
             ds, profile = self._need()
             setup, question = d.get("setup", {}), str(d.get("question", "")).strip()
+            if issue := intent.reference_issue(d):
+                self.hold_analysis()
+                return {"reply": issue, "steps": [], "syntax": "", "by": "rule"}
             if not question:
                 raise DataError(L("请先写下想分析什么。", "Please write what you want to analyse first."))
             if issue := self.sample_issue(question):
@@ -569,7 +877,11 @@ class Session:
             if issue := scope.issue(question, profile, setup):
                 self.hold_analysis(sample=True)
                 return {"reply": issue, "steps": [], "syntax": "", "by": "rule"}
-            question = question[:2000]
+            if len(question) > 2000:
+                self.hold_analysis()
+                return {"reply": L("问题超过 2000 个字符。请分开提问，保留样本、变量和方法。尚未运行。",
+                                   "The question exceeds 2000 characters. Split it into requests that retain the sample, variables and method. Nothing ran."),
+                        "steps": [], "syntax": "", "by": "rule"}
             if ai.CHEATING.search(question):
                 self.hold_analysis()
                 return {"reply": ai.CHEATING_REPLY, "steps": [], "syntax": "", "by": "rule"}
@@ -580,6 +892,7 @@ class Session:
             except (plan.PlanError, DataError):
                 self.hold_analysis()
                 raise
+            self.require_live(setup)
         # The sidebar may include locally refused turns in its history.
         history, blocked = [], False
         for turn in d.get("history", [])[-6:]:
@@ -587,9 +900,13 @@ class Session:
                 blocked = bool(scope.issue(str(turn.get("content", "")), profile, setup))
             if not blocked:
                 history.append(turn)
+        def validate(steps):
+            if issue := intent.reference_issue(steps):
+                raise plan.PlanError(issue)
+            return plan.build(ds, setup, steps, question)
+
         try:
-            out = ai.ask_model(cfg, question, ai.describe(profile, setup), history,
-                               lambda steps: plan.build(ds, setup, steps, question))
+            out = ai.ask_model(cfg, question, ai.describe(profile, setup), history, validate)
         except Exception as error:
             with self.lock:
                 if self.config is cfg and self.plans is plans:
@@ -602,15 +919,36 @@ class Session:
             if self.config is not cfg or self.plans is not plans:
                 raise DataError(L("数据、模型或分析状态已改变，请重新提问。",
                                   "The data, model or analysis state changed. Please ask again."))
-            if not out["steps"]:
-                self.hold_analysis(adjustment=ai.adjustment_requested(question))
-                return {"reply": out["reply"], "steps": [], "syntax": "", "by": "ai"}
-            if issue := ai.request_issue(question, out["steps"], profile, setup):
+            self.require_live(setup)
+            if issue := intent.reference_issue(out):
                 self.hold_analysis(adjustment=ai.adjustment_requested(question))
                 return {"reply": issue, "steps": [], "syntax": "", "by": "rule"}
-            return {"reply": out["reply"], "by": "ai", **self.prepare(question, setup, out["steps"])}
+            reply = out["reply"]
+            if turn_review.unverified_claim(reply):
+                reply = (L("以下是待运行的分析方案。请以运行后的 SPSS 原表为准。",
+                           "Review this proposed analysis. Results are available only after SPSS runs.")
+                         if out["steps"] else
+                         L("模型没有提交可核对的分析步骤。尚无统计结果，请明确方法和变量后重新提问。",
+                           "The model supplied no verifiable steps. No results are available. Specify the method and variables."))
+            if not out["steps"]:
+                self.hold_analysis(adjustment=ai.adjustment_requested(question))
+                return {"reply": reply, "steps": [], "syntax": "", "by": "ai"}
+            if any(s.get("method") == plan.FREE for s in out["steps"]):
+                # Neither this API nor the legacy Viewer has the interactive
+                # code approval flow of the SPSS editor.
+                self.hold_analysis()
+                return {"reply": L("这个入口只能核对内置分析。自写语法请在 StatSide 语法窗口中单独核对。尚未运行。",
+                                   "This entry supports verified templates only. Review custom syntax separately in the StatSide syntax window. Nothing ran."),
+                        "steps": [], "syntax": "", "by": "rule"}
+            try:
+                ready = self.prepare(question, setup, out["steps"])
+            except plan.PlanError as error:
+                self.hold_analysis(adjustment=ai.adjustment_requested(question))
+                return {"reply": str(error), "steps": [], "syntax": "", "by": "rule"}
+            return {"reply": reply, "by": "ai", **ready}
 
-    def prepare(self, question: str, setup: dict, steps: list[dict], limit: int = plan.MAX_STEPS, *, request: str = "") -> dict:
+    def prepare(self, question: str, setup: dict, steps: list[dict], limit: int = plan.MAX_STEPS, *,
+                request: str = "", plan_request: str = "") -> dict:
         """Generate and store syntax for subsequent execution by ID only."""
         ds, profile = self._need()
         if issue := self.sample_issue(request or question):
@@ -619,25 +957,154 @@ class Session:
         if issue := scope.issue(question, profile, setup) or scope.issue(request, profile, setup):
             self.hold_analysis(sample=True)
             raise plan.PlanError(issue)
-        for text in dict.fromkeys([request, question]):
-            if issue := ai.request_issue(text, steps, profile, setup):
-                self.hold_analysis(adjustment=ai.adjustment_requested(text))
-                raise plan.PlanError(issue)
-        return self._prepare(question, setup, steps, limit, request)
+        if issue := turn_review.request_issue(question, request, steps, profile, setup):
+            self.hold_analysis(adjustment=ai.adjustment_requested(request) or ai.adjustment_requested(question))
+            raise plan.PlanError(issue)
+        return self._prepare(question, setup, steps, limit, request, plan_request=plan_request)
 
     def prepare_confirmed(self, question: str, setup: dict, steps: list[dict]) -> dict:
         """Only the desktop confirmation handler may enter this path, never model tools."""
         _, profile = self._need()
-        if issue := scope_review.conflict(question, profile, setup, steps):
+        if issue := intent.reference_issue(steps) or scope_review.conflict(question, profile, setup, steps):
             self.hold_analysis(sample=True)
             raise plan.PlanError(issue)
         return self._prepare(question, setup, steps, 12, "", confirmed=True)
 
-    def _prepare(self, question, setup, steps, limit, request, *, confirmed=False):
+    def _reference_current(self, offer, question, setup):
+        """Only a verified desktop offer can release the pending adjustment."""
+        from .desk import Desk
+
+        desk = self._desktop
+        return (isinstance(desk, Desk) and desk.s is self and self.link
+                and self.analysis_hold and self.adjustment_pending and not self.sample_pending
+                and isinstance(offer, scope_review.Offer) and offer.consumed and offer.via_tool
+                and offer.reference_context and offer.question == question and desk.setup == setup
+                and offer.unchanged(desk, desk._scope_provider()))
+
+    def prepare_referenced(self, question: str, setup: dict, steps: list[dict]) -> dict:
+        """Bind the user's local reference choice to the exact reviewed regression once."""
+        from . import reference_choice, regression_terms
+
+        with self.lock:
+            ds, profile = self._need()
+            offer = getattr(self._desktop, "_verified_reference", None)
+            try:
+                if (self._reference_ready or not self._reference_current(offer, question, setup)
+                        or scope.issue(question, profile, setup) or not isinstance(steps, list)
+                        or len(steps) != 1 or not isinstance(steps[0], dict)):
+                    raise plan.PlanError(reference_choice.expired())
+                found = intent.reference_request(question, profile, setup)
+                if not found or found[0] != offer.sample:
+                    raise plan.PlanError(reference_choice.expired())
+                sample, variable = found
+                step, = steps
+                regression_terms.validate_step(ds, step)
+                predictors = [*sample["predictors"], *sample["controls"]]
+                if (step["outcome"] != sample["outcome"] or step["predictors"] != predictors
+                        or step["reference"]["field"] != variable["name"]):
+                    raise plan.PlanError(reference_choice.expired())
+                ctx = plan.Context(ds, setup)
+                factor = regression_terms.resolve(ctx, step, [ctx.ref(x) for x in [step["outcome"], *predictors]])
+                labels = [variable["value_labels"].get(str(x), x) for x in variable["levels"]]
+                if factor.level_names != labels or not all(isinstance(label, str) for label in labels):
+                    raise plan.PlanError(reference_choice.expired())
+            except (ValueError, KeyError, TypeError, IndexError, ai.AIError):
+                self.hold_analysis(adjustment=True)
+                raise plan.PlanError(reference_choice.expired()) from None
+
+            ready = self._prepare(question, setup, steps, 1, "", referenced=True)
+            pid = ready["id"]
+            self._reference_ready = pid, self.plans[pid], offer, self.link.copy()
+            return ready
+
+    def _tool_reference(self, question, setup, steps):
+        """Only accept the consumed local regression offer during the desktop handoff."""
+        from . import reference_choice, regression_terms, scope_adapter, tool_review
+
+        offer = getattr(self._desktop, "_verified_reference", None)
+        if (self._reference_ready or len(steps) != 1
+                or isinstance(offer, tool_review.Offer) and not offer.reference_verified
+                or not self._reference_current(offer, question, setup)):
+            raise plan.PlanError(reference_choice.expired())
+        step, = steps
+        regression_terms.validate_step(self.ds, step)
+        sample = scope_adapter.typed_sample(self.ds, setup, offer.sample)
+        if (sample.get("method") != "regression" or sample["mode"] != "all"
+                or step["outcome"] != sample["outcome"]
+                or step["predictors"] != [*sample["predictors"], *sample["controls"]]):
+            raise plan.PlanError(reference_choice.expired())
+        choice = reference_choice.Choice.reviewed(self._desktop, offer)
+        choice.consume(step["reference"])
+        return offer
+
+    def _tool_code_request(self, question, setup, steps, plan_request):
+        """Recover the parent caption only from the active local review, never a tool argument."""
+        from . import syntax_consent
+
+        review = syntax_consent._active.get()
+        if (not self._bridged or not syntax_consent.interactive(self)
+                or not isinstance(review, syntax_consent.Review) or review.replay or review.next_hidden is not True
+                or review.session is not self or review.desk is not self._desktop or not review.current()
+                or review.steps != steps or review.setup != setup or review.question != question
+                or review.plan_request != plan_request or review.snapshot != _snapshot(self.ds)):
+            raise plan.PlanError(syntax_consent.expired())
+        return review.request
+
+    def _prepare_tool(self, question: str, setup: dict, steps: list[dict], *,
+                      confirmed=False, reference=False, plan_request="") -> dict:
+        """Internal desktop handoff after Harness review and explicit user approval.
+
+        The caller owns approval. Only the caller can attest to a reviewed selection.
+        A reference also needs the one-turn offer from the local Choice handler.
+        Neither transcript is a source of executable fields.
+        """
+        with self.lock:
+            self._need()
+            try:
+                if (type(confirmed) is not bool or type(reference) is not bool
+                        or not isinstance(question, str) or not question.strip() or not isinstance(plan_request, str)
+                        or not isinstance(steps, list) or not steps or not all(isinstance(x, dict) for x in steps)
+                        or self._bridged and (self._desktop.s is not self or self._desktop.setup != setup)):
+                    raise plan.PlanError(str(_expired_plan()))
+                # Freeze the exact inputs before any review can call the live bridge.
+                setup, steps = deepcopy(setup), deepcopy(steps)
+                selected = ["selection" in step for step in steps]
+                if any(selected) and (not confirmed or not all(selected) or reference):
+                    raise plan.PlanError(L("样本范围未经完整确认。", "The sample selection has not been confirmed."))
+                offer = self._tool_reference(question, setup, steps) if reference else None
+                request = ""
+                if free.asks_first(steps):
+                    if confirmed or reference or len(steps) != 1:
+                        raise plan.PlanError(str(_expired_plan()))
+                    request = self._tool_code_request(question, setup, steps, plan_request)
+                scoped = confirmed and all(selected)
+                ready = self._prepare(question, setup, steps, 12 if scoped else plan.MAX_STEPS, request,
+                                      confirmed=scoped, referenced=reference, plan_request=plan_request, structured=True)
+            except plan.PlanError:
+                self.hold_analysis()
+                raise
+            except (ai.AIError, TypeError, ValueError, KeyError, IndexError, OverflowError, AttributeError):
+                self.hold_analysis()
+                raise plan.PlanError(str(_expired_plan())) from None
+            pid = ready["id"]
+            self._tool_tickets[pid] = self._tool_ticket(self.plans[pid])
+            if offer is not None:
+                self._reference_ready = pid, self.plans[pid], offer, self.link.copy()
+            return ready
+
+    def _prepare(self, question, setup, steps, limit, request, *, confirmed=False, plan_request="", referenced=False,
+                 structured=False):
         ds, _ = self._need()
-        setup, steps = deepcopy(setup), deepcopy(steps)  # The desktop app may rename items or adjust scoring in place.
+        if not referenced and (issue := intent.reference_issue(steps)):
+            self.hold_analysis()
+            raise plan.PlanError(issue)
+        if not structured:  # The desktop tool already froze its inputs before checking approval.
+            setup, steps = deepcopy(setup), deepcopy(steps)
         try:
-            built = plan.build(ds, setup, steps, question, limit)
+            if structured:
+                built = plan.build(ds, setup, steps, limit=limit, structured=True)
+            else:
+                built = plan.build(ds, setup, steps, request or question, limit)
         except plan.PlanError:
             self.hold_analysis()
             raise
@@ -650,8 +1117,19 @@ class Session:
                            "setup": setup, "rules": _rules(setup), "scoring": built["scoring"], "titles": [s["title"] for s in built["steps"]]}
         if request:
             self.plans[pid]["request"] = request
+        if plan_request:
+            # The full turn was checked against the entire approved proposal.
+            # Preserve it for review, separately from the item chosen to run.
+            self.plans[pid]["plan_request"] = plan_request
         if confirmed:
             self.plans[pid]["_confirmed_scope"] = True
+        if referenced:
+            self.plans[pid]["_reference_chat"] = (self._revision, self._desktop.chat["id"])
+        if structured:
+            self.plans[pid]["_tool_source"] = self._tool_source()
+        self.plans[pid]["_missing_declarations"] = built.pop("_missing_declarations")
+        self.plans[pid]["_snapshot"] = _snapshot(ds)
+        self.plans[pid]["_execution_id"] = _execution_id(self.plans[pid])
         return {"id": pid, **deepcopy(built)}
 
     def export(self) -> tuple[str, bytes]:

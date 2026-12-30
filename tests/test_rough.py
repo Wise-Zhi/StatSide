@@ -6,7 +6,7 @@ import types
 
 import pytest
 
-from statside import agent, ai, desk, lang, plan
+from statside import agent, ai, chats, desk, lang, plan
 from test_agent import FakeAgent
 from test_desk import FakeSpss, NoWindow, SAV, ask, me, my_files  # noqa: F401
 
@@ -143,7 +143,8 @@ def test_says_how_to_add_a_key(me):  # noqa: F811
 def test_plan_shows_progress_before_releasing_the_answers(me):  # noqa: F811
     d, f = me
     t = {"method": "ttest", "group": "gender", "targets": [d.setup["scales"][0]["id"]]}
-    d.agreed = [{"question": "假设一", "why": "", "steps": [t]}, {"question": "假设二", "why": "", "steps": [t]}]
+    d.show_plan([{"question": q, "why": "", "steps": [t], "titles": ["独立样本 t 检验"]}
+                 for q in ("假设一", "假设二")], [])
     f.outputs = ["sav_ttest", "sav_ttest"]
     ask(d, f, desk.GO[0])
     progress = [x for x in f.seen if "2/2" in x]
@@ -156,7 +157,10 @@ def test_paste_with_several_paragraphs(me):  # noqa: F811
     d.brain = FakeAgent(d)
     d.brain.script = [lambda box: "收到。"]
     ask(d, f, "我的论文研究大学生的心理健康。\n\n以往研究认为支持能减少焦虑。\n假设一：社会支持越多，焦虑越低。\n假设二：不同年级的焦虑水平不一样，而且高年级更高，因为面临就业。\n假设三：男生和女生的焦虑水平也不一样。请帮我安排。")
-    assert "以往研究" in d.chat["background"] and "假设三" in d.chat["background"]
+    context = chats.recap(d.log)
+    assert "以往研究" in context and "假设三" in context and not d.chat["background"]
+    ask(d, f, "/undo")
+    assert "以往研究" not in chats.recap(d.log) and "假设三" not in str(d.chat)
 
 
 def test_numbers_wait_for_the_complete_explanation(me):  # noqa: F811
@@ -172,12 +176,12 @@ def test_numbers_wait_for_the_complete_explanation(me):  # noqa: F811
     d.brain.script = [script]
     out = ask(d, f, "男生和女生的焦虑有没有差别")
     assert "t(321)" not in seen[0] and "正在整理结果" in seen[0]
-    assert "有显著差别" not in out and "说反了" in out and "照抄就行" in out and out.count("t(321)") == 1
+    assert "有显著差别" not in out and "说反了" in out and "照抄就行" not in out and out.count("t(321)") == 1
 
 
 def test_typing_on_the_line_goes_back_into_the_box(me):  # noqa: F811
     d, f = me
-    for spot in ("─" * 9, desk.HINT.strip(), "● StatSide  焦虑问卷.sav"):  # Click the divider, instructions or earlier messages, then type.
+    for spot in ("▌ 你  打开", desk.HINT.strip(), "● StatSide  焦虑问卷.sav"):  # Click the question, instructions or an earlier answer.
         clean, i = f.text, f.text.rindex(spot) + 4
         f.text = f.text[:i] + "详细" + f.text[i:]
         d.tick(), d.tick()
@@ -188,7 +192,7 @@ def test_typing_on_the_line_goes_back_into_the_box(me):  # noqa: F811
 
 def test_enter_on_the_line_still_sends(me):  # noqa: F811
     d, f = me
-    i = f.text.rindex("─" * 9) + 4
+    i = f.text.rindex(desk.HINT) + 4
     f.text = f.text[:i] + "/help\n" + f.text[i:]
     d.tick()
     assert "▌ 你  /help" in f.text and "/resume" in f.text
@@ -205,7 +209,7 @@ def test_half_a_question_in_the_box_is_left_alone(me):  # noqa: F811
 def test_deleting_the_line_brings_it_back(me):  # noqa: F811
     d, f = me
     clean = f.text
-    f.text = f.text[:f.text.rindex("─" * 9)]
+    f.text = f.text[:f.text.rindex("> ")]
     d.tick(), d.tick()
     assert f.text == clean
 

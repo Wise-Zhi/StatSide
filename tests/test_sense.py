@@ -8,6 +8,7 @@ from statside import desk, free, plan, results, sense
 from test_agent import me  # noqa: F401
 from test_desk import ask, my_files  # noqa: F401
 from test_free import FACTOR, OK, go, live, spss_says, step  # noqa: F401
+from typed_fixture import typed  # noqa: F401
 
 
 @pytest.mark.parametrize("code,y,x", [
@@ -151,53 +152,56 @@ def test_knows_builtin_features_from_own_code(code, own):
     assert free.own(code) is own
 
 
-def test_own_code_is_shown_first_and_only_runs_after_yes(me):  # noqa: F811
-    d, f, _ = me
+def test_own_code_is_shown_first_and_only_runs_after_yes(typed):
+    d, f = typed.d, typed.f
     d.bridge = spss_says(f)
     one = step(GPL % ("焦虑", "社会支持"), "自定义图")
+    q = "画个特别的图"
+    typed.send(q, "propose_syntax", {"steps": [one]})
+    assert "reason" in "".join(d.log[-1][1]) and not d.asked and not f.hidden
+    args = {"steps": [one | {"reason": "SPSS 菜单里没有这种图，这段代码自己画点。"}]}
+    typed.send(q, "propose_syntax", args)
+    out = "\n".join(d.log[-1][1])
+    assert "要运行 AI 自己写的代码吗" in out and "BEGIN GPL" in out and not f.hidden
+    assert "SPSS 菜单里没有这种图" not in out and "静默试跑" in out
 
-    def first(box):
-        got, bad = box.call("analyse", {"question": "画图", "steps": [one]})
-        assert bad and "reason" in got["error"]
-        assert "waiting" in box.call("analyse", {"question": "画图", "steps": [{**one, "reason": "SPSS 菜单里没有这种图，这段代码自己画点。"}]})[0]
-        return ""
-
-    def second(box):  # The application already ran this exact syntax. The AI only explains it.
-        assert box.results and f.hidden == [True, False] and not box.may_code  # Run a silent trial before the actual analysis.
+    def second(channel):
+        assert channel.box.results and f.hidden == [True, False] and not channel.box.may_code
         return "画好了。"
-    d.brain.script = [first, second, lambda box: "" if "waiting" in box.call("analyse", {"question": "画图", "steps": [{**one, "reason": "菜单里没有这种图，要自己画。"}]})[0] else "没问就跑了"]
-    out = ask(d, f, "画个特别的图")
-    assert "要运行 AI 自己写的代码吗" in out and "SPSS 菜单里没有这种图" in out and "BEGIN GPL" in out and not f.hidden
+
+    typed.allow, typed.action = True, (q, second)
     assert "画好了" in ask(d, f, "同意") and f.hidden
+    typed.action = None
     n = len(f.hidden)
-    assert "要运行 AI 自己写的代码吗" in ask(d, f, "再画一张").split("画好了")[-1] and len(f.hidden) == n  # Consent applies only once.
+    typed.send("再画一张", "propose_syntax", args)
+    assert "要运行 AI 自己写的代码吗" in d.log[-1][1][0] and len(f.hidden) == n
     assert "好，不运行" in ask(d, f, "不用") and len(f.hidden) == n
 
 
 @pytest.mark.parametrize("answer", ["同意", "不用"])
-def test_plan_shows_custom_code_before_running_it(me, answer):  # noqa: F811
-    d, f, _ = me
+def test_plan_shows_custom_code_before_running_it(typed, answer):
+    d, f = typed.d, typed.f
     d.bridge = spss_says(f)
     custom = {**step(GPL % ("焦虑", "社会支持"), "自定义图"), "reason": "菜单里没有这种图，要自己画。"}
 
-    def propose(box):
-        got, bad = box.call("propose_plan", {"items": [{"question": "画图", "why": "检查关系", "steps": [custom]}]})
-        assert not bad and "waiting" in got
-        return ""
-
-    d.brain.script = [propose, lambda _: "画好了。"]
-    assert "分析方案" in ask(d, f, "请先列一个画图方案") and not f.hidden
+    got, bad = typed.send("请先列一个画图方案", "propose_plan",
+                          {"items": [{"question": "画图", "why": "检查关系", "steps": [custom]}]})
+    assert not bad and "waiting" in got and "分析方案" in d.log[-1][1][0] and not f.hidden
     out = ask(d, f, "1")
     assert not f.hidden and "BEGIN GPL" in out and "END GPL" in out
+    typed.allow = True
     ask(d, f, answer)
     assert f.hidden == ([True, False] if answer == "同意" else [])
 
 
-def test_builtin_features_run_without_asking(me):  # noqa: F811
-    d, f, _ = me
+def test_model_written_menu_command_waits_for_approval(typed):
+    d, f = typed.d, typed.f
     d.bridge = spss_says(f)
-    d.brain.script = [lambda box: "好了。" if not box.call("analyse", {"question": "因子", "steps": [step()]})[1] else ""]
-    assert "SPSS 自带的功能" in ask(d, f, "做因子分析") and f.hidden
+    typed.send("做因子分析", "propose_syntax", {"steps": [step()]})
+    preview = "\n".join(d.log[-1][1])
+    assert "FACTOR" in preview and "静默试跑" in preview and not f.hidden and not d.s.done
+    typed.allow, typed.action = True, ("做因子分析", lambda _: "好了。")
+    assert "SPSS 自带的功能" in ask(d, f, "同意") and f.hidden == [True, False]
 
 
 def test_no_guessing_what_a_chart_looks_like():
@@ -232,18 +236,28 @@ def test_a_fixed_version_of_approved_code_is_asked_about_again(me):  # noqa: F81
     ask(d, f, "画个特别的图")
     out = ask(d, f, "同意")
     assert out.count("要运行 AI 自己写的代码吗") == 2 and "没问就跑了" not in out and len(f.hidden) == 1
+    retry = d.brain.heard[-1][1]
+    assert "propose_syntax" in retry and "propose_analysis" in retry and "用 analyse" not in retry
 
 
-def test_outcome_made_in_the_same_step(me):  # noqa: F811
+def test_outcome_made_in_the_same_step(me, monkeypatch):  # noqa: F811
     """In a live session, SPSS computed the dependent variable in the same step. The app then looked for it in the original data and incorrectly reported it missing."""
     d, f, _ = me
     d.bridge = spss_says(f)
     one = {**step("COUNT n5 = Q1 TO Q10 (5).\nT-TEST GROUPS=gender(1 2) /VARIABLES=n5.", "选 5 的题数"), "outcome": "n5", "predictors": ["gender"]}
     got = []
-    d.brain.script = [lambda box: got.append(box.call("analyse", {"question": "x", "steps": [one]})) or "好了。",
-                      lambda box: got.append(box.call("analyse", {"question": "x", "steps": [{**one, "syntax": one["syntax"].replace("=n5", "=S1_score"), "outcome": "S1_score"}]})) or "好了。"]
-    ask(d, f, "男女选 5 的题数")
-    ask(d, f, "焦虑呢")
+    agreed = d.brain.box.agreed
+    def record(*args):
+        got.append(agreed(*args))
+        return got[-1]
+    monkeypatch.setattr(d.brain.box, "agreed", record)
+    second = one | {"syntax": one["syntax"].replace("=n5", "=S1_score"), "outcome": "S1_score"}
+    for i, (question, item) in enumerate([("男女选 5 的题数", one), ("焦虑呢", second)]):
+        d.brain.script = [lambda box: box.call("analyse", {"question":"x", "steps":[item]}) and "",
+                          lambda box: "好了。"]
+        assert "静默试跑" in ask(d, f, question) and len(got) == i and f.hidden == [True, False]*i
+        ask(d, f, "同意")
+        assert f.hidden == [True, False]*(i+1)
     assert not got[0][1] and got[0][0]["results"][0]["roles"] == ["因变量（结果）：n5；自变量（用来解释它的）：性别"]
     assert not got[1][1] and got[1][0]["results"][0]["not_answered"]
 

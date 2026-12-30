@@ -53,6 +53,7 @@ class NoWindow:
     def box(self, lines, below=1): ...
     def home(self, lines): ...
     def front(self): return True
+    def escaped(self): return False
     def spin(self, sign, again): ...
 
 
@@ -88,16 +89,23 @@ def ask(d, f, text, at=None):
 def test_opening_data_runs_nothing(me):
     d, f = me
     assert "正在读数据" in f.seen[0] and not f.ran
-    assert re.search(r"焦虑 +Q1–Q10 +反向题 Q3 Q7", f.text) and re.search(r"社会支持 +Q11–Q22 +未检出候选", f.text) and "反向题对吗？" in f.text
+    assert "焦虑 · 题目 Q1–Q10 · 反向题 Q3, Q7 · 1–5" in f.text
+    assert "社会支持 · 题目 Q11–Q22 · 反向题 未检出候选" in f.text
+    assert "反向题对吗？" in f.text
     assert "p =" not in f.text and not d.chat["plans"]
 
 
-def test_numbers_pick_what_to_do(me):
-    d, f = me
-    f.outputs = ["sav_ttest"]
-    assert "反向题对吗？" in f.text and "1  对" in f.text and "2  不对" in f.text
+@pytest.fixture
+def opening_questionnaire(tmp_path, monkeypatch, preserve_ui_language):
+    from typed_fixture import typed_session
+    yield from typed_session(tmp_path, monkeypatch, confirm=False)
+
+
+def test_numbers_pick_what_to_do(opening_questionnaire):
+    d, f = opening_questionnaire.d, opening_questionnaire.f
+    assert "反向题对吗？" in f.text and "○  确认计分" in f.text and "○  修改计分规则" in f.text
     ask(d, f, "1")
-    assert d.sure and not f.ran and "▌ 你  对" in f.text
+    assert d.sure and not f.ran and "/* 你  确认计分 */" in f.text
 
 
 def test_everything_only_when_asked(me):
@@ -120,14 +128,15 @@ def test_every_test_is_counted_once(me):
 
 def test_input_box_at_the_bottom(me):
     lines = me[1].text.split("\n")
-    assert lines[-4] == "> " and lines[-2:] == [desk.HINT, ""] and lines[-5] == lines[-3] and set(lines[-3]) == {"─"}
+    assert lines[-3:] == [desk.HINT, "> ", ""]
+    assert not any("─" * 9 in x for x in lines)
 
 
 def test_who_said_what(me):
     d, f = me
     t = ask(d, f, "帮我凑个显著的").split("\n")
-    assert "▌ 你  帮我凑个显著的" in t and any(x.startswith("● StatSide  我不能帮忙") for x in t)
-    assert sum(x.startswith("▌ ") for x in t) == 2 and sum(x.startswith("●") for x in t) == 2
+    assert "* ▌ 你  帮我凑个显著的" in t and any(x.startswith("● StatSide  我不能帮忙") for x in t)
+    assert sum(x.startswith("* ▌ ") for x in t) == 2 and sum(x.startswith("●") for x in t) == 2
 
 
 def test_busy_line_replaces_the_input_line(me):
@@ -139,7 +148,7 @@ def test_question_above_its_answer_and_oldest_first(me):
     f.outputs = ["sav_ttest"]
     t = ask(d, f, "男生和女生的焦虑有差别吗")
     order = [t.index(x) for x in ("▌ 你  打开 焦虑问卷", "▌ 你  男生和女生的焦虑有差别吗", "● AI  男与女的焦虑没有明显差别", "t(321)", desk.HINT)]
-    assert order == sorted(order) and t.split("\n")[-4] == "> "
+    assert order == sorted(order) and t.split("\n")[-2] == "> "
     assert t.count("没有发现显著差异") == 0
 
 
@@ -162,7 +171,7 @@ def test_text_typed_while_running_is_kept(me):
     d, f = me
     f.outputs = ["sav_ttest"]
     f.during = lambda: setattr(f, "text", f.text.replace("\n 正在", "\n⠹下一个问 正在"))
-    assert ask(d, f, "男生和女生的焦虑有差别吗").split("\n")[-4] == "> 下一个问"
+    assert ask(d, f, "男生和女生的焦虑有差别吗").split("\n")[-2] == "> 下一个问"
 
 
 def test_erased_window_comes_back(me):
@@ -172,48 +181,103 @@ def test_erased_window_comes_back(me):
     assert desk.HINT in f.text and "326 份" in f.text
 
 
-def test_changing_reversed_items_recomputes_and_is_remembered(me):
-    d, f = me
-    f.outputs = ["sav_ttest", "sav_ttest"]
-    ask(d, f, "男生和女生的焦虑有差别吗")
-    assert "前面的结果作废" in ask(d, f, "反向题是 q3") and f.text.count("t(321)") == 2 and len(f.ran) == 2
-    assert "Q3_R" in f.ran[-1] and "Q7_R" not in f.ran[-1]
-    assert "反向题对吗" not in f.text.split("▌ 你  反向题是 q3")[1] and d.sure
-    assert ask(d, f, "反向题是 Q99").count("Q99 不在量表里") == 1 and len(f.ran) == 2
+@pytest.fixture
+def scoring_chat(tmp_path, my_files, preserve_ui_language, monkeypatch):
+    from typed_fixture import typed_session
+    yield from typed_session(tmp_path, monkeypatch, confirm=False)
 
 
-def test_only_a_person_can_mark_it_checked(me, tmp_path):
-    d, f = me
-    d.again()
-    assert not (tmp_path / "r.json").exists()  # Save settings only after review.
-    ask(d, f, "对")
-    assert "记住了" in f.text
-    f.data = f.data | {"name": "数据集2"}
-    d.tick()
-    d.tick()
-    assert d.sure and "反向题 Q3 Q7" in f.text and "反向题对吗" not in f.text
+def _review_key(h, q, reverse, name="焦虑"):
+    before = json.dumps(h.d.setup)
+    result, bad = h.send(q, "set_scales", {"scales": [{"id": "S1", "name": name, "reverse": reverse}],
+                                           "evidence": q})
+    assert not bad and result["reverse_confirmed"] is False and h.d._score_offer
+    assert json.dumps(h.d.setup) == before
+    count = len(h.f.ran)
+    ask(h.d, h.f, "确认计分")
+    assert h.d.sure and not h.d._score_offer and len(h.f.ran) == count
 
 
-def test_nameless_scales_can_be_named(me):
-    d, f = me
-    for i, x in enumerate(d.setup["scales"], 1):
-        x["name"] = f"量表{i}"
-    d.again()
-    d.draw()
-    assert re.search(r"量表1 +Q1–Q10", f.text)
-    t = ask(d, f, "男生和女生的焦虑有差别吗").split("▌ 你  男生和女生")[1]
-    assert "对不上名字" in t and "例如“量表1是焦虑”" in t
-    t = ask(d, f, "量表1是焦虑量表，量表2叫社会支持").split("▌ 你  量表1是")[1]
-    assert re.search(r"  焦虑 +Q1–Q10", t) and re.search(r"  社会支持 +Q11–Q22", t) and "量表1 " not in t.split("●")[1]
-    assert not d.rename("量表1是什么") and not d.rename("量表9是抑郁")
+def _compare_anxiety(h, output):
+    h.f.outputs = [output]
+    step = {"method": "ttest", "targets": ["S1"], "group": "gender"}
+    offer = h.propose("男生和女生的焦虑有差别吗", {"mode": "all", "steps": [step]})
+    h.confirm(offer, allow=True)
+    assert "t(321)" in str(h.d.log[-1])
 
 
-def test_no_reversed_items(me):
-    d, f = me
-    ask(d, f, "没有反向题")
+def test_changing_reversed_items_recomputes_and_is_remembered(scoring_chat):
+    h = scoring_chat
+    ask(h.d, h.f, "确认计分")
+    _compare_anxiety(h, "sav_ttest")
+    _review_key(h, "反向题是 q3", ["Q3"])
+    assert h.d.s.analysis_hold and not h.d.s.done and len(h.f.ran) == 1
+    _compare_anxiety(h, "../oms_scope/only_q3")
+    assert "Q3_R" in h.f.ran[-1] and "Q7_R" not in h.f.ran[-1] and len(h.f.ran) == 2
+    saved = h.d.s.memory.recall(h.d.s.ds, [])
+    assert saved["scales"][0]["reverse"] == ["Q3"]
+    q = "反向题是 Q99"
+    result, bad = h.send(q, "set_scales", {"scales": [{"id": "S1", "name": "焦虑", "reverse": ["Q99"]}], "evidence": q})
+    assert bad and result["error"] and not h.d._score_offer and len(h.f.ran) == 2
+
+
+def test_old_table_after_a_scoring_change_blocks_export(scoring_chat):
+    h = scoring_chat
+    d, f = h.d, h.f
+    ask(d, f, "确认计分")
+    _compare_anxiety(h, "sav_ttest")
+    _review_key(h, "反向题是 q3", ["Q3"])
+    assert not d.s.done and d.s.analysis_hold and not d.mine()
+    # The old table is deliberately returned for the newly approved key.
     f.outputs = ["sav_ttest"]
-    ask(d, f, "男生和女生的焦虑有差别吗")
-    assert "_R" not in f.ran[-1]
+    step = {"method": "ttest", "targets": ["S1"], "group": "gender"}
+    offer = h.propose("男生和女生的焦虑有差别吗", {"mode": "all", "steps": [step]})
+    h.allow = True
+    ask(d, f, "确认范围")
+    assert offer.consumed and len(f.ran) == 2 and d.s.analysis_hold
+    for cmd in ("/check", "/paper", "/syntax"):
+        ask(d, f, cmd)
+        assert "t(321)" not in str(d.log[-1]) and not d.mine()
+    from statside.data import DataError
+    with pytest.raises(DataError):
+        d.s.ensure_reportable(d.setup)
+
+
+def test_only_a_person_can_mark_it_checked(scoring_chat):
+    d, f = scoring_chat.d, scoring_chat.f
+    assert not d.s.memory.count() and not d.sure
+    ask(d, f, "对")
+    assert d.sure and d.s.memory.count() == 1 and not f.ran
+    ask(d, f, "/new")
+    assert not d.sure and d._score_offer and "反向题对吗" in f.text and not f.ran
+
+
+def test_nameless_scales_can_be_named(scoring_chat):
+    h = scoring_chat
+    for i, x in enumerate(h.d.setup["scales"], 1):
+        x["name"] = f"量表{i}"
+    q = "量表1是焦虑量表，量表2叫社会支持"
+    changes = [dict(id=x["id"], name=n, reverse=x["reverse"]) for x, n in
+               zip(h.d.setup["scales"], ("焦虑量表", "社会支持"), strict=True)]
+    result, bad = h.send(q, "set_scales", {"scales": changes, "evidence": q})
+    assert not bad and result["waiting"] and h.d.setup["scales"][0]["name"] == "量表1"
+    ask(h.d, h.f, "确认计分")
+    assert [x["name"] for x in h.d.setup["scales"]] == ["焦虑量表", "社会支持"]
+    h.turn("量表1是什么", lambda channel: "OK")
+    result, bad = h.send("量表9是抑郁", "set_scales", {"scales": [dict(id="S9", name="抑郁", reverse=[])],
+                                                 "evidence": "量表9是抑郁"})
+    assert bad and not h.d._score_offer and not h.f.ran and len(h.d.setup["scales"]) == 2
+
+
+def test_no_reversed_items(scoring_chat):
+    h = scoring_chat
+    _review_key(h, "没有反向题", [])
+    step = {"method": "ttest", "targets": ["S1"], "group": "gender"}
+    offer = h.propose("男生和女生的焦虑有差别吗", {"mode": "all", "steps": [step]})
+    h.f.outputs = ["sav_ttest"]
+    h.allow = True
+    ask(h.d, h.f, "确认范围")
+    assert offer.consumed and len(h.f.ran) == 1 and "_R" not in h.f.ran[-1]
 
 
 def test_cheating_runs_nothing(me):
@@ -328,22 +392,29 @@ def test_lists_files_then_a_number_opens_one(empty, my_files):
 
 def test_path_opens_at_once(empty, my_files):
     d, f = empty
-    ask(d, f, f"帮我分析 {my_files['下载'] / '焦虑问卷.xlsx'}")
+    ask(d, f, f"/open {my_files['下载'] / '焦虑问卷.xlsx'}")
     assert f.data["path"].endswith("焦虑问卷.sav")
     d.tick(), d.tick()
-    assert "没有“没有.xlsx”，只有这些" in ask(d, f, str(my_files["下载"] / "没有.xlsx"))
+    assert "没有“没有.xlsx”，只有这些" in ask(d, f, "/open " + str(my_files["下载"] / "没有.xlsx"))
 
 
 def test_name_that_is_nowhere(empty):
     d, f = empty
-    assert "没有找到叫“课题三”" in ask(d, f, "课题三")
+    assert "没有找到叫“课题三”" in ask(d, f, "/open 课题三")
 
 
-def test_file_words_never_reach_the_ai(me, monkeypatch):
+def test_explicit_open_stays_local_ordinary_file_questions_are_messages(me, monkeypatch):
+    from test_agent import FakeAgent
     d, f = me
+    d.brain = FakeAgent(d)
     monkeypatch.setattr(d.s, "ask", lambda *_: pytest.fail("发出去了"))
-    assert "没有找到" in ask(d, f, "打开课题三文件夹")
-    assert "没有找到" in ask(d, f, "C:\\没有这个\\a.xlsx")
+    assert "没有找到" in ask(d, f, "/open 课题三文件夹")
+    assert "没有找到" in ask(d, f, "/open C:\\没有这个\\a.xlsx")
+    assert not d.brain.heard
+    d.brain.script = [lambda _: "收到。"] * 2
+    for question in ("打开课题三文件夹", "这个文件是什么意思？"):
+        ask(d, f, question)
+        assert d.brain.box.q == question and not d.pending and not f.ran
 
 
 def test_same_excel_is_not_converted_twice(my_files):
@@ -392,7 +463,7 @@ def test_enter_pressed_while_stray_text_is_moved_into_the_box(me):
 
 
 @pytest.mark.parametrize("cut", range(1, 9))
-@pytest.mark.parametrize("where", ["● ", "反向题对吗", "────", "/ 命令"])
+@pytest.mark.parametrize("where", ["● ", "反向题对吗", "▌ 你", "/ 命令"])
 def test_a_sentence_typed_elsewhere_arrives_whole(me, cut, where):
     """A redraw while typing elsewhere moved only the first half into the input box. On a real system the assistant received only the second half."""
     d, f = me
@@ -435,14 +506,15 @@ def test_typed_text_that_starts_like_what_follows(before, at, text):
     assert desk.typed(before, before[:at] + text + before[at:]) == " ".join(text.split())
 
 
-def test_wrong_reversed_items_are_asked_for_and_fixed(me):
-    d, f = me
-    assert "哪些是反向题" in ask(d, f, "2") and not d.sure
-    ask(d, f, "Q3 Q5")
-    assert d.setup["scales"][0]["reverse"] == ["Q3", "Q5"] and d.sure
-    d.again()
-    ask(d, f, "反向题不对"), ask(d, f, "无")
-    assert all(not x["reverse"] for x in d.setup["scales"])
+def test_wrong_reversed_items_are_asked_for_and_fixed(scoring_chat):
+    h = scoring_chat
+    h.turn("反向题不对", lambda channel: "哪些是反向题？")
+    assert not h.d.sure and not h.d._score_offer
+    _review_key(h, "Q3 Q5", ["Q3", "Q5"])
+    assert h.d.setup["scales"][0]["reverse"] == ["Q3", "Q5"]
+    h.turn("反向题不对", lambda channel: "哪些是反向题？")
+    _review_key(h, "没有反向题", [])
+    assert all(not x["reverse"] for x in h.d.setup["scales"]) and not h.f.ran
 
 
 def test_typed_help_is_not_mistaken_for_the_hint(me):

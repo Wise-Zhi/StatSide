@@ -11,6 +11,7 @@ from zipfile import ZipFile
 import pytest
 
 from statside import ai, lang, plan, results, spss
+from statside.data import DataError
 from statside.server import Session
 from test_report import W, grid, paragraphs, parts
 
@@ -110,7 +111,8 @@ def test_round_trip_and_real_report(survey, monkeypatch):
     assert "_oms" not in s.plans[pid] and s.plans == plans
 
 
-def test_mixed_batches_preserve_original_tables_and_warnings(sav):
+@pytest.mark.parametrize("unexpected_settings", [False, True])
+def test_mixed_batches_preserve_verified_tables_and_reject_unexpected_settings(sav, unexpected_settings):
     s, _, setup = sav
     lang.use("en")
     steps = [
@@ -126,7 +128,13 @@ def test_mixed_batches_preserve_original_tables_and_warnings(sav):
         <pivotTable subType="Warnings"><dimension><category text="Warning"><cell text="Original warning"/></category></dimension></pivotTable>
         <pivotTable subType="Notes"><dimension><category text="Weight"><cell text="wt"/></category></dimension></pivotTable>
         </command></outputTree>"""
-    batches = [oms(n).replace(b"</outputTree>", extra) for n in ("english_1", "sav_ttest", "sav_paired")]
+    batches = [oms(n) for n in ("english_1", "sav_ttest", "sav_paired")]
+    if unexpected_settings:
+        batches = [b.replace(b"</outputTree>", extra) for b in batches]
+        with pytest.raises(DataError):
+            run(s, setup, steps, *batches)
+        assert s.analysis_hold and not s.done
+        return
     pid, got = run(s, setup, steps, *batches)
     assert len(steps) > plan.MAX_STEPS and all(t["lines"] or t.get("free") for t in got["steps"])
     before = deepcopy(s.done[pid])
@@ -137,8 +145,7 @@ def test_mixed_batches_preserve_original_tables_and_warnings(sav):
     item = s.done[pid]
     assert item["titles"] == ["描述统计", "信度分析", "相关分析", "相关分析", "独立样本 t 检验", "Custom test", "配对样本 t 检验"]
     now = item["result"]
-    assert now["problems"] == ["Original warning"]
-    assert len(now["settings"]) == 1 and "设置了Weight：wt" in now["settings"][0]
+    assert not now["problems"] and not now["settings"]
     assert "Independent Samples Test" in now["steps"][4]["sources"]
     custom = now["steps"][5]
     assert "因变量" in custom["roles"][0] and "SPSS 算好了" in custom["verdict"]
@@ -206,13 +213,21 @@ def test_repeated_run_uses_only_the_last_output_and_new_data_starts_empty(sav):
     s, _, setup = sav
     pid, _ = run(s, setup, [PAIR], oms("sav_paired"))
     second, _ = run(s, setup, [CORR], oms("sav_correlation"))
-    updated = oms("sav_paired").replace(b'number="-31.004062022626"', b'number="-28.25"')
+    bad = oms("sav_paired").replace(b'number="-31.004062022626"', b'number="-28.25"')
+    assert bad != oms("sav_paired")
+    s.runner = lambda syntax, link: bad
+    with pytest.raises(DataError):
+        s.run({"id": pid})
+    assert s.analysis_hold and list(s.done) == [pid, second]
+    # A valid rerun can carry a new timestamp or other non-numeric XML.
+    updated = oms("sav_paired").replace(b"</outputTree>", b"<!-- second run --></outputTree>")
     s.runner = lambda syntax, link: updated
     s.run({"id": pid})
     s.runner = forbidden
     lang.use("en")
     assert s.reword(setup) is True and list(s.done) == [second, pid]
-    assert "t(322) = −28.25" in s.done[pid]["result"]["steps"][0]["lines"][0]
+    assert zlib.decompress(s.done[pid]["_oms"][0]) == updated != oms("sav_paired")
+    assert "t(322) = −31.00" in s.done[pid]["result"]["steps"][0]["lines"][0]
     s.open("new.sav", s.content)
     assert not s.done and s.reword(setup) is True
 

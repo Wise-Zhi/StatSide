@@ -33,16 +33,109 @@ def find(docs, req):
     return [d for d in docs if d["name"] == req.get("name") and req.get("path") in (None, d["path"])]
 
 
-def snapshot(client, doc, target):
+def _path_key(path):
+    """Compare SPSS paths with caller paths without resolving or opening files."""
+    return os.path.normcase(os.path.normpath(path)) if path != "" else ""
+
+
+def _snapshot_target(client, docs, req):
+    if req.get("active_only"):
+        # A verification request must never bring an inactive document to the
+        # front. Check the document list as well as the active proxy.
+        if "name" not in req or "path" not in req:
+            return None
+        active = client.GetActiveDataDoc()
+        if active is None:
+            return None
+        current = info(active)
+        if current["name"] != req["name"] or _path_key(current["path"]) != _path_key(req["path"]):
+            return None
+        same = [d for d in docs if d["name"] == current["name"] and _path_key(d["path"]) == _path_key(current["path"])]
+        return current if len(same) == 1 and same[0] == current else None
+    # read_active() sends name="" even when no particular document was requested.
+    if req.get("name", "") == "" and "path" not in req:
+        active = client.GetActiveDataDoc()
+        return info(active) if active is not None else None
+
+    matches = docs
+    if "name" in req:
+        matches = [d for d in matches if d["name"] == req["name"]]
+    if "path" in req:
+        path = _path_key(req["path"])
+        matches = [d for d in matches if _path_key(d["path"]) == path]
+    if len(matches) != 1:
+        return None
+    target = matches[0]
+    if activate(target["name"]):
+        # DATASET ACTIVATE can only address a name, even when a path was supplied.
+        if sum(d["name"] == target["name"] for d in docs) != 1:
+            return None
+    else:
+        # Bare XSAVE would silently read the wrong document if this one is inactive.
+        active = client.GetActiveDataDoc()
+        if active is None or info(active) != target:
+            return None
+    return target
+
+
+def _at_path(client, path):
+    docs = client.GetDataDocuments()
+    return [d for d in (docs.GetItemAt(i) for i in range(docs.Size()))
+            if _path_key(d.GetDocumentPath() or "") == path]
+
+
+def _open_history(client, req):
+    """Switch only from the confirmed source, then verify the actual active target."""
+    expected = req["expected"]
+    path = _path_key(req["file"])
+    if not path:
+        return {"done": False}
+    matches = _at_path(client, path)
+    if len(matches) > 1:
+        return {"done": False}
+
+    source = client.GetActiveDataDoc()
+    if source is None or source.GetCaseCount() <= 0 or source.GetVariableCount() <= 0:
+        if expected is not None:
+            return {"done": False}
+    elif (not isinstance(expected, dict) or expected.get("name") != (source.GetDatasetName() or "")
+          or _path_key(expected["path"]) != _path_key(source.GetDocumentPath() or "")):
+        return {"done": False}
+
+    if matches:
+        doc = matches[0]
+        name = doc.GetDatasetName() or ""
+        doc.SetAsActiveDataDoc()
+    else:
+        # OpenDataDoc already activates the new document. Never retry a failed switch.
+        doc = client.OpenDataDoc(req["file"])
+        name = doc.GetDatasetName() or ""
+        if _path_key(doc.GetDocumentPath() or "") != path:
+            return {"done": False}
+
+    matches = _at_path(client, path)
+    if len(matches) != 1 or (matches[0].GetDatasetName() or "") != name:
+        return {"done": False}
+    current = info(client.GetActiveDataDoc())
+    if (current["name"] != name or _path_key(current["path"]) != path
+            or current["cases"] <= 0 or current["variables"] <= 0):
+        return {"done": False}
+    return current
+
+
+def snapshot(client, doc, target, active_only=False):
     """Copy unmodified files directly from disk to leave the user's Viewer untouched."""
-    if not doc["modified"] and doc["path"].lower().endswith((".sav", ".zsav")):
+    # An on-disk file may have been replaced independently of the in-memory
+    # document. Live checks must observe the actual cases that SPSS would run.
+    if not active_only and not doc["modified"] and doc["path"].lower().endswith((".sav", ".zsav")):
         try:
             shutil.copyfile(doc["path"], target)
             return
         except OSError:
             pass
     # XSAVE includes unsaved changes without changing the original file's name or location.
-    client.RunSyntax("%sXSAVE OUTFILE='%s'.\nEXECUTE." % (activate(doc["name"]), quoted(target)))
+    select = "" if active_only else activate(doc["name"])
+    client.RunSyntax("%sXSAVE OUTFILE='%s'.\nEXECUTE." % (select, quoted(target)))
 
 
 def quoted(path):
@@ -53,6 +146,11 @@ def handle(client, req):
     out = {}
     if req["op"] == "open":
         utf8()
+        if req.get("history") is True:
+            try:
+                return _open_history(client, req)
+            except Exception:  # A disappearing document or failed activation invalidates confirmation.
+                return {"done": False}
         plain = lambda x: os.path.normcase(os.path.normpath(x or "?"))
         docs = client.GetDataDocuments()
         same = [d for d in (docs.GetItemAt(i) for i in range(docs.Size())) if plain(d.GetDocumentPath()) == plain(req["file"])]
@@ -74,14 +172,33 @@ def handle(client, req):
             return {"done": False}
         return {"done": "EXTENSION" in said and 'subType="Warnings"' not in said and not re.search(r"<line>\s*(&gt;|>)", said)}
     if req["op"] == "snapshot":
-        docs = opened(client)
-        want = find(docs, req)
-        out = dict(want[0] if want else info(client.GetActiveDataDoc()), open=docs)
-        if out["variables"]:
-            snapshot(client, out, req["file"])
+        # The standalone reader inspects dimensions before checking done.
+        failed = {"done": False, "variables": 0, "cases": 0}
+        try:
+            docs = opened(client)
+            target = _snapshot_target(client, docs, req)
+            if not target or not target["variables"]:
+                return failed
+            snapshot(client, target, req["file"], req.get("active_only", False))
+            # XSAVE can produce a file even if SPSS only warned about a failed
+            # activation. Re-resolve the request and bind both halves of the identity.
+            docs = opened(client)
+            current = _snapshot_target(client, docs, req)
+            if not current or any(current[k] != target[k] for k in ("name", "path", "cases", "variables")):
+                return failed
+            out = dict(current, open=docs)
+        except Exception:  # Do not consult a stale output file or retry against the active dataset.
+            return failed
     elif req["op"] == "run":
         docs = opened(client)
-        same = find(docs, req)
+        active_only = req.get("active_only", False)
+        if active_only:
+            target = _snapshot_target(client, docs, req)
+            if target is None:
+                return {"done": False, "gone": True}
+            same = [target]
+        else:
+            same = find(docs, req)
         # An unnamed dataset cannot be targeted explicitly, so it is safe only when it is the sole dataset.
         if not same or not (activate(req["name"]) or len(docs) == 1):
             out["gone"] = True
@@ -91,10 +208,16 @@ def handle(client, req):
             hide, back = ("PRESERVE.\nSET PRINTBACK=NONE.\n", "\nRESTORE.") if req.get("quiet") else ("", "")
             client.RunSyntax(
                 "%s%sOMS /SELECT ALL /DESTINATION FORMAT=OXML OUTFILE='%s' VIEWER=%s /TAG='statside'.\n%s\nOMSEND TAG=['statside'].%s"
-                % (hide, activate(req["name"]), quoted(req["file"]), "NO" if req.get("hidden") else "YES", req["syntax"].rstrip(), back))
+                % (hide, "" if active_only else activate(req["name"]), quoted(req["file"]), "NO" if req.get("hidden") else "YES", req["syntax"].rstrip(), back))
             if hide:
                 tidy_log(client)
-            out.update(find(opened(client), req)[0])  # Include the score columns we added to avoid false alarms on the next check.
+            if active_only:
+                current = _snapshot_target(client, opened(client), req)
+                if current is None or current["cases"] != req["cases"]:
+                    return {"done": False, "changed": True}
+                out.update(current)
+            else:
+                out.update(find(opened(client), req)[0])  # Include the score columns we added to avoid false alarms on the next check.
     out["done"] = os.path.exists(req["file"])
     return out
 

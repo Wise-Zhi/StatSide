@@ -1,15 +1,15 @@
 """A vanished SPSS Python client must not cause a second submission or stale report."""
+from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import Mock
+from urllib.parse import urlsplit
 import queue
-import urllib.error
-import urllib.request
 
 import pytest
 
 from statside import ai, chats, desk, stream
-from test_agent import me  # noqa: F401
 from test_desk import ask, my_files  # noqa: F401
+from typed_fixture import typed  # noqa: F401
 
 
 def test_a_briefly_hidden_spss_window_does_not_invalidate_a_live_request(monkeypatch):
@@ -22,47 +22,78 @@ def test_a_briefly_hidden_spss_window_does_not_invalidate_a_live_request(monkeyp
     assert b.p.stdin.write.call_count == 1
 
 
-def test_closed_channel_interrupts_current_turn_and_survives_restart(me):
-    d, f, folder = me
+def test_closed_channel_interrupts_current_turn_and_survives_restart(typed):
+    d, f = typed.d, typed.f
     q = "请计算焦虑和社会支持的 Pearson 相关"
-    args = {"question":q,"steps":[{"method":"correlation","targets":["S1","S2"]}]}
-    ask(d, f, "对")
-    f.outputs=["sav_correlation"]
-    d.brain.script = [lambda box: str(box.call("analyse", args)[1])]
-    ask(d, f, q)
-    assert d.s.done and len(f.ran)==1
-    first = len(d.s.done)
+    steps = [{"method": "correlation", "targets": ["S1", "S2"], "kind": "pearson"}]
+    args = {"mode": "all", "steps": steps}
+    offer = typed.propose(q, args)
+    f.outputs = ["sav_correlation"]
+    typed.confirm(offer, allow=True)
+    assert len(d.s.done) == len(f.ran) == 1
+    first = list(d.s.done)
+    ref = d.s.done[first[0]]["record_ref"]
     submitted = []
+
     def bridge(**kwargs):
-        if kwargs["op"]=="run":
+        if kwargs["op"] == "run":
             submitted.append(kwargs["op"])
             raise ConnectionError("private bridge details")
         return f(**kwargs)
+
     d.bridge = bridge
-    calls = []
-    def script(box):
-        for _ in range(3):
-            calls.append(box.call("analyse", args))
-        calls.append(box.call("write_report",{}))
-        return "r(321) = −.34"
-    d.brain.script = [script]
-    ask(d, f, q)
-    assert submitted == ["run"] and len(calls)==4 and all(bad for _, bad in calls)
+    offer = typed.propose(q, args)
+    channel = d.brain.live.channel
+    assert not submitted and channel.sealed
+    typed.allow = True
+    try:
+        ask(d, f, "确认范围")
+    finally:
+        typed.allow = False
+    assert offer.consumed and d._scope_offer is None and len(typed.reviews) == 2
+    assert typed.reviews[-1]["user_message"] == q and typed.reviews[-1]["proposal"] == offer.sample
+    # The original SDK turn cannot ask the failed connection to rerun or publish.
+    calls = [channel.call("analyse", {"question": q, "steps": steps}) for _ in range(3)]
+    calls.append(channel.call("write_report", {}))
+    assert submitted == ["run"] and len(calls) == 4 and all(bad for _, bad in calls)
     assert all("private bridge details" not in str(response) for response, _ in calls)
-    assert d.s.analysis_hold and len(d.s.done)==first and not d.s.plans
-    assert chats.latest(d.home,d.data["path"])["analysis_hold"]
-    assert chats.latest(d.home,d.data["path"])["bridge_interrupted"]
+    assert d.s.analysis_hold and list(d.s.done) == first and not d.s.plans and not d.s._tool_tickets
+    saved = chats.latest(d.home, d.data["path"])
+    assert saved["analysis_hold"] and saved["bridge_interrupted"]
+    assert "private bridge details" not in str(saved) and "private bridge details" not in f.text
     answer = " ".join(d.log[-1][1])
-    assert "SPSS" in answer and "r(321)" not in answer
-    for command in ("/check", "看语法", "写报告", "复现包"):
+    assert "SPSS" in answer and "中断" in answer and "r(321)" not in answer
+    for command in ("确认范围", "/check", "/paper"):
         ask(d, f, command)
-        assert "r(321)" not in " ".join(d.log[-1][1]) and not d.mine()
-    assert submitted==["run"]
+        assert ref not in str(d.log[-1]) and "r(321)" not in str(d.log[-1]) and not d.mine()
+    for command, tool, params in (("看语法", "show_result", {"view": "syntax"}),
+                                  ("写报告", "write_report", {}), ("复现包", "make_package", {})):
+        result, bad = typed.send(command, tool, params)
+        assert bad == (tool != "show_result")
+        assert "private bridge details" not in str(result)
+        assert not any(s in str(d.log[-1]) for s in ("r(321)", ref, "CORRELATIONS"))
+        assert not d.mine() and not d.asked and not d.s.plans and d.s.analysis_hold
+    assert submitted == ["run"] and len(typed.reviews) == 2
+    assert not list(d.folder().glob("*.zip")) and not list(d.folder().glob("*.docx"))
+
+    # Open a new Desk against the persisted chat, without reusing an SDK session.
+    restarted = desk.Desk(f, d.s.memory.path, ai.Config(), d.window, brain=desk.Brain(d.home))
+    try:
+        restarted.tick()
+        restarted.tick()
+        assert restarted.chat["id"] == saved["id"] and restarted.chat["bridge_interrupted"]
+        assert "中断" in str(restarted.log[-1]) and restarted.s.analysis_hold
+        assert not restarted.s.done and not restarted.s.plans and not restarted.chat["session"]
+        ask(restarted, f, "/check")
+        assert ref not in str(restarted.log[-1]) and "r(321)" not in str(restarted.log[-1])
+        assert len(f.ran) == 1 and not restarted.mine() and not restarted.s._tool_tickets
+    finally:
+        restarted.brain.close()
 
 
 @pytest.mark.parametrize("changed", ["none", "session", "dataset", "unknown", "live", "terminal"])
-def test_restore_only_the_editor_channel_after_a_dead_worker(me, monkeypatch, tmp_path, changed):
-    d, f, _ = me
+def test_restore_only_the_editor_channel_after_a_dead_worker(typed, monkeypatch, tmp_path, changed):
+    d, f = typed.d, typed.f
     d.chat["bridge_interrupted"] = True
     d._hold_turn()
     old = desk.Bridge.__new__(desk.Bridge)
@@ -95,31 +126,48 @@ def test_restore_only_the_editor_channel_after_a_dead_worker(me, monkeypatch, tm
     if changed=="none":
         assert new is opened[0] and d.bridge is new
         assert not new.closed and "中断" in " ".join(d.log[-1][1])
+        assert new.owner is None
+        old.close.assert_called_once_with()
     else:
         assert new is None and (not opened or opened[0].closed)
-    assert not f.ran and d.s.analysis_hold and not d.s.plans
+        assert d.bridge is old
+    assert not f.ran and d.s.analysis_hold and not d.s.plans and not typed.reviews
 
 
 def test_closed_turn_cannot_forward_another_provider_request(monkeypatch):
-    forward=Mock(side_effect=TimeoutError)
+    # Pass a real HTTP request through Tap's handler, using only in-memory streams.
+    server = SimpleNamespace(server_address=("127.0.0.1", 1), serve_forever=Mock(),
+                             shutdown=Mock(), server_close=Mock())
+
+    def bind(address, handler):
+        assert address == ("127.0.0.1", 0)
+        server.handler = handler
+        return server
+
+    monkeypatch.setattr(stream, "ThreadingHTTPServer", bind)
+    forward = Mock(side_effect=TimeoutError)
     monkeypatch.setattr(ai, "model_urlopen", forward)
-    stopped=[True]
-    tap=stream.Tap("https://service.invalid", lambda _: None, blocked=lambda:stopped[0])
+    stopped = [True]
+    tap = stream.Tap("https://service.invalid", lambda _: None, blocked=lambda: stopped[0])
     try:
-        opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
         def invoke():
-            req=urllib.request.Request(tap.url+"/v1/messages", b"{}")
-            with pytest.raises(urllib.error.HTTPError) as info:
-                opener.open(req, timeout=4)
-            assert info.value.code==400
-            info.value.close()
+            path = urlsplit(tap.url).path + "/v1/messages"
+            raw = f"POST {path} HTTP/1.0\r\nHost: localhost\r\nContent-Length: 2\r\n\r\n".encode() + b"{}"
+            out = BytesIO()
+            request = SimpleNamespace(makefile=lambda *_: BytesIO(raw), sendall=out.write)
+            server.handler(request, ("127.0.0.1", 2), server)
+            assert out.getvalue().split(b"\r\n", 1)[0].split()[1] == b"400"
+
         invoke()
         invoke()
         assert not tap.turn.disconnected
         forward.assert_not_called()
-        stopped[0]=False
+        stopped[0] = False
         tap.begin()
         invoke()
-        assert forward.call_count==1 and tap.turn.disconnected
+        assert forward.call_count == 1 and tap.turn.disconnected
+        assert forward.call_args.args[0].full_url == "https://service.invalid/v1/messages"
+        invoke()
+        assert forward.call_count == 1
     finally:
         tap.close()

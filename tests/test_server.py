@@ -40,7 +40,7 @@ def live(tmp_path, monkeypatch, scripted_model):
     s = Session()
     scripted_model(s)
     p = s.open("问卷.sav", dirty(tmp_path), {"path": "", "name": "数据集1", "cases": 326, "variables": 26})
-    setup = {"clean": [], "scales": p["scales"], "missing": [{"variable": m["variable"], "value": m["value"]} for m in p["missing_codes"]]}
+    setup = {"clean": [], "scales": p["scales"], "missing": [{"variable": "age", "value": 999}]}
     return s, setup, ran
 
 
@@ -67,11 +67,20 @@ def test_report_only_claims_used_missing_codes(live, monkeypatch):
     assert "MISSING VALUES age " not in ran[0]
     assert "年龄的 999" not in words(s.report({"setup": setup})[1])
     # When an age analysis is added to the same report, include this record in both the explanation and the syntax.
-    monkeypatch.setattr(spss, "run", lambda syntax, link: (ROOT / "tests/spss27/sav_descriptives.xml").read_bytes())
+    monkeypatch.setattr(spss, "run", lambda syntax, link: (ROOT / "tests/oms_scope/dirty_descriptives.xml").read_bytes())
     r = s.prepare("描述统计", setup, [{"method": "descriptives", "targets": ["gender", "age", "S1"]}])
     s.run({"id": r["id"]})
     body = words(s.report({"setup": setup})[1])
     assert "年龄的 999" in body and "MISSING VALUES age (999)." in body
+
+
+def test_same_counts_from_the_original_survey_cannot_validate_changed_values(live, monkeypatch):
+    s, setup, _ = live
+    monkeypatch.setattr(spss, "run", lambda *_: (ROOT / "tests/spss27/sav_descriptives.xml").read_bytes())
+    request = s.prepare("描述统计", setup, [{"method": "descriptives", "targets": ["gender", "age", "S1"]}])
+    with pytest.raises(DataError):
+        s.run({"id": request["id"]})
+    assert s.analysis_hold and not s.done
 
 
 def test_clean_run_report(live):

@@ -9,7 +9,7 @@ import os
 import re
 from dataclasses import replace
 
-from . import ai, connect, lang
+from . import ai, connect, editor_menu, lang
 from .lang import L
 
 BACK = re.compile(r"(返回|上一步|back)[。.!！]*", re.I)
@@ -30,7 +30,7 @@ class Guide:
         self.step, self.rows = step, [f for _, f in options]
         close = L("输入“取消”关闭设置。", "Type cancel to close setup.") if step in {self.firm, self.now} else L(
             "输入“返回”重选服务商，或输入“取消”关闭设置。", "Type back to choose a provider or cancel to close setup.")
-        self.desk.say(title, *([""] if options else []), *(f"  {i}  {a}" for i, (a, _) in enumerate(options, 1)), "", *notes, close)
+        self.desk.say(title, *([""] if options else []), *(editor_menu.Option(i, a) for i, (a, _) in enumerate(options, 1)), "", *notes, close)
 
     def hear(self, q: str) -> None:
         entering = self.step == self.key_typed

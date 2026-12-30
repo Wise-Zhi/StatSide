@@ -27,7 +27,7 @@ def test_uninstall_leaves_data_reports_and_macros_intact(tmp_path):
     assert not any((tmp_path / name).exists() for name in remove)
 
 
-def test_sidebar_uses_packaged_sample():
+def test_desktop_uses_packaged_sample():
     assert server.SAMPLE.is_relative_to(Path(server.__file__).parent) and server.SAMPLE.is_file()
 
 
@@ -74,14 +74,35 @@ def test_spss_connection_never_invokes_process_tree_kill():
         assert "taskkill" not in source and "terminateprocess" not in source
 
 
-def test_sidebar_batch_runs_the_real_sidebar(tmp_path):
-    # Capture only the uv arguments to avoid opening windows or syncing the user's environment.
-    (tmp_path / "uv.cmd").write_text('@echo off\necho %*\n', encoding="ascii")
-    env = os.environ | {"PATH": str(tmp_path) + os.pathsep + os.environ["PATH"]}
-    p = subprocess.run([str(ROOT / "start.bat"), "--browser", "--no-open"],
-                       env=env, capture_output=True, timeout=20, stdin=subprocess.DEVNULL)
-    assert p.returncode == 0
-    assert b"statside.app --browser --no-open" in p.stdout and b"--extra sidebar" in p.stdout
+def _batch(tmp_path, *args):
+    # Never put real uv, a user's PATH, or their configuration on this test's search path.
+    home = tmp_path / "source (test) & sample"
+    home.mkdir()
+    (home / "start.bat").write_bytes((ROOT / "start.bat").read_bytes())
+    (home / "uv.cmd").write_text("@echo off\necho stub %*\nexit /b 0\n", encoding="ascii")
+    system = Path(os.environ["SystemRoot"]) / "System32"
+    env = {"SystemRoot": str(system.parent), "PATH": os.pathsep.join((str(home), str(system))),
+           "PATHEXT": ".CMD;.EXE;.BAT", "USERPROFILE": str(tmp_path), "STATSIDE_SIDEBAR": "1"}
+    return subprocess.run([str(system / "cmd.exe"), "/d", "/c", "start.bat", *args],
+                          cwd=home, env=env, capture_output=True, timeout=10,
+                          creationflags=subprocess.CREATE_NO_WINDOW, stdin=subprocess.DEVNULL)
+
+
+@pytest.mark.parametrize("option", ["", "--choose", "--editor", "--terminal", "--self-test",
+                                    "--register", "--unregister", "--ready", "--version", "--style-editor", "--undo"])
+def test_batch_uses_the_desktop_command_even_with_old_environment(tmp_path, option):
+    p = _batch(tmp_path, *([option] if option else []))
+    assert p.returncode == 0, p.stderr
+    assert p.stdout.strip() == f"stub run --locked --python 3.12 statside {option or '--choose'}".encode()
+
+
+@pytest.mark.parametrize("args", [("--browser", "--no-open"), ("--no-open",), ("--target", "sample"),
+                                  ("--port", "8000"), ("--env-key", "TEST"), ("--choose", "--browser"),
+                                  ("--editor", "--no-open"), ("-m", "statside.inside"), ("--offline",)])
+def test_old_batch_options_stop_before_invoking_uv(tmp_path, args):
+    p = _batch(tmp_path, *args)
+    assert p.returncode == 2 and b"stub" not in p.stdout
+    assert b"STATSIDE." in p.stderr
 
 
 class QuietHandler(SimpleHTTPRequestHandler):

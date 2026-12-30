@@ -36,7 +36,9 @@ def test_question_to_word(language, tmp_path, monkeypatch):
     assert question in readme.read_text(encoding="utf-8")
 
     bridge = FakeSpss(survey)
-    bridge.outputs = ["sav_ttest"]
+    # Fix only the generated, per-run reference in the reproducible example.
+    monkeypatch.setattr("statside.server._reference", lambda: "SS-51DE0001")
+    bridge.outputs = ["../oms_scope/en_ttest" if en else "sav_ttest"]
     # Exercise actual validation, test-row selection, group order and Word export with a fixed provider response.
     def model(cfg, messages, timeout):
         assert messages[-1]["content"] == question
@@ -57,6 +59,7 @@ def test_question_to_word(language, tmp_path, monkeypatch):
     assert all(value in check for value in ("175", "148", "319.663", "1.191"))
     syntax = ask(chat, bridge, "show the syntax" if en else "看语法")
     assert "T-TEST" in syntax
+    assert ("SPSS uses group codes 1 minus 2" if en else "SPSS 命令按组码 1 减 2") in syntax
     ask(chat, bridge, "write the report" if en else "写报告")
     assert len(bridge.ran) == 1
     assert "GROUPS=gender(1 2)" in bridge.ran[0]

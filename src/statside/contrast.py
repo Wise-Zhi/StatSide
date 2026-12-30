@@ -14,20 +14,39 @@ def _norm(text: str) -> str:
 
 _NEGATIVE = (r"(?:不(?:能|要|可|再)?(?:选用|采用|使用|取|看|选|用|是|要)|别(?:用|选|取)|排除"
              r"|\b(?:not|never|don't|avoid|instead of|rather than)(?: (?:use|choose|select|report|take))?(?: the)?\b)")
+_NUMBERED_ROW = re.compile(r"(?P<pooled>第\s*[一1]\s*行|\b(?:first row|row 1)\b)"
+                           r"|(?P<welch>第\s*[二2]\s*行|\b(?:second row|row 2)\b)", re.ASCII)
 
 
-def _row(question: str) -> str | None:
+def _numbered_row(match: re.Match, selecting: bool) -> str:
+    """An export can name a row directly. Choosing one for a new test needs a directive."""
+    before = match.string[:match.start()].rstrip()
+    after = match.string[match.end():].lstrip()
+    clause = re.split(r"[,;。.!]", before)[-1].strip()
+    question = re.match(r"[^。.!;]*[?吗]", after)
+    if not question and (re.search(r"[在到入至于]$|\b(?:in|on|into|at|to)(?: the)?$", before, re.ASCII)
+                         or not clause and re.match(r"写|放|显示|输出", after)):
+        return " "  # Output position.
+    directive = re.fullmatch(
+        r"请?\s*(?:按|取|选(?:择|用)?|用)\s*(?:(?:独立样本\s*)?t?\s*检验表?的?)?"
+        r"|(?:please )?(?:use|read|select|choose|take)(?: the)?|" + _NEGATIVE, clause, re.ASCII)
+    end = re.match(r"(?:(?:不?假定)?等方差(?:结果)?|welch|of the independent samples test)?(?:$|[,;。.!])", after)
+    if question or selecting and not (directive and end):
+        raise ValueError(L("请明确要选哪一条检验行（Welch 或等方差），还是仅指定输出位置。",
+                           "Specify Welch or pooled for the test, or clarify that the row is an output position."))
+    return f" {match.lastgroup} "
+
+
+def _row(question: str, *, selecting: bool = False) -> str | None:
     """A legacy client may send just the question and the old, two-field t step."""
-    q = _norm(question)
+    q = _NUMBERED_ROW.sub(lambda m: _numbered_row(m, selecting), _norm(question))
     # Match the negative phrase as a whole before looking for 'equal variances'.
     q = re.sub(r"\b(?:without assuming|do not assume|don't assume|not assuming|cannot assume) equal variances?\b"
                r"|\bequal variances? (?:are |is )?not assumed\b|\bunequal[- ]variances?\b"
                r"|(?:不(?:能|可|应|要|必|需要|宜)?|无[须需])(?:假定|假设|要求|视为|满足|做)(?:等方差|方差相等|方差齐性)"
                r"|(?:不|非|不适用)等方差|异方差|方差不(?:相等|齐|等)"
-               r"|第\s*[二2]\s*行|\b(?:second row|row 2)\b"
                r"|韦尔[奇琪]|\bwelch(?:'s|’s)?\b", " welch ", q, flags=re.ASCII)
-    q = re.sub(r"\bpooled\b|\bequal[- ]variances?\b|等方差|方差相等|合并方差"
-               r"|第\s*[一1]\s*行|\b(?:first row|row 1)\b", " pooled ", q, flags=re.ASCII)
+    q = re.sub(r"\bpooled\b|\bequal[- ]variances?\b|等方差|方差相等|合并方差", " pooled ", q, flags=re.ASCII)
     excluded = _NEGATIVE + r"\s*(?:假定|假设)?\s*(welch|pooled)\b"
     negative = set(re.findall(excluded, q, flags=re.ASCII))
     q = re.sub(excluded, " ", q, flags=re.ASCII)
@@ -78,7 +97,7 @@ def _aliases(g, q):
     # Markers never come from the question. Replace long labels before their prefixes.
     q = re.sub("[\ue000-\uf8ff]", " ", q)
     for j, term in enumerate(sorted(originals, key=lambda t: (-len(t), t))):
-        if re.search(r"减|[−—–]|\b(?:welch|pooled|minus)\b|方差|第\s*[12一二]\s*行", term, re.ASCII):
+        if _NUMBERED_ROW.search(term) or re.search(r"减|[−—–]|\b(?:welch|pooled|minus)\b|方差", term, re.ASCII):
             token = chr(0xe000 + j)
             q = q.replace(term, token)
             names[token] = names[term]
@@ -118,13 +137,19 @@ def _direction(names, question: str) -> list[int] | None:
     return list(next(iter(pairs))) if pairs else None
 
 
+def requested_order(g, question: str) -> list[str]:
+    """Only an explicit subtraction authorizes a model-supplied order."""
+    q, names = _aliases(g, _norm(question))
+    return [g.level_names[i] for i in (_direction(names, q) or [])]
+
+
 def resolve(g, step, question: str) -> dict:
     """Persist raw levels rather than display labels or recode indices."""
     row = step.get("row", "auto")
     if row not in ("auto", "welch", "pooled"):
         raise ValueError(L("独立样本 t 的 row 只接受 auto、welch 或 pooled。", "Use auto, welch or pooled for row."))
     q, names = _aliases(g, _norm(question))
-    requested = _row(q)
+    requested = _row(q, selecting=True)
     if requested and row not in ("auto", requested):
         raise ValueError(L("检验行与问题冲突，请确认 Welch 或等方差行。", "The row conflicts with the question. Confirm Welch or pooled."))
     row = requested or row

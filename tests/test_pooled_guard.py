@@ -1,15 +1,14 @@
 """A valid pooled Pearson table can still answer the wrong question."""
 
-import json
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 import pytest
 
-from statside import ai, server
+from statside import ai, connect, server
 from statside.data import DataError
-from test_agent import FakeAgent
-from test_desk import ask, me, my_files  # noqa: F401
+from test_desk import ask, my_files  # noqa: F401
+from typed_fixture import typed  # noqa: F401
 
 
 # Keep the original wording, including punctuation and the explicit pooling controls.
@@ -42,50 +41,69 @@ def pooled_plan():
 
 
 @pytest.fixture
-def survey_window(me):
-    d, f = me
+def survey_window(typed):
+    d, f = typed.d, typed.f
     f.outputs = ["sav_correlation"]
-    ask(d, f, "对")
     assert d.sure and not f.ran
-    return d, f
+    return typed
+
+
+@pytest.mark.parametrize("question", [
+    "计算全样本焦虑和社会支持的 Pearson 相关。", "只看女生，焦虑和社会支持有关系吗？",
+    "重新分析", "看语法", "写报告", "做个复现包",
+])
+def test_provider_loss_cannot_fall_back_to_a_previous_pooled_result(survey_window, question, monkeypatch, tmp_path):
+    h = survey_window
+    d, f = h.d, h.f
+    offer = h.propose("计算焦虑和社会支持的相关", {"mode": "all", "steps": pooled_plan()["steps"]})
+    h.confirm(offer, allow=True)
+    assert len(d.s.done) == 1 and not d.s.analysis_hold
+    monkeypatch.setattr(connect, "house", lambda *_: None)
+    ask(d, f, question)
+    reply = " ".join(d.log[-1][1])
+    assert ai.model_required() in reply and "r(321)" not in reply and "CORRELATIONS" not in reply
+    assert len(h.turns) == len(h.reviews) == len(f.ran) == 1
+    assert d.s.analysis_hold and not d.s.plans and not d._scope_offer and not d.agreed and not d.asked
+    assert not d.mine() and not list(tmp_path.rglob("*.docx")) and not list(tmp_path.rglob("*.zip"))
+    with pytest.raises(DataError):
+        d.s.report({"setup": d.setup})
 
 
 @pytest.mark.parametrize("question,allowed", CASES)
-@pytest.mark.parametrize("route", ["agent", "fixed"])
-def test_pooled_analysis_and_exports(survey_window, monkeypatch, tmp_path, route, question, allowed):
-    d, f = survey_window
-    calls = []
-
-    def analyse(box):
-        result, bad = box.call("analyse", pooled_plan())
-        calls.append(not bad and bool(result.get("results")))
-        return "Unable to run." if bad else "Analysis complete."
-
-    def post(cfg, messages, timeout):
-        calls.append(True)
-        return json.dumps({"reply": "OK", "steps": pooled_plan()["steps"]})
-
-    if route == "agent":
-        d.brain = FakeAgent(d)
-        d.brain.script = [analyse]
-    else:
-        monkeypatch.setattr(ai, "_post", post)
-
-    ask(d, f, question)
+@pytest.mark.parametrize("kind", [None, "pearson"], ids=["default-pearson", "explicit-pearson"])
+def test_pooled_analysis_and_exports(survey_window, tmp_path, kind, question, allowed):
+    h = survey_window
+    d, f = h.d, h.f
+    steps = pooled_plan()["steps"]
+    if kind:
+        steps[0]["kind"] = kind
+    offer = h.propose(question, {"mode": "all", "steps": steps})
+    assert offer.sample == {"mode": "all", "batch": steps}
+    preview = " ".join(d.log[-1][1])
+    assert "Pearson" in preview and "未另筛选" in preview
+    assert not f.ran and not d.s.done and not d.chat["plans"]
+    # The proposal is deliberately the same even when the question is not.
+    # The separate reviewer must receive both and its veto must be binding.
+    h.confirm(offer, allow=allowed)
     submitted = list(f.ran)
-    pending = bool(d.agreed or d.asked or d.pending or d.s.plans)
+    pending = bool(d.agreed or d.asked or d.pending or d.s.plans or d._scope_offer)
     ask(d, f, "/check")
     review = " ".join(d.log[-1][1])
-    ask(d, f, "看语法")
+    shown, bad = h.send("看语法", "show_result", {"view": "syntax"})
+    assert not bad and shown["waiting"]
     syntax = " ".join(d.log[-1][1])
-    ask(d, f, "写报告")
+    result, bad = h.send("写报告", "write_report", {})
+    assert not d.mine() and not list(tmp_path.rglob("*.docx"))
+    if allowed:
+        assert not bad and result["waiting"] and d.asked
+        ask(d, f, "1")
     report = d.mine()
     assert f.ran == submitted
 
     if not allowed:
         assert not submitted and not pending
-        if route == "agent":
-            assert not any(calls)
+        assert bad and "error" in result and not d.asked
+        assert not f.ran and f.outputs == ["sav_correlation"]
         assert d.s.analysis_hold and not d.s.done and not d.chat["plans"]
         assert "323" not in review and "r(321)" not in review
         assert "CORRELATIONS" not in syntax
@@ -94,43 +112,82 @@ def test_pooled_analysis_and_exports(survey_window, monkeypatch, tmp_path, route
             d.s.report({"setup": d.setup})
         return
 
-    assert any(calls) and len(submitted) == 1 and "CORRELATIONS" in submitted[0]
+    assert len(h.reviews) == len(submitted) == 1 and "CORRELATIONS" in submitted[0]
     assert not d.s.analysis_hold and len(d.s.done) == len(d.chat["plans"]) == 1
     assert "323" in review and "r(321)" in review and "CORRELATIONS" in syntax
+    assert question in review and "SELECT IF" not in syntax
     assert report and report.is_relative_to(tmp_path)
     with ZipFile(report) as doc:
         body = "".join(ET.fromstring(doc.read("word/document.xml")).itertext())
-    assert "323" in body and "r(321)" in body
+    assert question in body and "323" in body and "r(321)" in body
 
 
 @pytest.mark.parametrize("question,allowed", CASES)
-def test_agent_cannot_offer_a_mismatched_plan_for_approval(survey_window, question, allowed):
-    d, f = survey_window
-    d.brain = FakeAgent(d)
-
-    def propose(box):
-        item = {**pooled_plan(), "why": "Compare the scales."}
-        _, bad = box.call("propose_plan", {"items": [item]})
-        return "Unable to propose." if bad else "Plan ready."
-
-    d.brain.script = [propose, lambda box: "Analysis complete."]
-    ask(d, f, question)
-    assert not f.ran and not d.s.done
-    assert bool(d.agreed) is allowed
-    if allowed:
+def test_agent_cannot_run_a_mismatched_plan_after_approval(survey_window, question, allowed):
+    h = survey_window
+    d, f = h.d, h.f
+    item = {**pooled_plan(), "why": "Compare the scales."}
+    receipt, bad = h.send(question, "propose_plan", {"items": [item]})
+    assert not bad and receipt["waiting"] and receipt["executed"] is False
+    assert not f.ran and not d.s.done and not d.s.plans and not h.reviews
+    # An item caption omitting a restriction must not replace the original
+    # request. Even clicking the displayed plan cannot undo a reviewer veto.
+    proposed, = d.agreed
+    assert proposed["request"] == question and proposed["steps"] == item["steps"]
+    h.allow = allowed
+    try:
         ask(d, f, "1")
+    finally:
+        h.allow = False
+    review, = h.reviews
+    assert review["user_message"] == question
+    assert review["proposal"]["approved_plan"] == [proposed]
+    assert not d.agreed
+    if allowed:
         assert len(f.ran) == 1 and "CORRELATIONS" in f.ran[0]
+        record, = d.s.done.values()
+        assert record["plan_request"] == question and record["question"] == proposed["titles"][0]
+        assert "Pearson" in record["question"] and all(key in record["question"] for key in ("S1", "S2"))
+        assert record["result"]["steps"][0]["table"]["pair_counts"][0][-1] == 323
     else:
-        assert d.s.analysis_hold and not d.s.plans and not d.asked
+        assert not f.ran and not d.s.done and not d.chat["plans"]
+        assert d.s.analysis_hold and not d.s.plans and not d.asked and not d._scope_offer
+        with pytest.raises(DataError):
+            d.s.report({"setup": d.setup})
+
+
+@pytest.mark.parametrize("field", ["question", "request", "plan_request"])
+def test_resealed_caption_cannot_relabel_a_reviewed_full_sample(survey_window, field):
+    h = survey_window
+    d, f = h.d, h.f
+    offer = h.propose("计算全样本焦虑和社会支持的 Pearson 相关。",
+                      {"mode": "all", "steps": pooled_plan()["steps"]})
+    h.confirm(offer, allow=True)
+    record, = d.s.done.values()
+    assert "_tool_source" in record and not d.s.review_issue(record)
+    record[field] = "只看女生，焦虑和社会支持有关系吗？"
+    record["_record_id"] = server._record_id(record)
+    assert server._record_intact(record)
+    assert d.s.review_issue(record)
+    with pytest.raises(DataError):
+        d.s.report({"setup": d.setup})
+    ask(d, f, "/check")
+    review = " ".join(d.log[-1][1])
+    assert d.s.analysis_hold and "323" not in review and "r(321)" not in review
+    assert len(f.ran) == 1 and not d.mine()
 
 
 @pytest.mark.parametrize("question,allowed", CASES)
 @pytest.mark.parametrize("field", ["request", "question"])
 def test_existing_pooled_output_must_match_the_request(survey_window, field, question, allowed):
-    d, f = survey_window
+    d, f = survey_window.d, survey_window.f
     plan = pooled_plan()
-    d.do(plan["question"], plan["steps"])
+    # Use the legacy session API to create an actual pre-tool record. Modern
+    # desktop records bind the original question to a one-use execution ticket.
+    ready = d.s.prepare(plan["question"], d.setup, plan["steps"])
+    d.s.run({"id": ready["id"], "setup": d.setup})
     record, = d.s.done.values()
+    assert "_tool_source" not in record
     # Simulate an intact older run. A changed-record error would mask an intent mismatch.
     record[field] = question
     record["_record_id"] = server._record_id(record)

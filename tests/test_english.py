@@ -51,12 +51,14 @@ else:
     def test_first_screen(me):
         d, f = me
         assert "survey.sav  326 responses · 26 variables" in f.text and not f.ran
-        assert re.search(r"Anxiety +Q1–Q10 +reversed Q3 Q7", f.text) and re.search(r"Social support +Q11–Q22 +no candidates", f.text)
-        assert "1  Yes" in f.text and "2  No" in f.text
+        assert "Anxiety · items Q1–Q10 · reversed Q3, Q7 · 1–5" in f.text
+        assert "Social support · items Q11–Q22 · reversed no candidates" in f.text
+        assert "○  Confirm scoring" in f.text and "○  Change scoring rules" in f.text
+        assert "○  Something else…" in f.text and "Enter Choose" in f.text
 
     def test_question_and_apa_sentence(me):
         d, f = me
-        f.outputs = ["sav_ttest", "sav_correlation"]
+        f.outputs = ["../oms_scope/en_ttest", "sav_correlation"]
         out = " ".join(ask(d, f, "Do men and women differ in anxiety?").replace("’", "'").split())
         assert "No clear difference in Anxiety between Male and Female" in out
         assert "t(321) = −1.43" in out and "p = .155" in out and "Cohen's d = −0.16" in out
@@ -69,6 +71,7 @@ else:
 
     def test_everything_and_report(me):
         d, f = me
+        f.outputs = ["../oms_scope/en_auto"]
         out = ask(d, f, "run everything")
         assert "· Gender: Anxiety, Social support" in out and "5 tests so far" in out
         assert "Cohen's d" in ask(d, f, "details").replace("’", "'")

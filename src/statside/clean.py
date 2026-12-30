@@ -62,22 +62,17 @@ def _rules(setup: dict) -> dict[str, float | int | None]:
     return out
 
 
-def _codes(setup: dict) -> dict[str, list[float]]:
-    out: dict[str, list[float]] = {}
-    for m in setup.get("missing") or []:
-        out.setdefault(m["variable"], []).append(float(m["value"]))
-    return out
-
-
-def _scales(ds: Dataset, setup: dict) -> list[dict]:
-    for s in setup.get("scales") or []:
-        for n in s["items"]:
-            if not ds.has(n) or ds.var(n).kind != "numeric":
-                raise plan.PlanError(L(f"量表“{s.get('name', '')}”里的 {n} 不存在或不是数值。", f"{n} in the scale “{s.get('name', '')}” does not exist or is not numeric."))
-        lo, hi = s.get("min"), s.get("max")
-        if not all(isinstance(x, (int, float)) for x in (lo, hi)) or not lo < hi:
-            raise plan.PlanError(L(f"量表“{s.get('name', '')}”的计分范围不对。", f"The score range of the scale “{s.get('name', '')}” is wrong."))
-    return [s for s in setup.get("scales") or [] if s["items"]]
+def _inputs(ds: Dataset, setup: dict) -> tuple[list[dict], dict[str, list[float]]]:
+    """Validate the scoring key without applying filters or requesting a derived score."""
+    scales, missing = setup.get("scales", []), setup.get("missing", [])
+    if not isinstance(scales, list) or not isinstance(missing, list):
+        raise plan.PlanError(L("请核对量表和缺失码设置。", "Check the scale and missing-code settings."))
+    try:
+        # Context applies cleaning itself when given a clean entry. Pass only the key.
+        ctx = plan.Context(ds, {"scales": scales, "missing": missing})
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise plan.PlanError(L("请核对量表和缺失码设置。", "Check the scale and missing-code settings.")) from exc
+    return scales, ctx.missing
 
 
 def _clean_column(ds: Dataset, name: str, codes: dict) -> pd.Series:
@@ -96,32 +91,33 @@ def _call(func: str, names: list[str]) -> str:
 
 # ---------- Four rules ----------
 
-def _same(ds, setup, scales, codes, _value) -> Found | None:
+def _same(ds, scales, codes, _value) -> Found | None:
     items = _items(scales)
     x = pd.DataFrame({n: _clean_column(ds, n, codes) for n in items}, index=ds.frame.index)
     mask, strong = (pd.Series(False, index=ds.frame.index) for _ in range(2))
     conditions, mixed = [], False
     for s in scales:
         names, rev = s["items"], set(s.get("reverse") or [])
-        if len(names) < MIN_FLAT or not rev or not set(names) - rev:
+        if s["min"] is None or len(names) < MIN_FLAT or not rev or not set(names) - rev:
             continue
         mixed = True
         part, mid = x[names], (float(s["min"]) + float(s["max"])) / 2
         hit = part.notna().all(axis=1) & (part.min(axis=1) == part.max(axis=1)) & (part.min(axis=1) != mid)
         mask |= hit
-        strong |= hit  # Choosing the same extreme for oppositely worded items is contradictory.
+        strong |= hit
         conditions.append(f"NVALID({plan._wrap(names, sep=', ')}) = {len(names)}\n    AND {_call('MIN', names)}\n    = {_call('MAX', names)}"
                           f"\n    AND {_call('MIN', names)} <> {plan._n(mid)}")
     if len(items) >= MIN_FLAT:
         need = math.ceil(0.8 * len(items))
         flat = (x.notna().sum(axis=1) >= need) & (x.min(axis=1) == x.max(axis=1))
         mask |= flat
-        strong |= flat & (mixed and len(items) >= MIN_SAME_ANSWERS)
+        if mixed and len(items) >= MIN_SAME_ANSWERS and all(s["min"] is not None for s in scales):
+            strong |= flat
         conditions.append(f"{_call('NVALID', items)} >= {need}\n    AND {_call('MIN', items)}\n    = {_call('MAX', items)}")
     if not conditions:
         return None
-    why = (L("量表里有正着问和反着问的题，全选一样说明没认真看题。", "The scales mix items worded both ways, so the same answer throughout means the items were not read.") if mixed
-           else L("全部量表题选了同一个数。但题目都是同一个方向，也可能是真实想法，请自己判断。", "Every scale item has the same answer. But the items all point the same way, so it may be a real opinion. Please judge for yourself."))
+    why = (L("正反向题出现相同选值，请核对原始作答和计分规则。", "Check the original answers and scoring key for identical responses to oppositely keyed items.") if mixed
+           else L("多道题选择相同数值，也可能是真实想法，请核对原始作答。", "Identical responses across items may reflect a genuine opinion. Check the original answers."))
     write = lambda keep: [f"IF ({c}) {keep} = 0." for c in conditions]
     return Found(mask, L("量表题（含反向计分题）全部选择同一答案", "the same answer to every scale item (including reverse-scored items)") if mixed else L("量表题全部选择同一答案", "the same answer to every scale item"), why,
                  bool(mask.any() and strong[mask].all()), write)
@@ -157,7 +153,7 @@ def _questions(ds: Dataset) -> list[Variable]:
     return out
 
 
-def _fast(ds, setup, scales, codes, value) -> Found | None:
+def _fast(ds, scales, codes, value) -> Found | None:
     got = _duration(ds, codes)
     if not got:
         return None
@@ -179,7 +175,7 @@ def _fast(ds, setup, scales, codes, value) -> Found | None:
     return Found(mask, L(f"作答时间少于 {plan._n(limit)} 秒", f"a completion time under {plan._n(limit)} seconds"), why, bool(mask.any()), write, limit, L("秒", "seconds"))
 
 
-def _blank(ds, setup, scales, codes, value) -> Found | None:
+def _blank(ds, scales, codes, value) -> Found | None:
     items = _items(scales)
     if not items:
         return None
@@ -196,7 +192,7 @@ def _text(t: str) -> str:
     return "'" + t.replace("'", "''") + "'"
 
 
-def _dup(ds, setup, scales, codes, _value) -> Found | None:
+def _dup(ds, scales, codes, _value) -> Found | None:
     cols = _questions(ds)
     none = pd.Series(False, index=ds.frame.index)
     if len(cols) < MIN_SAME_ANSWERS:
@@ -268,12 +264,11 @@ def _match_count(cols: list[Variable], raw: pd.DataFrame, at: int) -> int:
 CHECKS = {"same": _same, "fast": _fast, "blank": _blank, "dup": _dup}
 
 
-def _run(ds: Dataset, setup: dict, only: set | None = None) -> dict[str, Found]:
-    rules, scales, codes = _rules(setup), _scales(ds, setup), _codes(setup)
+def _run(ds: Dataset, rules: dict, scales: list[dict], codes: dict, *, audit=False) -> dict[str, Found]:
     out = {}
     for rid in ORDER:
-        if only is None or rid in only:
-            f = CHECKS[rid](ds, setup, scales, codes, rules.get(rid))
+        if audit or rid in rules:
+            f = CHECKS[rid](ds, scales, codes, rules.get(rid))
             if f:
                 out[rid] = f
     return out
@@ -293,20 +288,21 @@ def _who(ds: Dataset):
     return lambda i: ""
 
 
-def _odd_values(ds: Dataset, setup: dict) -> list[dict]:
-    codes, out = _codes(setup), []
+def _odd_values(ds: Dataset, scales: list[dict], codes: dict) -> list[dict]:
+    out = []
 
     def add(v, s, why):
         for x, n in s.value_counts().sort_index().items():
             out.append({"variable": v.name, "title": v.label or v.name, "value": int(x) if float(x).is_integer() else float(x), "count": int(n), "why": why(x)})
 
-    in_scale = set()
-    for scale in _scales(ds, setup):
+    in_scale = set(_items(scales))
+    for scale in scales:
+        if scale["min"] is None:
+            continue
         lo, hi = float(scale["min"]), float(scale["max"])
         for n in scale["items"]:
-            in_scale.add(n)
             s = _clean_column(ds, n, codes).dropna()
-            add(ds.var(n), s[(s < lo) | (s > hi)], lambda x: L(f"这题只有 {plan._n(lo)}–{plan._n(hi)} 分，多半是录入错误。", f"This item only goes from {plan._n(lo)} to {plan._n(hi)}, so this is probably a typing error."))
+            add(ds.var(n), s[(s < lo) | (s > hi)], lambda x: L(f"该值超出设定的 {plan._n(lo)}–{plan._n(hi)} 分范围，请核对。", f"This value falls outside the specified range of {plan._n(lo)}–{plan._n(hi)}. Please check it."))
     for v in ds.variables:
         if v.name in in_scale or v.kind != "numeric" or v.value_labels or not (AGE.search(v.name) or AGE.search(v.label[:20])):
             continue
@@ -319,7 +315,8 @@ def _odd_values(ds: Dataset, setup: dict) -> list[dict]:
 def audit(ds: Dataset, setup: dict) -> dict:
     who, rows, checks = _who(ds), len(ds.frame), []
     place = {label: i for i, label in enumerate(ds.frame.index, 1)}
-    for rid, f in _run(ds, setup).items():
+    scales, codes = _inputs(ds, setup)
+    for rid, f in _run(ds, _rules(setup), scales, codes, audit=True).items():
         hit = list(ds.frame.index[f.mask])
         if not hit and f.value is None:
             continue
@@ -329,14 +326,14 @@ def audit(ds: Dataset, setup: dict) -> dict:
             "why": f.why + (L("中的人太多，可能是问卷设计或反向题设置的原因，先别急着剔除。", " Too many responses match, so the cause may be the questionnaire design or the reverse-scoring settings. Do not remove them yet.") if many else ""),
             "cases": [{"row": place[i], "who": who(i)} for i in hit[:MAX_CASES]], "suggest": bool(f.suggest and not many),
         })
-    return {"rows": rows, "checks": checks, "values": _odd_values(ds, setup)}
+    return {"rows": rows, "checks": checks, "values": _odd_values(ds, scales, codes)}
 
 
 def apply(ds: Dataset, setup: dict) -> dict:
     """Apply exclusions in a fixed order regardless of the order in which the user selected rules."""
     chosen, rows = _rules(setup), len(ds.frame)
     keep, steps = pd.Series(True, index=ds.frame.index), []
-    found = _run(ds, setup, set(chosen)) if chosen else {}
+    found = _run(ds, chosen, *_inputs(ds, setup)) if chosen else {}
     for rid, f in found.items():
         hit = f.mask & keep
         if rid == "dup":  # Keep the first remaining response in each group.
@@ -363,15 +360,16 @@ def apply(ds: Dataset, setup: dict) -> dict:
 
 def used_columns(ds: Dataset, setup: dict) -> list[str]:
     """Identify variables used by the flagging syntax so their missing values can be declared first."""
-    codes, chosen = _codes(setup), _rules(setup)
-    out = _items(_scales(ds, setup)) if chosen.keys() & {"same", "blank"} else []
+    chosen = _rules(setup)
+    scales, codes = _inputs(ds, setup)
+    out = _items(scales) if chosen.keys() & {"same", "blank"} else []
     got = _duration(ds, codes) if "fast" in chosen else None
     return out + ([got[0].name] if got else [])
 
 
 def marker_syntax(ds: Dataset, setup: dict, name: str, removed: int) -> list[str]:
     out = [L(f"* 标记要剔除的 {removed} 份答卷，只做标记，不删除数据.", f"* Mark the {removed} responses to exclude. They are only marked; no data is deleted."), f"COMPUTE {name} = 1."]
-    for f in _run(ds, setup, set(_rules(setup))).values():
+    for f in _run(ds, _rules(setup), *_inputs(ds, setup)).values():
         out += f.write(name)
     return [*out, f"VARIABLE LABELS {name} '{L(*KEEP_LABELS)}'.", L(f"VALUE LABELS {name} 1 '纳入分析' 0 '剔除'.", f"VALUE LABELS {name} 1 'Included' 0 'Excluded'.")]
 

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from statside import package, plan, results
+from test_results import reject_levene, significant_anova
 
 REAL = Path(__file__).with_name("spss27")
 CHISQ = {"method": "chisq", "targets": ["gender", "grade"]}
@@ -153,10 +154,6 @@ def outcome(root, kind, name="S2_score"):
     return pivot(root, kind).find(f"./{{*}}dimension/{{*}}category[@varName='{name}']")
 
 
-def significant(node):
-    node.find(".//{*}category[@text='显著性']/{*}cell").set("number", "0.01")
-
-
 @pytest.mark.parametrize("kind", ONEWAY_TABLES)
 @pytest.mark.parametrize("spec", [ANOVA, SINGLE], ids=["multiple", "single"])
 def test_anova_does_not_borrow_another_outcomes_values(sav, kind, spec):
@@ -165,9 +162,10 @@ def test_anova_does_not_borrow_another_outcomes_values(sav, kind, spec):
         for table in ONEWAY_TABLES:
             pivot(root, table).find("{*}dimension").remove(outcome(root, table, "S1_score"))
     if kind == WELCH:
-        significant(outcome(root, HOMO))
+        reject_levene(outcome(root, HOMO))
     if kind == POST:
-        significant(outcome(root, "ANOVA"))
+        significant_anova(root)
+    assert read(sav, root, spec)["lines"]
     outcome(root, kind).set("varName", "S2_unknown")
     step = read(sav, root, spec)
     assert step["lines"] == [] and step["table"] is None
@@ -175,7 +173,7 @@ def test_anova_does_not_borrow_another_outcomes_values(sav, kind, spec):
 
 def test_single_target_in_named_tables_uses_its_own_groups_and_welch(sav):
     root = oms("anova")
-    significant(outcome(root, HOMO))
+    reject_levene(outcome(root, HOMO))
     step = read(sav, root, SINGLE)
     rows = step["table"]["rows"]
     assert [r[2] for r in rows] == ["90", "101", "77", "58"]
@@ -186,15 +184,19 @@ def test_single_target_in_named_tables_uses_its_own_groups_and_welch(sav):
 def test_only_single_outcome_can_omit_the_variable_layer(sav, welch):
     root = oms("anova")
     if welch:
-        significant(outcome(root, HOMO))
-    significant(outcome(root, WELCH if welch else "ANOVA"))
+        reject_levene(outcome(root, HOMO))
+    recorded = read(sav, root, SINGLE)
+    assert recorded["table"]["rows"][0][5:8] == (["1.34", "3, 167.69", ".262"] if welch else ["1.28", "3, 322", ".283"])
+    significant_anova(root, welch=welch)
+    named = read(sav, root, SINGLE)
     for kind in ONEWAY_TABLES:
         table = pivot(root, kind)
         inner = outcome(root, kind)
         table.remove(table.find("{*}dimension"))
         table.extend(inner)
     step = read(sav, root, SINGLE)
-    assert step["table"]["rows"][0][5:8] == (["1.34*", "3, 167.69", ".010"] if welch else ["1.28*", "3, 322", ".010"])
+    assert step == named
+    assert step["table"]["rows"][0][5:8] == (["3.90*", "3, 167.69", ".010"] if welch else ["3.84*", "3, 322", ".010"])
     assert ("Games-Howell" if welch else "Tukey") in step["lines"][0]
     assert not read(sav, root, ANOVA)["lines"]
     pivot(root, "ANOVA").set("varName", "S2_score")
@@ -213,16 +215,15 @@ def test_anova_cross_checks_within_df_against_the_matching_groups(sav):
 
 def test_posthoc_preserves_pair_direction_and_uses_the_named_method(sav):
     root = oms("anova")
-    significant(outcome(root, "ANOVA"))
+    significant_anova(root)
     tests = outcome(root, POST).find("{*}dimension")
     tukey = tests[0]
-    for i, j in [(1, 3), (3, 1)]:
-        significant(tukey.find(f".//{{*}}category[@number='{i}']/{{*}}dimension/{{*}}category[@number='{j}']"))
     recode(sav, root, "grade", [1000001, 1000002, 1000003, 1000004])
     tests[:] = reversed(tests)
     step = read(sav, root, ANOVA)
     assert step["table"]["rows"][4][8] == "①>③"
     assert "大一高于大三" in step["lines"][1]
+    assert "Tukey" in step["lines"][1] and "p = .010" in step["lines"][1]
     tests.remove(tukey)
     assert not read(sav, root, ANOVA)["lines"]
 
@@ -230,7 +231,8 @@ def test_posthoc_preserves_pair_direction_and_uses_the_named_method(sav):
 @pytest.mark.parametrize("change", ["missing", "duplicate"])
 def test_posthoc_does_not_infer_no_difference_from_incomplete_or_duplicate_pairs(sav, change):
     root = oms("anova")
-    significant(outcome(root, "ANOVA"))
+    significant_anova(root)
+    assert read(sav, root, ANOVA)["table"]["rows"][4][8] == "①>③"
     sig = outcome(root, POST).find(".//{*}category[@text='显著性']")
     if change == "missing":
         sig.remove(sig[0])
@@ -242,8 +244,8 @@ def test_posthoc_does_not_infer_no_difference_from_incomplete_or_duplicate_pairs
 @pytest.mark.parametrize("kind", ONEWAY_TABLES)
 def test_duplicate_outcome_is_ambiguous(sav, kind):
     root = oms("anova")
-    significant(outcome(root, HOMO))
-    significant(outcome(root, WELCH))
+    significant_anova(root, welch=True)
+    assert read(sav, root, ANOVA)["table"]["rows"][4][8] == "①>③"
     pivot(root, kind).find("{*}dimension").append(deepcopy(outcome(root, kind)))
     assert not read(sav, root, ANOVA)["lines"]
 
@@ -252,12 +254,12 @@ def test_duplicate_outcome_is_ambiguous(sav, kind):
 def test_each_test_uses_the_named_statistics_instead_of_the_first_row_or_cell(sav, kind):
     root = oms("anova")
     if kind == WELCH:
-        significant(outcome(root, HOMO))
+        reject_levene(outcome(root, HOMO))
     before = read(sav, root, ANOVA)
     assert before["table"]
     rows = outcome(root, kind).find("{*}dimension")
     if kind == HOMO:
-        significant(rows[1])  # The median-based result differs from the mean-based result.
+        reject_levene(rows[1])  # The median-based result differs from the mean-based result.
         rows[0], rows[1] = rows[1], rows[0]
     else:
         stats = rows[0].find("{*}dimension")

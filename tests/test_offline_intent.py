@@ -40,6 +40,11 @@ def test_scope_issue_precedes_method_and_field_checks(sav, monkeypatch):
 def test_explicit_method_reaches_syntax_without_running_it(sav, question, command, scripted_model):
     scripted_model(sav[0])
     session, _, setup = sav
+    if command.startswith("T-TEST PAIRS"):
+        # This syntax fixture needs comparable units. Distinct original score
+        # ranges are tested separately and must now stop before execution.
+        for scale in setup["scales"]:
+            scale.update(score="mean", min=1, max=7)
     result = session.ask({"question": question, "setup": setup})
     assert result["by"] == "ai"
     assert command in result["syntax"]

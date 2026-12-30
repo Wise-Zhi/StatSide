@@ -9,6 +9,9 @@ from zipfile import ZipFile
 import pytest
 from statside import display, lang, plan, results, tools
 from statside import contrast
+from test_desk import ask, my_files  # noqa: F401
+from test_results import unequal_t_xml
+from typed_fixture import typed  # noqa: F401
 
 REAL = Path(__file__).with_name("spss27") / "sav_ttest.xml"
 T = dict(method="ttest", group="gender", targets=["S1"])
@@ -51,7 +54,7 @@ def test_explicit_natural_language_is_not_lost_by_a_legacy_step(sav, q):
 
 
 def test_request_pooled_even_if_levene_rejects(sav):
-    xml = REAL.read_bytes().replace(b'number="0.19812249343573"', b'number="0.001"')
+    xml = unequal_t_xml(REAL.read_bytes()).encode()
     assert prepare(sav, xml=xml)["table"]["rows"][0][6] != "321"
     for q in ("Use a pooled two-sided t test", "使用假定等方差行", "按第一行等方差结果"):
         assert prepare(sav, q, xml)["table"]["rows"][0][6] == "321"
@@ -71,20 +74,44 @@ def test_inconsistent_question_and_parameters_stop_before_submit(sav):
         prepare(sav, "女减男", order=["男", "女"])
 
 
-def test_row_choices_survive_real_session_reword_and_word_export(sav, tmp_path):
+def test_tool_returns_the_executed_contrast_and_group_sizes(sav, tmp_path):
+    # The standalone tool must still return a JSON-safe response after execution.
     s, _, setup = sav
     s.link = dict(name="DataSet1")
     used = []
     s.runner = lambda syntax, _: used.append(syntax) or REAL.read_bytes()
     box = tools.Box(tmp_path)
     box.desk = SimpleNamespace(s=s, setup=setup, sure=True)
-    item, = box.analyse("Welch 检验，女减男", [T])["results"]
+    step = T | {"row": "welch", "order": [2, 1]}
+    response, bad = box.call("analyse", {"question": "Welch 检验，女减男", "steps": [step]})
+    assert not bad, response
+    item, = response["results"]
     assert item["groups"] == [175, 148]
     assert item["contrasts"][0]["t"] > 0 and item["contrasts"][0]["row"] == "welch"
     assert json.loads(json.dumps(item, allow_nan=False)) == item
+    assert box.last_steps == [step] and len(used) == 1
+
+
+def test_row_choices_survive_real_session_reword_and_word_export(typed):
+    d, f = typed.d, typed.f
+    s, setup = d.s, d.setup
+    q = "Welch 检验，女减男"
+    proposal = T | {"mode": "all", "field": "", "levels": [], "row": "welch", "order": ["女", "男"]}
+    offer = typed.propose(q, proposal, "propose_scope")
+    preview = "\n".join(d.log[-1][1])
+    assert "Welch" in preview and "女 − 男" in preview
+    assert not f.ran and not s.done
+    f.outputs = ["sav_ttest"]
+    typed.confirm(offer, allow=True)
     run, = s.done.values()
+    assert run["question"] == q
     assert run["steps"][0]["row"] == "welch" and run["steps"][0]["order"] == [2, 1]
-    check = "\n".join(display.review_output(run))
+    item, = run["result"]["steps"]
+    assert tools.groups(item) == [175, 148]
+    chosen, = item["table"]["contrasts"]
+    assert chosen["row"] == "welch" and chosen["t"] == pytest.approx(1.438, abs=.0006)
+    ask(d, f, "/check")
+    check = "\n".join(d.log[-1][1])
     assert "第二行" in check and check.index("女 n = 175") < check.index("男 n = 148")
     assert "  Welch（不假定等方差） · 女 − 男。" not in check
     assert "女 − 男" in run["result"]["steps"][0]["table"]["note"]
@@ -99,7 +126,7 @@ def test_row_choices_survive_real_session_reword_and_word_export(sav, tmp_path):
             text = "".join(ET.fromstring(z.read("word/document.xml")).itertext()).replace("\xa0", " ")
         assert "t(319.663) = 1.438" in text and "Welch" in text
         assert "95% CI [−0.438, 2.820]" in text and "t(321)" not in text
-        assert len(used) == 1
+        assert len(f.ran) == 1 and not f.outputs
     finally:
         lang.use(before)
 

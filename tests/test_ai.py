@@ -47,7 +47,7 @@ def test_scripted_questions_across_label_languages(question, method, keys, filen
     session = Session()
     scripted_model(session)
     profile = session.open(file.name, file.read_bytes())
-    setup = {"scales": profile["scales"], "missing": profile["missing_codes"]}
+    setup = {"scales": profile["scales"], "missing": []}
     before = json.dumps([profile, setup], ensure_ascii=False)
     result = session.ask({"question": question, "setup": setup})
     assert result["by"] == "ai" and result["syntax"]

@@ -2,16 +2,129 @@
 
 import re
 import xml.etree.ElementTree as ET
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
+from scipy import special
 
 from conftest import opened
 from statside import plan, results
 
 REAL = Path(__file__).with_name("spss27")
+
+
+def set_number(cell, value):
+    """Keep native and Viewer values consistent on an in-memory copy of the recording."""
+    digits = len(cell.get("text").partition(".")[2])
+    cell.set("number", str(float(value)))
+    cell.set("text", f"{value:.{digits}f}")
+
+
+def reject_levene(node, p=.01):
+    """Give the first Levene test the requested probability with its actual degrees of freedom."""
+    def metric(label):
+        return node.find(f".//{{*}}category[@text='{label}']/{{*}}cell")
+
+    if metric("莱文统计") is None:
+        statistic, d1, d2 = metric("F"), 1, float(metric("自由度").get("number"))
+    else:
+        statistic = metric("莱文统计")
+        d1, d2 = (float(metric(f"自由度 {j}").get("number")) for j in (1, 2))
+    set_number(statistic, special.fdtri(d1, d2, 1 - p))
+    set_number(metric("显著性"), p)
+
+
+def unequal_t_xml(xml):
+    root = ET.fromstring(xml)
+    reject_levene(root.find(".//{*}pivotTable[@subType='Independent Samples Test']"), .001)
+    return ET.tostring(root, encoding="unicode")
+
+
+@lru_cache(maxsize=64)
+def _adjusted_p(distance, se, df):
+    from scipy.stats import studentized_range
+
+    return studentized_range.sf(np.sqrt(2) * distance / se, 4, df)
+
+
+def significant_anova(root, column="S2_score", *, welch=False):
+    """Translate the four samples in memory, keeping recorded Ns, SDs and pairwise SEs.
+
+    These means give a single significant comparison in the selected procedure.
+    S1 uses Games-Howell (3 > 1). S2 tests the opposite direction (1 > 3).
+    """
+    def outcome(kind):
+        pivot = root.find(f".//{{*}}pivotTable[@subType='{kind}']")
+        return pivot.find(f"./{{*}}dimension/{{*}}category[@varName='{column}']")
+
+    def cells(node):
+        return list(node.iter(results.NS + "cell"))
+
+    def replace(node, values):
+        for cell, value in zip(cells(node), values, strict=True):
+            if value is not None:
+                set_number(cell, value)
+
+    if welch:
+        reject_levene(outcome("Test of Homogeneity of Variance"))
+    if column == "S1_score":
+        means = np.array([27.18, 30.046, 30.575, 27.207])
+    elif welch:
+        means = np.array([58.586, 56.825, 53.075, 54.42])
+    else:
+        means = np.array([58.57, 56.82, 53.093, 54.43])
+    axis = outcome("Descriptives").find("{*}dimension")
+    groups = axis.findall("{*}group/{*}category")
+    total = axis.find("{*}category[@text='总计']")
+    n, original, sd, _, lower, upper, low, high = np.array(
+        [[float(c.get("number")) for c in cells(row)] for row in groups]).T
+    delta = means - original
+    for i, row in enumerate(groups):
+        replace(row, [None, means[i], None, None, lower[i] + delta[i], upper[i] + delta[i],
+                      low[i] + delta[i], high[i] + delta[i]])
+
+    grand = np.average(means, weights=n)
+    within = np.sum((n - 1) * sd**2)
+    between = np.sum(n * (means - grand)**2)
+    total_sd = np.sqrt((between + within) / (n.sum() - 1))
+    se = total_sd / np.sqrt(n.sum())
+    width = special.stdtrit(n.sum() - 1, .975) * se
+    replace(total, [None, grand, total_sd, se, grand - width, grand + width,
+                    min(low + delta), max(high + delta)])
+
+    d2 = n.sum() - 4
+    f = (between / 3) / (within / d2)
+    replace(outcome("ANOVA"), [between, 3, between / 3, f, special.fdtrc(3, d2, f),
+                                within, d2, within / d2, between + within, n.sum() - 1])
+    variance = sd**2 / n
+    weights = 1 / variance
+    weighted = np.average(means, weights=weights)
+    df = 5 / np.sum((1 - weights / weights.sum())**2 / (n - 1))
+    robust = np.sum(weights * (means - weighted)**2) / (3 + 4 / df)
+    replace(outcome("Robust Tests of Equality of Means"), [robust, 3, df, special.fdtrc(3, df, robust)])
+
+    # Translation leaves every interval width unchanged. Recompute both directions of each pair.
+    for method in outcome("Multiple Comparisons").find("{*}dimension"):
+        for first in method.findall("{*}dimension/{*}category"):
+            i = int(first.get("number")) - 1
+            for second in first.findall("{*}dimension/{*}category"):
+                j = int(second.get("number")) - 1
+                old, error, _, lo, hi = (float(c.get("number")) for c in cells(second))
+                diff = means[i] - means[j]
+                pair_df = d2
+                if "豪厄尔" in method.get("text"):
+                    v = variance[[i, j]]
+                    pair_df = v.sum()**2 / np.sum(v**2 / (n[[i, j]] - 1))
+                p = _adjusted_p(abs(diff), error, pair_df)
+                replace(second, [diff, None, p, lo + diff - old, hi + diff - old])
+
+    # An unrequested homogeneous-subsets table would still describe the original sample.
+    for parent in root.iter():
+        for subset in parent.findall(f"./{{*}}pivotTable[@subType='Homogeneous Subsets'][@varName='{column}']"):
+            parent.remove(subset)
 
 
 @pytest.fixture(scope="module", params=[".sav", ".xlsx"])
@@ -117,8 +230,7 @@ def test_ttest(case):
 
 def test_ttest_uses_second_row_when_variances_differ(case):
     read, d, n = case
-    worse = lambda x: x.replace('number="0.19812249343573" text=".198"', 'number="0.001" text=".001"')
-    out = read("ttest", {"method": "ttest", "group": n["sex"], "targets": ["S1"]}, worse)
+    out = read("ttest", {"method": "ttest", "group": n["sex"], "targets": ["S1"]}, unequal_t_xml)
     a, b = groups(d["S1"], d["sex"])
     va, vb = a.var() / len(a), b.var() / len(b)
     df, t = said(one(out), r"t\(([\d.]+)\) = (−?[\d.]+)")
@@ -206,9 +318,10 @@ def test_unreadable_output_never_invents_numbers(case):
 
 # ---------- Three-line tables with expected values extracted independently from XML ----------
 
-def raw(file, ext, table, *path, nth=0):
+def raw(file, ext, table, *path, nth=0, root=None):
     """Locate a cell by exact text. Each path element must match an ancestor's text, varName, or varName=number."""
-    root = ET.fromstring((REAL / f"{ext[1:]}_{file}.xml").read_text(encoding="utf-8"))
+    if root is None:
+        root = ET.fromstring((REAL / f"{ext[1:]}_{file}.xml").read_text(encoding="utf-8"))
     found = []
 
     def walk(e, above):
@@ -325,8 +438,17 @@ def test_ttest_table(table):
         assert int(r[2]) == raw("ttest", ext, "Group Statistics", f"{n['sex']}={i}", nth=0)
         same(r[3], raw("ttest", ext, "Group Statistics", f"{n['sex']}={i}", "平均值"))
     assert (a[6], a[7], b[5:]) == ("321", ".155", [""] * 4)
-    t, _, _ = table("ttest", lambda x: x.replace('number="0.19812249343573" text=".198"', 'number="0.001" text=".001"'))
+    t, _, _ = table("ttest", unequal_t_xml)
     assert t["rows"][0][6] != "321" and "焦虑总分方差不齐" in t["note"]
+
+
+def test_ttest_blocks_a_fabricated_levene_p_even_with_matching_text(table):
+    def corrupt(xml):
+        original = 'number="0.19812249343573" text=".198"'
+        assert xml.count(original) == 1
+        return xml.replace(original, 'number="0.001" text=".001"')
+
+    assert table("ttest", corrupt)[0] is None
 
 
 def test_paired_table(table):
@@ -350,7 +472,29 @@ def test_anova_table(table):
 
 def test_anova_table_marks_welch_and_posthoc(table):
     """Give the first dependent variable unequal variances and a significant result. Leave the second unchanged."""
-    def worse(x):
+    def unequal(xml):
+        root = ET.fromstring(xml)
+        reject_levene(root.find(".//{*}pivotTable[@subType='Test of Homogeneity of Variance']"))
+        return ET.tostring(root, encoding="unicode")
+
+    # Selecting Welch alone must still report the exact statistic from the recording.
+    recorded, ext, _ = table("anova", unequal)
+    same(recorded["rows"][0][5], raw("anova", ext, "Robust Tests of Equality of Means", "S1_score", "统计"))
+    assert recorded["rows"][0][6:8] == ["3, 163.55", ".529"]
+
+    source = ET.parse(REAL / f"{ext[1:]}_anova.xml").getroot()
+    significant_anova(source, "S1_score", welch=True)
+    t, _, _ = table("anova", lambda _: ET.tostring(source, encoding="unicode"))
+    row = t["rows"][0]
+    same(row[5], raw("anova", ext, "Robust Tests of Equality of Means", "S1_score", "统计", root=source))
+    assert row[5:8] == ["4.53**", "3, 163.55", ".004"]
+    assert row[8] == "③>①" and row[1] == "① 大一"
+    assert t["rows"][4][5] == "1.28" and t["rows"][4][8] == ""
+    assert "焦虑总分方差不齐，F 为 Welch F。" in t["note"] and "Games-Howell" in t["note"] and "Tukey" not in t["note"]
+
+
+def test_anova_blocks_fabricated_welch_and_pairwise_significance(table):
+    def corrupt(x):
         for old, new in (("0.60957679405369", "0.01"), ("0.52925596315974", "0.004")):
             assert x.count(f'number="{old}"') == 1
             x = x.replace(f'number="{old}"', f'number="{new}"')
@@ -364,12 +508,7 @@ def test_anova_table_marks_welch_and_posthoc(table):
         value = cells[1][0].get("number")
         assert post.count(f'number="{value}"') == 2
         return head + 'subType="Multiple Comparisons"' + post.replace(f'number="{value}"', 'number="0.02"')
-    t, ext, _ = table("anova", worse)
-    row = t["rows"][0]
-    same(row[5], raw("anova", ext, "Robust Tests of Equality of Means", "S1_score", "统计"))
-    assert row[5].endswith("**") and row[7] == ".004" and row[8] == "③>①" and row[1] == "① 大一"
-    assert t["rows"][4][5] == "1.28" and t["rows"][4][8] == ""
-    assert "焦虑总分方差不齐，F 为 Welch F。" in t["note"] and "Games-Howell" in t["note"] and "Tukey" not in t["note"]
+    assert table("anova", corrupt)[0] is None
 
 
 def test_crosstab(table):

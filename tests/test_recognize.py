@@ -19,13 +19,26 @@ def test_finds_scales_reverse_items_and_missing_codes(survey):
     _, p, _ = survey
     assert p["rows"] == 326
     assert [len(s["items"]) for s in p["scales"]] == [10, 12]
-    assert [(s["min"], s["max"]) for s in p["scales"]] == [(1, 5), (1, 7)]
+    expected = [(1, 5), (1, 7)] if p["source"] == "sav" else [(None, None)] * 2
+    assert [(s["min"], s["max"]) for s in p["scales"]] == expected
+    assert all(s["range_from_labels"] is (p["source"] == "sav") for s in p["scales"])
     a, b = p["scales"]
     assert [a["items"].index(n) + 1 for n in a["reverse"]] == [3, 7]
     assert b["reverse"] == []
     assert [(m["value"], m["count"]) for m in p["missing_codes"]] == [(999, 4)]
     age = next(v for v in p["variables"] if "年龄" in v["label"])
-    assert age["max"] < 100 and age["missing"] == 4
+    assert age["max"] == 999 and age["missing"] == 0 and age["valid"] == 326
+
+
+def test_declared_missing_age_is_not_also_a_candidate(sav, tmp_path):
+    session, _, _ = sav
+    path = tmp_path / "declared.sav"
+    pyreadstat.write_sav(session.ds.frame[["age"]], str(path), missing_ranges={"age": [999]})
+    ds = load(path.name, path.read_bytes())
+    profile = recognize(ds)
+    age, = profile["variables"]
+    assert not profile["missing_codes"] and age["valid"] == 322 and age["missing"] == 4
+    assert ds.frame["age"].eq(999).sum() == 4 and age["max"] == ds.valid("age").max()
 
 
 def test_few_complete_cases_are_not_treated_as_evidence_of_no_reverse_items(survey):

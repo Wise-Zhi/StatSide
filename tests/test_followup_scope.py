@@ -5,9 +5,9 @@ import pytest
 
 from statside import ai, package
 from statside.data import DataError
-from test_agent import FakeAgent
-from test_desk import ask, me, my_files  # noqa: F401
+from test_desk import ask, my_files  # noqa: F401
 from test_pooled_guard import pooled_plan, survey_window  # noqa: F401
+from typed_fixture import typed  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures("preserve_ui_language")
 FULL = "请计算全样本中焦虑和社会支持的 Pearson 相关。"
@@ -72,32 +72,77 @@ def test_no_ordinary_analysis_or_export_after_a_restricted_request(sav, monkeypa
         package.make(s, setup, tmp_path)
 
 
-@pytest.mark.parametrize("previous,question", CASES)
-@pytest.mark.parametrize("route", ["fixed", "agent"])
-def test_editor_does_not_inherit_the_full_sample(survey_window, monkeypatch, previous, question, route):
-    d, f = survey_window
-    f.outputs = ["sav_correlation"] * 3
-
-    def omit_in_tool(box):
-        result, failed = box.call("analyse", pooled_plan())
-        return "Unable to run." if failed else "Done."
-
-    if route == "agent":
-        d.brain = FakeAgent(d)
-        d.brain.script = [omit_in_tool] * 3
+def previous_turn(h, previous):
+    if previous == FULL:
+        offer = h.propose(previous, {"mode": "all", "steps": pooled_plan()["steps"]})
+        h.confirm(offer, allow=True)
+        record, = h.d.s.done.values()
+        assert record["result"]["steps"][0]["table"]["pair_counts"][0][-1] == 323
+        assert len(h.f.ran) == 1 and not h.d.s.analysis_hold
     else:
-        monkeypatch.setattr(ai, "_post", omit)
+        # The SDK proposed a restriction on the previous turn. It was never
+        # verified, so neither an ordinary rerun nor an export is authorized.
+        sample = {
+            ADJUST: {"mode": "adjust", "field": "", "levels": [], "controls": ["age"]},
+            SPLIT: {"mode": "split", "field": "gender", "levels": ["男", "女"], "controls": []},
+        }[previous]
+        step, = pooled_plan()["steps"]
+        offer = h.propose(previous, step | sample | {"kind": "pearson"}, "propose_scope")
+        assert offer.sample["mode"] == sample["mode"] and offer.sample["controls"] == sample["controls"]
+        h.confirm(offer, allow=False)
+        assert not h.f.ran and not h.d.s.done and h.d.s.analysis_hold
+        assert h.d.s.adjustment_pending if previous == ADJUST else h.d.s.sample_pending
+
+
+@pytest.mark.parametrize("previous,question", CASES)
+@pytest.mark.parametrize("decision", ["not-confirmed", "reviewer-veto"])
+def test_editor_does_not_inherit_the_full_sample(survey_window, tmp_path, previous, question, decision):
+    h = survey_window
+    d, f = h.d, h.f
     if previous:
-        ask(d, f, previous)
-        if previous == FULL:
-            assert len(f.ran) == 1 and not d.s.analysis_hold
-        else:
-            assert not f.ran and d.s.analysis_hold
+        previous_turn(h, previous)
     ran = list(f.ran)
-    ask(d, f, question)
+    reviews = len(h.reviews)
+    # Omit every condition in a syntactically valid full-sample proposal.
+    steps = pooled_plan()["steps"]
+    offer = h.propose(question, {"mode": "all", "steps": steps}, reply="Done.")
+    assert offer.sample == {"mode": "all", "batch": steps}
+    assert "未另筛选" in " ".join(d.log[-1][1])
+    assert len(h.turns) == 1 + bool(previous)
+    if previous:
+        assert h.turns[0][1] != h.turns[1][1]
+    if decision == "reviewer-veto":
+        h.confirm(offer, allow=False)
+        reviews += 1
+    else:
+        # Opening /check discards the preview. A late click must not revive it.
+        ask(d, f, "/check")
+        assert not d._scope_offer and not offer.consumed
+        assert "r(321)" not in " ".join(d.log[-1][1])
+        ask(d, f, "确认范围")
+        assert not offer.consumed
+    assert len(h.reviews) == reviews and not d._scope_offer
     assert f.ran == ran and d.s.analysis_hold and not d.s.plans
-    for command in ("/check", "看语法", "写报告"):
-        ask(d, f, command)
+    assert len(d.s.done) == len(ran) and not d.agreed and not d.asked
+    if previous == ADJUST:
+        assert d.s.adjustment_pending
+    if previous == SPLIT:
+        assert d.s.sample_pending
+    for command in ("/check", "/paper", "看语法", "写报告"):
+        if command.startswith("/"):
+            ask(d, f, command)
+        elif command == "看语法":
+            out, bad = h.send(command, "show_result", {"view": "syntax"})
+            assert not bad and out["waiting"]
+        else:
+            out, bad = h.send(command, "write_report", {})
+            assert bad and out["error"] and not d.asked
         text = " ".join(d.log[-1][1])
+        assert "没有可用" in text
         assert not any(s in text for s in ("r(321)", "CORRELATIONS", "323"))
-    assert d.mine() is None
+    assert d.mine() is None and f.ran == ran and len(h.reviews) == reviews
+    with pytest.raises(DataError):
+        d.s.report({"setup": d.setup})
+    with pytest.raises(DataError):
+        package.make(d.s, d.setup, tmp_path)
+    assert not list(tmp_path.rglob("*.docx")) and not list(tmp_path.rglob("*.zip"))

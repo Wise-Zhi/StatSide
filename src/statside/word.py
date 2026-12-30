@@ -18,7 +18,6 @@ from .lang import L
 
 BODY = "word/document.xml"
 PARA = re.compile(r"<w:p(?: [^>]*[^/>])?>.*?</w:p>|<w:p(?: [^>]*)?/>|<w:tbl>|<w:tbl [^>]*>|</w:tbl>", re.S)
-STAT = re.compile(r"\bp\s*[=<>]|[=<>]\s*[−-]?\d*\.\d")
 
 
 def sha(f: Path) -> str:
@@ -91,10 +90,103 @@ def _split(xml: str) -> list[dict]:
     return out
 
 
-def read(f: Path, *, body: bytes | None = None) -> list[dict]:
+def protected() -> DataError:
+    return DataError(L("不能改写报告的结果、样本、方法或语法，以免把结论说反。请核对记录后重新生成报告。",
+                       "Report results, samples, methods and syntax are protected. Check the records and regenerate the report."))
+
+
+def _spacing(text: str) -> str:
+    """Only horizontal spacing around comparison operators is interchangeable."""
+    return re.sub(r" *([=<>]) *", r"\1", text)
+
+
+def _report_layout(files: dict[str, bytes]) -> bool:
+    """Keep renderer restrictions on copies. Style IDs never confer provenance or access."""
+    styles = files.get("word/styles.xml", b"")
+    return all(b'w:styleId="' + sid + b'"' in styles for sid in (b"ThreeLine", b"ReminderItem", b"Syntax"))
+
+
+def _regions(path: Path, body: bytes):
+    """Project only the renderer's editable slots out of an otherwise exact DOCX.
+
+    Plain result paragraphs have no explicit paragraph style. Author insertions
+    use an explicit Normal style so they never inherit a title or syntax style.
+    Preserve all surrounding markup, table cells, ordering and multiplicity.
+    """
+    xml, files, order = _open(path, body)
+    parts = _split(xml)
+    if len(order) != len(files) or not parts or parts[0]["style"] != "Title":
+        raise protected()
+    fragments, notes, end, anchor = [], [], 0, None
+    for index, p in enumerate(parts):
+        first, last = p["at"]
+        fragments.append(xml[end:first])
+        style, text, raw = p["style"], p["text"], p["xml"]
+        if not index or style == "Normal":
+            # Accept only renderer-created text runs, never fields, hidden runs,
+            # table cells or arbitrary XML disguised as editable paragraphs.
+            if p["fixed"] or not text or raw != report.para(text, style):
+                raise protected()
+            if not index:
+                fragments.append(report.para("", "Title"))
+                anchor = 1
+            else:
+                if anchor is None:
+                    raise protected()
+                notes.append((anchor, text))
+        else:
+            # The exact original XML is required for every non-text region.
+            # Re-render only plain paragraphs that round-trip without loss.
+            if not style and not p["fixed"] and raw == report.para(text):
+                raw = report.para(_spacing(text))
+            fragments.append(raw)
+            anchor = None if p["fixed"] or style == "Syntax" else index + 1 - len(notes)
+        end = last
+    fragments.append(xml[end:])
+    files[BODY] = "".join(fragments).encode("utf-8")
+    return files, parts[0]["text"], notes
+
+
+def check_report(path: Path, verified: bytes, current: bytes, proposed: bytes) -> dict:
+    """Check both versions against the same selected records, not just the edit list.
+
+    Return only the editable fields needing independent review.
+    """
+    expected, title, _ = _regions(path, verified)
+    previous, old_title, old_notes = _regions(path, current)
+    candidate, new_title, new_notes = _regions(path, proposed)
+    if previous != expected or candidate != expected:
+        raise protected()
+    # A number's presence elsewhere in the document never licenses its reuse
+    # in the title or an inserted paragraph. Keep existing file-name digits.
+    if (re.findall(r"\d+", title) != re.findall(r"\d+", new_title)
+            or any(c.isdigit() for _, note in new_notes for c in note)):
+        raise protected()
+    edits = {}
+    if old_title != new_title:
+        edits["title"] = {"before": old_title, "after": new_title}
+    if old_notes != new_notes:
+        edits["author_notes"] = {"before": old_notes, "after": new_notes}
+    return edits
+
+
+def read(f: Path, *, body: bytes | None = None, generated: bool = False) -> list[dict]:
     """Number paragraphs so the AI can refer to them by number when requesting edits."""
-    return [{"n": i, "text": p["text"], **({"style": p["style"]} if p["style"] else {}), **({"fixed": True} if p["fixed"] else {})}
-            for i, p in enumerate(_split(_open(f, body)[0]), 1) if p["text"].strip() and p["style"] != "Syntax" and not p["table"]]
+    xml, files, _ = _open(f, body)
+    generated = generated or _report_layout(files)
+    out = []
+    for i, p in enumerate(_split(xml), 1):
+        if not p["text"].strip() or p["style"] == "Syntax" or p["table"]:
+            continue
+        item = {"n": i, "text": p["text"]}
+        if p["style"]:
+            item["style"] = p["style"]
+        if p["fixed"] or generated and p["style"] not in {"Title", "Normal", ""}:
+            item["fixed"] = True
+        elif generated and not p["style"]:
+            item["spacing_only"] = True
+        out.append(item)
+    return out
 
 
 def _filled(p: str, text: str) -> str:
@@ -115,15 +207,24 @@ def edit(f: Path, changes: list[dict], numbers: set[float], backup: Path) -> lis
     return seen
 
 
-def prepare(f: Path, changes: list[dict], numbers: set[float], *, body: bytes | None = None) -> tuple[bytes, list[tuple[str, str]]]:
+def prepare(f: Path, changes: list[dict], numbers: set[float], *, body: bytes | None = None,
+            generated: bool = False) -> tuple[bytes, list[tuple[str, str]]]:
     """Preview the exact content to save after user approval without writing to disk."""
     from .agent import NUMBER
     xml, files, order = _open(f, body)
+    generated = generated or _report_layout(files)
     parts, todo, seen = _split(xml), [], []
     known = numbers | {float(x) for p in parts for x in NUMBER.findall(p["text"].replace("−", "-"))}
+    invalid = DataError(L("请指定一段要替换、删除或在其后插入文字的段落。", "Choose one paragraph to replace, delete or insert after."))
+    if type(changes) is not list or not 1 <= len(changes) <= 40:
+        raise invalid
     for c in changes:
-        n = c.get("n") or c.get("after")
-        if not isinstance(n, int) or not 1 <= n <= len(parts):
+        if (type(c) is not dict or set(c) - {"n", "after", "text", "delete"}
+                or ("n" in c) == ("after" in c) or type(c.get("delete", False)) is not bool
+                or type(c.get("text", "")) is not str or c.get("delete") and ("after" in c or "text" in c)):
+            raise invalid
+        n = c["n"] if "n" in c else c["after"]
+        if type(n) is not int or not 1 <= n <= len(parts):
             raise DataError(L(f"没有第 {n} 段，先用 read_word 看编号。", f"There is no paragraph {n}. Use read_word to see the numbers."))
         p, new = parts[n - 1], report.flat(c.get("text") or "")
         if p["fixed"] and not c.get("after"):
@@ -135,12 +236,19 @@ def prepare(f: Path, changes: list[dict], numbers: set[float], *, body: bytes | 
         strange = {float(x) for x in NUMBER.findall(new.replace("−", "-"))} - known
         if {x for x in strange if not (x == int(x) and x <= 10)}:
             raise DataError(L(f"数字 {'、'.join(f'{x:g}' for x in sorted(strange))} 不是 SPSS 算的，文件里和用户的话里也没有，不能写进去。", f"The number(s) {', '.join(f'{x:g}' for x in sorted(strange))} did not come from SPSS, the file or the user, so they cannot be written."))
-        if not c.get("after") and new and STAT.search(p["text"]):
-            no = lambda x: bool(re.search(r"不显著|没有显著|未达到?显著|\bnot (?:statistically )?significant|\bdid not (?:differ )?significantly|non-?significant", x, re.I))
-            if no(p["text"]) != no(new) and re.search(r"显著|significant", new, re.I):
-                raise DataError(L("这样改会把显著和不显著说反，不能改。", "This change would reverse whether the result is significant, so it is not allowed."))
+        if generated:
+            if p["style"] == "Syntax" or c.get("after") and p["fixed"]:
+                raise protected()
+            if "n" in c and p["style"] != "Normal":
+                if n == 1 and p["style"] == "Title":
+                    if not new:
+                        raise protected()
+                elif p["style"] or not new or _spacing(new) != _spacing(p["text"]):
+                    raise protected()
         if c.get("after"):
-            todo.append((p["at"][1], p["at"][1], _filled(p["xml"] if not p["fixed"] and not p["xml"].endswith("/>") else "<w:p></w:p>", new)))
+            paragraph = report.para(new, "Normal") if generated else _filled(
+                p["xml"] if not p["fixed"] and not p["xml"].endswith("/>") else "<w:p></w:p>", new)
+            todo.append((p["at"][1], p["at"][1], paragraph))
             seen.append(("", new))
         elif c.get("delete"):
             todo.append((*p["at"], ""))

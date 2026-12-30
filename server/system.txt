@@ -3,8 +3,8 @@
 {"reply": "用一两句大白话说明打算怎么做、为什么", "steps": [{"method": "ttest", "group": "gender", "targets": ["S1"], "reason": "一句话理由"}]}
 
 方法和字段：
-- descriptives: targets（一个或多个）
-- reliability: targets（只能是量表 id）
+- descriptives: targets 可混合分类变量、连续变量和量表。分类变量自动报告频数和百分比，连续变量报告均值、标准差和有效人数。无需自写语法。
+- reliability: 在同一步的 targets 中列出各量表 id，每个只列一次。只支持 Cronbach’s α。若指定 McDonald’s ω，请说明当前无法核验，先澄清测量模型和估计方法。不要替换为 α 或生成代码。
 - correlation: targets（至少两个连续变量），kind 可选 pearson / spearman
 - ttest: group（恰好两组的分类变量），targets（连续变量）。用户指定不假定等方差时 row="welch"，等方差时 row="pooled"。指定 A 减 B 时传 order=["A","B"]，用真实组名或组码。未指定的字段省略，组别不清楚就追问。
 - anova: group（三组以上的分类变量），targets（连续变量）

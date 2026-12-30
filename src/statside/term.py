@@ -21,10 +21,10 @@ from collections import deque
 from ctypes import wintypes
 from typing import NamedTuple
 
-from . import connect, dock
+from . import connect, desk_commands, dock
 from .display import prompt, units
 from .lang import L
-from .scope_review import CONFIRM as SCOPE_REPLY
+from .history_view import FRESH_REPLY, multiline_reply
 
 SPEED, CAP = 60.0, 8.0          # Characters per second and approximate time limit in seconds. Longer replies speed up as they render.
 CODE = "\x01"                   # Lines starting with this prefix contain SPSS syntax.
@@ -183,15 +183,6 @@ class Para(NamedTuple):
 
 OPTION = re.compile(r"\s{1,8}(\d{1,2})(?:[.、)]\s*|\s+)\S")
 HINT = re.compile(r"\besc\b|\b1\s*[-–]\s*\d", re.I)
-# Match standalone replies accepted by Desk.hear, wants_file, follow and consent.
-# A number other than 1 can also approve an action, e.g. saving a second report.
-PROMPT_REPLY = re.compile(
-    r"(?:打开|选|要|就|第|open|pick|choose|number|no\.|#)*\s*[1-9一二三四五六七八九]\s*[个号吧。、.]*"
-    r"|(?:只做第|only do number)\s*\d+\s*条?|就按这个做|go ahead with this plan"
-    r"|(?:可以|行|好|同意|嗯|读|换|ok(?:ay)?|y|yes|yep|sure|go ahead)[的吧啊了。！!.]*"
-    r"|(?:反向题)?是?(?:对|没错|没问题|正确)[的了。！]*|(?:that'?s |that is |they'?re |they are |all )?(?:correct|right)[.!]*"
-    r"|要|是的?|写吧?|下载吧?|同意，?下载|agree(?: and download)?|download(?: it)?"
-    r"|确认|confirm|" + SCOPE_REPLY.pattern, re.I)
 
 
 def choices(all_: list[Para]) -> list[tuple[int, str]]:
@@ -291,12 +282,17 @@ class Terminal:
         self.jobs: queue.SimpleQueue = queue.SimpleQueue()
         self.lock = threading.Lock()
         self.sent: deque = deque()      # Submitted but not yet collected
+        self.resetting = None
         self.taken: list[str] = []      # Collected but not yet in the chat
         self.box, self.busy, self.esc = "", "", False
         self.sensitive = False  # Never save key input to history, even if the format is invalid.
         self.error: BaseException | None = None
         self.thread: threading.Thread | None = None
         self.ready, self.still = threading.Event(), threading.Event()
+        self.revision = 0
+        self.reference_levels = ()
+        self.choice_count = None
+        self.scoring_prompt = False
         self.still.set()
         self.closed = False
         self.hwnd = 0
@@ -334,20 +330,48 @@ class Terminal:
     def front(self) -> None:
         self._do(lambda ui: ui.front())
 
+    def reply(self, text: str) -> bool:
+        return bool(FRESH_REPLY.fullmatch(text)
+                    or self.choice_count != 0 and desk_commands.approval(text)
+                    or self.scoring_prompt and desk_commands.CORRECT.fullmatch(text)
+                    or desk_commands.reference_level(text, self.reference_levels))
+
+    def unsafe_paste(self, text: str) -> bool:
+        if "\n" not in text and "\r" not in text:
+            return False
+        return multiline_reply(text) or self.reply(text.strip())
+
     def show(self, entries, busy: str = "", early=None, menu=(), status: str = "", typing: str | None = None) -> None:
         got = [(who, tuple(lines)) for who, lines in entries]
         early = tuple(early or ())
         self._check()
         with self.lock:
+            self.revision += 1
+            # A queued question can become an exact choice on a later preview.
+            self.sent = deque(q for q in self.sent if not self.reply(q))
             if busy and not self.busy:
                 self.esc = False
-                # New work (e.g. a data change) can start before take() collects a reply.
-                # Only the first queued entry can be a prompt reply.
-                if self.sent and PROMPT_REPLY.fullmatch(self.sent[0]):
-                    self.sent.popleft()
             self.busy = busy
             self.still.clear()
         self._do(lambda ui: ui.show(got, busy, early, tuple(menu), status, typing))
+
+    def discard_pending(self) -> None:
+        """A queued question belongs to the chat and dataset where it was submitted."""
+        with self.lock:
+            self.sent.clear()
+            token = self.resetting = object()
+
+        def discard(ui):
+            ui.fill("")
+            ui.inp.edit_reset()
+            ui.back, ui.draft, ui.past, ui.pasted = 0, "", [], {}
+            ui.options = []
+            ui.pick(-1)
+            with self.lock:
+                if self.resetting is token:
+                    self.resetting = None
+
+        self._do(discard)
 
     def take(self) -> str | None:
         with self.lock:
@@ -446,7 +470,7 @@ class _Window:
         self.menu: list[tuple[str, str]] = []
         self.chosen, self.shut, self.asked = 0, "", ""
         self.past: list[str] = []
-        self.scope_ready = False
+        self.draft_revision = None
         self.pasted: dict[str, str] = {}  # Map placeholders to original text.
         self.back, self.draft = 0, ""
         self.room, self.sized, self.last = 0, None, None
@@ -664,7 +688,7 @@ class _Window:
     def show(self, entries, busy, early, menu, status, typing) -> None:
         with self.t.lock:
             self.t.taken.clear()
-        self.scope_ready = False
+        self.draft_revision = None
         merged, new = joined(self.entries, entries)
         want = paras([*merged, *([("AI", early)] if early else [])])
         last = max((i for i, p in enumerate(want) if p.kind == "said"), default=-1)
@@ -680,9 +704,12 @@ class _Window:
         self.busy, self.status, self.under = busy, status, menu
         if typing is not None and typing != self.text():
             self.fill(typing)
-        if busy:
-            self.pick(-1)
+        self.pick(-1)
         self.options = [] if busy or early else choices(self.all)
+        if self.t.choice_count is not None and len(self.options) != self.t.choice_count:
+            self.options = []
+        if self.picked >= len(self.options):
+            self.picked = -1
         self.spin()
         self.layout()
 
@@ -1011,11 +1038,15 @@ class _Window:
         if e and not self.inp.edit_modified():
             return
         self.inp.edit_modified(False)
+        previous = self.t.box
         self.t.box, s = self.text(), self.inp.get("1.0", "end-1c")
-        # Only a fresh edit after the preview qualifies. fill() restores drafts without an event.
-        if SCOPE_REPLY.fullmatch(s.strip()):
+        # Track the first edit, including a partial command typed before rendering
+        # finished. fill() and history recall do not count as typing.
+        if not e or not s:
+            self.draft_revision = None
+        elif not previous:
             with self.t.lock:
-                self.scope_ready = e is not None and not self._pending()
+                self.draft_revision = None if self._pending() else self.t.revision
         if s:
             self.pick(-1)
         self.inp.tag_remove("zh", "1.0", "end")
@@ -1034,29 +1065,34 @@ class _Window:
             s = self.root.clipboard_get()
         except self.tk.TclError:
             return "break"
+        if self.t.unsafe_paste(s):
+            self.draft_revision = None
+            return "break"
         return self.type(self.brief(s.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")))
 
     def enter(self, e=None) -> str:
         if self.composing():
             return "break"
-        if self.menu:
+        if self.menu and self.asked == self.text() and getattr(self, "menu_selected", False):
             return self.choose(True)
         return self.send()
 
     def send(self) -> str:
-        typed = self.text().strip()
-        s = typed or (self.options[self.picked][1] if self.picked >= 0 else "")
+        raw = self.text()
+        typed = raw.strip()
+        s = typed or (self.options[self.picked][1] if 0 <= self.picked < len(self.options) else "")
         if not s:
             return "break"
-        scope = SCOPE_REPLY.fullmatch(s)
-        remember = typed and not scope and not self.t.sensitive and not connect.contains_key(s)
+        fresh = self.t.reply(s)
+        remember = typed and not fresh and not self.t.sensitive and not connect.contains_key(s)
         # A question can be waiting for take(), collected before the spinner starts,
         # or finished while its preview is still rendering. Never queue consent behind it.
         with self.t.lock:
-            blocked = (scope and not self.scope_ready) or (self._pending() and PROMPT_REPLY.fullmatch(s))
+            blocked = (self.t.resetting is not None or self.t.unsafe_paste(raw) or fresh and (
+                self._pending() or typed and self.draft_revision != self.t.revision))
             if not blocked:
                 self.t.sent.append(s)
-        self.scope_ready = False
+        self.draft_revision = None
         self.pick(-1)
         if blocked:
             self.fill("")
@@ -1086,6 +1122,7 @@ class _Window:
     def updown(self, by: int) -> str | None:
         if self.menu:
             self.chosen = (self.chosen + by) % len(self.menu)
+            self.menu_selected = True
             self.layout()
             return "break"
         if self.options and not self.t.box and not self.back and self.at_para >= len(self.all):
@@ -1098,7 +1135,7 @@ class _Window:
         if self.t.sensitive or connect.contains_key(self.text()):
             return "break"
         history = ("\n".join(x) for who, x in self.entries if who == "我")
-        mine = self.past or [x for x in history if not SCOPE_REPLY.fullmatch(x.strip())]
+        mine = [x for x in (self.past or history) if not self.t.reply(x.strip())]
         if by < 0 and self.back < len(mine):
             self.draft = self.draft if self.back else self.text()
             self.back += 1
@@ -1113,6 +1150,8 @@ class _Window:
     # ---------- / and @ ----------
 
     def ask_menu(self, s: str) -> None:
+        # A delayed search for an earlier prefix must never replace the current draft.
+        self.menu, self.menu_selected = [], False
         if not self.t.menu_of or not s or s[0] not in "/@／＠" or "\n" in s or s == self.shut:
             self.menu, self.asked = [], ""
             return
@@ -1127,11 +1166,13 @@ class _Window:
         threading.Thread(target=run, daemon=True).start()
 
     def menu_came(self, s: str, rows: list) -> None:
-        if s == self.asked:
+        if s == self.asked and s == self.text():
             self.menu, self.chosen = rows, 0
             self.layout()
 
     def choose(self, go: bool) -> str:
+        if not self.menu or self.asked != self.text():
+            return "break"
         pick = self.menu[self.chosen][0]
         self.menu, self.asked = [], ""
         self.shut = pick if pick.startswith("/") else pick + " "

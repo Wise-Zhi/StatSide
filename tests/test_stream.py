@@ -9,9 +9,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+import typed_fixture
 from statside import agent, ai, connect, desk, lang, stream
-from test_agent import me  # noqa: F401
 from test_desk import ask, my_files  # noqa: F401
+from test_reviewed_answers import confirmed, desktop, reply, verdict  # noqa: F401
+
+
+@pytest.fixture
+def chat(tmp_path, my_files, preserve_ui_language, monkeypatch):
+    yield from typed_fixture.typed_session(tmp_path, monkeypatch, confirm=False)
 
 
 def test_first_address_times_out_but_the_next_works(monkeypatch):
@@ -161,22 +167,18 @@ def test_all_three_formats(line, want):
     assert stream.words(line.encode()) == want
 
 
-def test_sentences_show_up_one_by_one_and_checked(me):  # noqa: F811
-    d, f, _ = me
-    seen = []
-
-    def slow(box):
-        for said in ("先看一下。", "先看一下。平均相差 9.87 分。", "先看一下。平均相差 9.87 分。两组差不多。还没写"):
-            d.hearing(said)
-            seen.append(f.text)
-        return "先看一下。平均相差 9.87 分。两组差不多。还没写完的。"
-
-    d.brain.script = [slow]
-    out = ask(d, f, "讲讲这份数据")
-    assert "先看一下。" in seen[0]
-    assert "先看一下。" in seen[1] and "9.87" not in "".join(seen)
-    assert "两组差不多。" in seen[2] and "还没写" not in seen[2]
-    assert out.count("先看一下。") == 1 and "还没写完的。" in out and "9.87" not in out
+def test_sentences_show_up_one_by_one_and_checked(confirmed, monkeypatch):
+    d, f = confirmed.d, confirmed.f
+    chunks = ("先看一下。", "先看一下。平均相差 9.87 分。", "先看一下。平均相差 9.87 分。两组差不多。还没写")
+    def approve(data):
+        assert "这是核实后的说明。" not in f.text and "9.87" not in f.text
+        return verdict(data, "answer")
+    _, reviews, seen = reply(confirmed, monkeypatch, "讲讲这份数据", "这是核实后的说明。", approve, chunks=chunks)
+    out = f.text
+    assert len(seen) == 3
+    assert all(x not in "".join([*seen, out]) for x in ("先看一下。", "9.87", "两组差不多。", "还没写"))
+    assert out.count("这是核实后的说明。") == 1
+    assert len(reviews) == 1 and reviews[0]["draft"] == "这是核实后的说明。"
     n = len(f.seen)
     d.hearing("迟到的。又一句。")  # Ignore updates arriving after the reply is complete.
     assert len(f.seen) == n
@@ -187,116 +189,129 @@ def test_sentences_show_up_one_by_one_and_checked(me):  # noqa: F811
     ("焦虑和社会支持有关系吗", "网络异常，未完成本次分析。请检查网络后重试。"),
     ("Is anxiety related to social support?", "Network error. This analysis did not finish. Check your connection and try again."),
 ])
-def test_interrupted_reply_is_replaced_in_both_views(me, terminal, question, expected):  # noqa: F811
+def test_interrupted_reply_is_replaced_in_both_views(chat, terminal, question, expected, monkeypatch):
     from test_views import FakeTerminal, say
 
-    d, f, _ = me
+    d, f = chat.d, chat.f
 
     def broken(box):
         d.hearing("Partial answer. More")
         raise ai.AIError(agent.why("getaddrinfo ENOTFOUND synthetic-private-request"))
 
-    before = lang.now
-    try:
-        d.brain.script = [broken]
-        if terminal:
-            d.term = FakeTerminal()
-            out = say(d, question)
-        else:
-            out = ask(d, f, question)
-        assert d.log[-1][1] == [expected]
-        assert " ".join(expected.split()) in " ".join(out.split())
-        assert "Partial answer" not in out and "synthetic-private-request" not in out
-        assert not f.ran and not d.chat["plans"] and not d.s.plans
-    finally:
-        lang.use(before)
+    lang.use("en" if question.startswith("Is ") else "zh")
+    if terminal:
+        d.term = FakeTerminal()
+        monkeypatch.setattr(typed_fixture, "ask", lambda desk, editor, text: say(desk, text))
+    chat.turn(question, broken)
+    out = d.term.text if terminal else f.text
+    assert d.log[-1][1] == [expected]
+    assert " ".join(expected.split()) in " ".join(out.split())
+    assert "Partial answer" not in out and "synthetic-private-request" not in out
+    assert not f.ran and not d.chat["plans"] and not d.s.plans and d.s.analysis_hold
 
 
-def test_stop(me):  # noqa: F811
-    d, f, _ = me
+def test_stop(chat):
+    d, f = chat.d, chat.f
+    hit = threading.Event()
 
-    class Slow:
-        def __init__(self, box):
-            self.box, self.live, self.hit = box, {}, threading.Event()
+    def slow(channel):
+        # The real stop path closes the simulated SDK client from another thread.
+        assert channel.active
+        d.listening.h.client.close.side_effect = hit.set
+        f.text += "停\n"
+        assert hit.wait(5)
+        return "This interrupted reply must not be published."
 
-        def __call__(self, d):
-            return self
-
-        def stop(self):
-            self.hit.set()
-
-        def ask(self, *_):
-            f.text += "停\n"
-            assert self.hit.wait(5)
-            raise agent.Stopped("停下了。")
-
-    d.brain = Slow(d.brain.box)
-    out = ask(d, f, "讲讲这份数据")
-    assert "● StatSide  停下了。" in out and not d.next and out.split("─\n")[-2].startswith("> \n")
+    chat.turn("讲讲这份数据", slow)
+    assert "● StatSide  停下了。" in f.text and not d.next and f.text.endswith("\n> \n")
+    assert hit.is_set() and "interrupted reply" not in f.text and not f.ran
 
 
 @pytest.mark.parametrize("text", ["停一下我想问别的", "stop using listwise deletion", "男女有差别吗"])
-def test_only_a_bare_stop_stops(me, text):  # noqa: F811
-    d, f, _ = me
+def test_only_a_bare_stop_stops(chat, text):
+    d, f = chat.d, chat.f
     d.shown = f.text
     f.text += text + "\n"
     assert not d._stop_asked()
 
 
-def test_status_line(me, monkeypatch):  # noqa: F811
-    d, f, _ = me
-    d.brain = desk.Brain(d.home)
-    assert d.status() == ["  未连接 AI · /model  |  326 份  |  焦虑问卷.sav"]
+def test_status_line(chat, monkeypatch):
+    d = chat.d
+    monkeypatch.setattr(connect, "house", lambda home: None)
+    d.cols = 140
+    assert d.status() == ["  sample.sav  ·  326 行  ·  连接 AI /model"]
     monkeypatch.setattr(connect, "house", lambda home: connect.House("deepseek", "https://provider.invalid", "deepseek-flash", "k", "deepseek"))
     d.chat["tests"] = {"a": 2}
-    assert d.status()[0].startswith("  DeepSeek · deepseek-flash  |  326 份  |  检验 2 项  |  焦虑")
+    assert not d.sure and "Q3, Q7" in " ".join(d.overview(offer=False))
+    wide = ["  sample.sav  ·  326 行  ·  deepseek-flash"]
+    assert d.status() == wide
     d.cols = 30
-    assert d.status()[0].endswith("…") and sum(map(desk._width, d.status()[0])) <= 30
-    # The terminal uses its own pixel width. It should receive the full status even after switching from a very narrow editor.
+    narrow, = d.status()
+    assert "…" in narrow and sum(map(desk._width, narrow)) <= 30
+    assert "sample.sav" in narrow and "deepseek" in narrow and "326 行" not in narrow
+    # The terminal measures its own pixels and must recover both identities and the count.
     d.term = object()
-    assert d.status()[0].endswith("焦虑问卷.sav")
+    assert d.status() == wide and d.chat["tests"] == {"a": 2}
 
 
-def test_past_chats_across_folders(me):  # noqa: F811
-    d, f, folder = me
+def test_past_chats_across_folders(chat, tmp_path):
+    d, f = chat.d, chat.f
     from statside import chats
     for i in range(11):
-        chats.save(d.home, chats.new("") | {"id": f"c{i}", "title": f"旧问题{i}", "data": str(folder.parent / f"别处{i}" / "a.sav"), "log": [["我", [f"旧问题{i}"]], ["AI", ["压力大" if i == 3 else "好"]]]})
+        chats.save(d.home, chats.new("") | {"id": f"c{i}", "title": f"旧问题{i}", "data": str(tmp_path / f"别处{i}" / "a.sav"), "log": [["我", [f"旧问题{i}"]], ["AI", ["压力大" if i == 3 else "好"]]]})
     out = ask(d, f, "/resume")
     assert "8  旧问题" in out and "9  更早的" in out and "文件不见了" in out
-    assert "旧问题" in ask(d, f, "9").rsplit("▌ 你  9", 1)[1]
-    out = ask(d, f, "/resume 压力").rsplit("▌ 你  /resume", 1)[1]
-    assert "1  旧问题3" in out and "\n    2  " not in out
+    # The read-only archive replaces the transcript and has its own pagination heading.
+    header, _, older = ask(d, f, "9").partition("\n")
+    assert "9  更早的" in header and "旧问题" in older
+    header, _, matches = ask(d, f, "/resume 压力").partition("\n")
+    assert "/resume 压力" in header and "1  旧问题3" in matches
+    assert matches.count("旧问题") == 1 and "2  旧问题" not in matches and "压力大" in matches
     assert "没有提到“火星”的聊天" in ask(d, f, "/resume 火星")
+    assert not chat.turns and not f.ran
 
 
-def test_typing_in_the_instant_after_a_redraw_is_not_swallowed(me):  # noqa: F811
-    d, f, _ = me
-    d.brain.script = [lambda box: "甲。", lambda box: "乙。"]
-    f.just = "第二个问题是什么\n"  # The text and Enter keystroke have already arrived by the final redraw.
-    ask(d, f, "第一个问题是什么")
-    d.tick(), d.tick()
-    assert [x[1] for x in d.brain.heard][-1].endswith("第二个问题是什么") and "● AI  乙。" in f.text
+def pending_turn(chat, monkeypatch, text, answer, *, ticks=1):
+    """The simulated editor received the keystrokes already. Poll without injecting text again."""
+    def poll(d, f, question):
+        assert question == text
+        for _ in range(ticks):
+            d.tick()
+
+    with monkeypatch.context() as mp:
+        mp.setattr(typed_fixture, "ask", poll)
+        chat.turn(text, lambda channel: answer)
+    assert f"<user_message>\n{text}\n</user_message>" in chat.inputs[-1]
+    assert chat.answer_reviews[-1]["draft"] == answer
+
+
+def test_typing_in_the_instant_after_a_redraw_is_not_swallowed(chat, monkeypatch):
+    d, f = chat.d, chat.f
+    f.just = "第二个问题是什么\n"  # Text and Enter arrived between the final write and readback.
+    chat.turn("第一个问题是什么", lambda channel: "甲。")
+    pending_turn(chat, monkeypatch, "第二个问题是什么", "乙。", ticks=2)
+    assert [q for q, _ in chat.turns] == ["第一个问题是什么", "第二个问题是什么"]
+    assert f.text.splitlines().count("● AI  乙。") == 1
     d.draw("/help")
     f.text = f.text.replace("> /help\n", "> /help\n\n")
     d.tick()
-    assert "▌ 你  /help" in f.text
+    assert "/* 你  /help */" in f.text.splitlines() and len(chat.turns) == 2
 
 
-def test_stop_typed_a_moment_too_late_disappears(me):  # noqa: F811
-    d, f, _ = me
+def test_stop_typed_a_moment_too_late_disappears(chat):
+    d, f = chat.d, chat.f
 
-    def quick(box):
+    def quick(channel):
         f.text += "停"
         return "说完了。"
-    d.brain.script = [quick]
-    assert "\n> \n" in ask(d, f, "讲讲这份数据") and not d.next
+    chat.turn("讲讲这份数据", quick)
+    assert "\n> \n" in f.text and not d.next
 
 
-def test_a_kept_draft_is_sent_whole(me):  # noqa: F811
-    d, f, _ = me
-    d.brain.script = [lambda box: "好。"]
+def test_a_kept_draft_is_sent_whole(chat, monkeypatch):
+    d, f = chat.d, chat.f
     d.draw("焦虑和社会支持")
-    f.text = f.text.replace("焦虑和社会支持\n─", "焦虑和社会支持有没有关系\n\n─")
-    d.tick()
-    assert "▌ 你  焦虑和社会支持有没有关系" in f.text
+    f.text = f.text.replace("> 焦虑和社会支持\n", "> 焦虑和社会支持有没有关系\n\n")
+    pending_turn(chat, monkeypatch, "焦虑和社会支持有没有关系", "好。")
+    assert f.text.splitlines().count("/* 你  焦虑和社会支持有没有关系 */") == 1
+    assert len(chat.turns) == 1 and not f.ran

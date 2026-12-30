@@ -15,7 +15,7 @@ RESTORE = re.compile(r"(不要?剔除|别剔除|恢复|算回来)[了吧。！]*
 _GROUP = (r"[男女](?:生|性|组|同学|学生)?|大[一二三四五]|[一二三四五六]年级|(?:实验|对照|控制|[a-z]|\d{1,3})组"
           r"|\bgroup [a-z0-9]\b"
           r"|\b(?:women|men|girls?|boys?|females?|males?|freshm[ae]n|sophomores?|juniors?|seniors?"
-          r"|(?:first|second|third|fourth)[- ]year students?|(?:control|treatment|experimental) group)\b")
+          r"|(?:first|second|third|fourth)[- ]years?(?: students?)?|(?:control|treatment|experimental) group)\b")
 _EXCLUDE = (r"排除|剔除|去掉|去除|删掉|删除|筛掉|不含|不包括|不纳入|不看|不算|不要算|除了?"
             r"|\b(?:exclud(?:e|ing)|except|without|omit(?:ting)?|remov(?:e|ing)|drop(?:ping)?|leave out)\b")
 _CASES = (r"样本|学生|被试|受试者|答卷|个案|缺失|异常值|离群|无效|未成年|成年人"
@@ -43,6 +43,17 @@ _COUNT = r"(?:\d{1,12}|[零〇一二两三四五六七八九十百千万]{1,12})
 _CASE_UNIT = r"(?:人|例|(?:[个份条名位]\s*)?(?:有效|完整)?(?:样本|个案|问卷|答卷|记录|数据|学生|被试|受试者|受访者))"
 _UNIT = rf"(?:行|{_CASE_UNIT})"
 _RECORD = r"(?:cases?|rows?|records?|observations?|participants?|subjects?|students?|respondents?|responses?|questionnaires?)"
+_PAST = (r"刚才|刚刚|上次|先前|之前|原先|上一(?:次|份)|"
+         r"\b(?:(?:the )?(?:previous|earlier|prior|last(?= (?:time|test|run|sample|analysis|results?)\b))|previously)\b")
+_TURN = (r"现在|这次|此次|这回|今天|接下来|改用|改成|换成|换作|改看|再看|那么?|但是?|不过"
+         r"|\b(?:now|this time|next|instead|what about|how about|but)\b")
+_WHOLE = re.compile(
+    r"全(?:部)?样本|全体|所有(?:人|样本|学生|受访者)|全部(?:人|学生|数据)"
+    rf"|\b(?:(?:full|whole|entire) (?:sample|dataset|data set)|all {_RECORD}|everyone|everybody)\b", re.I)
+_HISTORY = re.compile(
+    rf"(?:^|(?<=[,，;；。.!?！？\n]))\s*(?:{_PAST})[^,，;；。.!?！？\n]*?"
+    rf"(?:[,，;；。.!?！？\n]+\s*|(?=现在|这次|这回|此次|但是?|不过|\b(?:now|but|this time)\b))", re.I)
+_CLAUSES = re.compile(r"[,;。!?\n]|\.(?=\s)")
 _AMOUNT = (r"(?:\d[\d,]*|(?:[a-z]+ )?(?:hundred|thousand)|one|two|three|four|five|six|seven|eight|nine"
            r"|ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)")
 _SLICE = re.compile(
@@ -60,12 +71,31 @@ def _term(name: str) -> str:
     return rf"(?<![a-z0-9_]){text}(?![a-z0-9_])" if name.isascii() else text
 
 
+def _current_request(question: str) -> str:
+    """Mask a completed sample description, keeping offsets and every current clause."""
+    def history(match):
+        following = question[match.end():].lstrip()
+        # Explicitly returning to the full sample can supersede an old subset.
+        # A full sample mentioned in the past cannot authorize the next request.
+        previous = match[0]
+        whole = _WHOLE.search(previous)
+        if whole and not re.search(r"结果[里中]|分析[里中]|检验[里中]", previous):
+            # Preserve an attached qualifier even without sentence punctuation.
+            return " " * whole.end() + previous[whole.end():]
+        if _WHOLE.search(following) and re.match(
+                rf"{_TURN}|用|恢复|改回|回到|\b(?:use|include|restore|go back to)\b", following, re.I):
+            return " " * len(previous)
+        return previous
+
+    return _HISTORY.sub(history, question)
+
+
 def _question(question: str) -> str:
     question = question.strip()
     if not question or CLEAN.fullmatch(question) or RESTORE.fullmatch(question):
         return ""
     # NFKC handles full-width input but leaves these range and comparison signs distinct.
-    q = unicodedata.normalize("NFKC", question).lower().translate(str.maketrans("–—−≦≧", "---≤≥"))
+    q = unicodedata.normalize("NFKC", _current_request(question)).lower().translate(str.maketrans("–—−≦≧", "---≤≥"))
     # A title or sentence being edited may itself quote a sample restriction.
     q = re.sub(r"(?:(?:标题|段落|句子|文字)(?:改成|改为|换成)|\b(?:title|paragraph|sentence|wording) to\b)[^,;。!?\n]*", " ", q)
     if re.fullmatch(r"[^,;。!?]*?(?:是什么意思|代表什么|指什么)|what does [^,;!?]+ mean", q.rstrip(" ?。")):
@@ -76,6 +106,16 @@ def _question(question: str) -> str:
 def _review(q: str) -> bool:
     if re.search(r"再算|重算|分析一下|重新|导出|写报告|\b(?:rerun|repeat|export|recalculate|run)\b", q):
         return False
+    past = re.search(_PAST, q)
+    if past:
+        if re.search(_TURN, q[past.end():]):
+            return False
+        # A reference to a previous result describes its own clause. It cannot
+        # turn another request for results into a retrospective question.
+        for part in _CLAUSES.split(q):
+            if not re.search(_PAST, part) and re.search(
+                    r"给我|想看|想知道|结果|呢\s*$|\b(?:results?|findings?|show me|give me)\b", part):
+                return False
     if re.search(r"\bhow (?:many|large)\b[^,;.!?]*\b(?:was|were)\b", q):
         return True
     return bool(re.search(r"刚才|上次|之前|上一(?:次|份)|\b(?:previous|last(?!\s+\d)|earlier|prior)\b", q)
@@ -91,7 +131,7 @@ def _new_requests(q: str) -> str:
             continue
         # Mentioning a statistic in a review does not itself ask to compute it again.
         action = re.search(r"算|做|跑|合并|保留|导出|\b(?:compute|calculate|run|fit|pool|combine|export)\b", clause)
-        if action or (not reviewing and _ACTION.search(clause)):
+        if action or (not reviewing and (_ACTION.search(clause) or re.search(r"\b(?:results?|findings?) by\b", clause))):
             requests.append(clause)
     return "。".join(requests)
 
@@ -203,6 +243,37 @@ def _restricted_union(q: str, group: str) -> bool:
     return False
 
 
+def _followup(group: str) -> str:
+    """Recognize a population as a follow-up even if its method is in another sentence."""
+    boundary = r"(?:^|(?<=[,;。.!?:\n]))\s*"
+    end = r"(?=\s*(?:[,;。.!?:\n]|$))"
+    zh = rf"(?:{group})\s*(?:的?(?:学生|同学|新生|人群|受访者|被试|样本|这组|组))?"
+    en = rf"(?:the )?(?:{group})(?: (?:{_RECORD}|(?:sub)?group|cohort))?"
+    # A result request can have any polite lead-in. Bind the population to
+    # the request verb or the start of the clause, never the end of a contrast.
+    ask = r"(?:给我|告诉我|知道|了解|看看?|想要|问问?|只有|换成?)"
+    return (
+        rf"(?:{boundary}(?:(?:{_TURN})\s*)?(?:就)?|{ask})\s*{zh}"
+        rf"(?:的?(?:分析|检验|统计)?(?:结果|呢|吧|如何|怎么样)|的?情况|单独(?:算|看|分析))"
+        rf"|{boundary}(?:{_TURN})\s*(?:换成?|改成|改看|用|看看?)?\s*{zh}{end}"
+        rf"|(?:{boundary}|\b(?:want|like|see|show me|give me|show|and|now|about)\s+){en}"
+        rf"(?:['’]s? ?| )(?:results?|findings?|instead|this time)\b"
+        rf"|{boundary}(?:what about|how about|and|now|instead|just)\s+(?:just |{_RECORD} from )?{en}(?: please)?{end}"
+    )
+
+
+_PEOPLE = (r"(?:[\u4e00-\u9fff]{1,8}(?:学生|同学|新生|寄宿生|走读生|被试|受访者|人群)"
+           r"|寄宿生|走读生|研究生|本科生|新生|未成年人|成年人"
+           r"|\b(?:boarders?|commuters?|undergraduates?|graduates?|adults?|minors?)\b"
+           rf"|\b(?!(?:all|every|both|the whole|the entire|the full)\b)(?:[a-z-]+ ){{1,3}}{_RECORD}\b)")
+_AGE_GROUP = (rf"{_COUNT}\s*岁|(?:those |students? )?aged? \d{{1,3}}\b|\b\d{{1,3}}[ -]year[ -]olds?\b")
+_UNMATCHED_FOLLOWUP = re.compile(_followup(rf"{_PEOPLE}|{_AGE_GROUP}"), re.ASCII)
+_UNMATCHED_EXCLUSION = re.compile(
+    rf"(?:{_EXCLUDE}|不要|不带|不包含|\b(?:do not|don['’]t) include\b)\s*"
+    rf"(?:掉|了|所有|全部|有|the |all |those |with |out )*(?:{_PEOPLE}|{_AGE_GROUP})"
+    rf"|\bleave (?:the )?{_PEOPLE} out\b", re.ASCII)
+
+
 def _restricted(q: str, profile: dict, setup: dict) -> bool:
     if _SLICE.search(q):
         return True
@@ -213,6 +284,10 @@ def _restricted(q: str, profile: dict, setup: dict) -> bool:
         fields.update((scale.get("name"), scale.get("id")))
     names = {n.lower() for n in fields if n and n.lower() in q}
     group = _cohorts(q, profile)
+    if _WHOLE.search(q):
+        # Mask only an explicitly declined restriction. Another condition still counts.
+        q = re.sub(rf"(?:不要|不用|无需|别)(?:只看|仅看|排除|剔除|去掉)\s*{group}"
+                   rf"|\b(?:do not|don['’]t|never) (?:exclude|omit|remove) (?:the )?{group}", " ", q)
     if names:
         field = "(?:" + "|".join(map(_term, sorted(names, key=len, reverse=True))) + ")"
         # "A vs B" orders a comparison. "A and B only" selects a sample.
@@ -236,12 +311,20 @@ def _restricted(q: str, profile: dict, setup: dict) -> bool:
         return True
 
     # Exclusions can apply to a comparison too, so check them before removing pairs.
-    if re.search(rf"(?:{_EXCLUDE})\s*(?:掉|了|所有|全部|有|the |all |those |with |out )*(?:{group}|{_CASES})"
-                 rf"|{group}(?:样本|学生)?(?:排除|剔除|去掉|删掉|不算)", q):
+    if _UNMATCHED_EXCLUSION.search(q) or re.search(
+            rf"(?:{_EXCLUDE}|不要|不带|不包含|\b(?:all but|(?:do not|don['’]t) include)\b)\s*"
+            rf"(?:掉|了|所有|全部|有|the |all |those |with |out )*(?:{group}|{_CASES})"
+            rf"|{group}(?:样本|学生)?(?:先)?(?:排除|剔除|去掉|删掉|不算|除外)"
+            rf"|\bleave (?:the )?{group} out\b", q):
         return True
     if _restricted_union(q, group):
         return True
     # Do not mistake a comparison or subtraction order for a single cohort.
+    if not _review(q) and re.search(
+            rf"(?:想看看?|想知道|给我|改看)\s*{_pair(group)}的结果(?:呢|如何|怎么样)?\s*(?:[,;。!?]|$)", q):
+        return True
+    if re.search(r"\bwhich (?:group|grade)\b.*\b(?:higher|lower|larger|smaller)\b", q):
+        q = re.sub(rf"{group}\s+or\s+{group}", " ", q)
     q = re.sub(rf"男女|女男|{group}\s*(?:和|与|跟|及|、|比|减|[-−]|and|vs\.?|versus|minus)\s*{group}", " ", q)
     if re.search(rf"(?:{_ONLY}|筛选|针对|\bfocus on\b)\s*(?:the |那些|所有)?{group}"
                  rf"|{group}(?:学生|人群|样本|这组|组| students?| participants?)?[\s-]*(?:当?中|内|里|only\b)"
@@ -253,10 +336,14 @@ def _restricted(q: str, profile: dict, setup: dict) -> bool:
     if _review(q):
         # A question about a new population can follow a reference to a prior result.
         # A bare “how many were there?” remains a review.
-        clauses = re.split(r"[,;。!?\n]|\.(?=\s)", q)
+        clauses = _CLAUSES.split(q)
         if not re.search(r"全体|全样本|所有人|现在|这次|改成|换成|\b(?:overall|full sample|now|instead)\b", q):
             return False
         q = " ".join(c for c in clauses[1:] if not _review(c) and re.search(group, c) and _ACTION.search(c))
+    if re.search(_followup(rf"{group}(?:\s*{group})?"), q, re.ASCII):
+        return True
+    if _UNMATCHED_FOLLOWUP.search(_WHOLE.sub(" ", q)):
+        return True
     # A cohort and the operation can be in different clauses, in either order.
     # Repeating the same cohort never turns it into a two-group comparison.
     cohorts = set(re.findall(group, q))
@@ -322,9 +409,25 @@ def issue(question: str, profile: dict, setup: dict) -> str:
         return L("你要的是分组结果。我无法确认每组的筛选条件，已暂停，不会改用全样本。请分别打开各组的数据后再问。",
                  "You requested separate results for each group. I can’t verify each filter, so I stopped before "
                  "using the full sample. Please open each group’s data separately and ask again.")
-    if not q or not _restricted(q, profile, setup):
+    if not q:
         return ""
-    return L("你可能想筛选或排除部分样本。我无法确认这个条件会生效，已暂停，暂不使用全样本。"
-             "请打开只包含目标样本的数据后再问，或说明要用全样本做什么分析。",
-             "You may want to filter or exclude cases. I can’t verify that filter, so I stopped before using the full sample. "
-             "Please open data containing only the intended cases, or specify the analysis you want for the full sample.")
+    if _restricted(q, profile, setup):
+        return L("你可能想筛选或排除部分样本。我无法确认这个条件会生效，已暂停，暂不使用全样本。"
+                 "请打开只包含目标样本的数据后再问，或说明要用全样本做什么分析。",
+                 "You may want to filter or exclude cases. I can’t verify that filter, so I stopped before using the full sample. "
+                 "Please open data containing only the intended cases, or specify the analysis you want for the full sample.")
+    # A contrast can also be restricted or repeated *within* each stratum.
+    # A model-provided caption, or the presence of "compare", cannot waive
+    # explicit selection and consent on any path (including direct tools).
+    if not _review(q) and (_CONTRAST.search(q) or re.search(
+            r"检验|卡方|描述|信度|回归|预测|一致性|统计|"
+            r"compar|differ|anova|t[- ]?test|test|chi[- ]?square|regress|predict|descriptiv|reliability|alpha", q)):
+        from . import cohorts
+        try:
+            selected, _ = cohorts.parse(question, profile, setup)
+        except cohorts.ScopeError as exc:
+            return str(exc)
+        if selected:
+            return L("这项分析涉及筛选或分组。请先核实范围，尚未使用全样本运行。",
+                     "This analysis involves a subset or separate groups. Review the sample first. No pooled analysis was run.")
+    return ""

@@ -481,7 +481,12 @@ def test_one_confirmation_precedes_all_trials_and_visible_batches(sidebar, monke
     monkeypatch.setattr(connect, "require_inference", confirm)
     monkeypatch.setattr(ai, "ask_model", lambda *_: {"reply": "ok", "steps": steps})
     api("/api/config", {"api_key": KEY})
-    ready = api("/api/ask", payload | {"question": "查看频数"})[1]
+    # The model cannot grant itself permission for arbitrary commands via
+    # the sidebar. Exercise the run gate with a manually assembled batch.
+    rejected = api("/api/ask", payload | {"question": "查看频数"})[1]
+    assert not rejected.get("syntax") and not s.plans and s.analysis_hold
+    s.new_chat()
+    ready = s.prepare("手动核对语法", payload["setup"], steps)
     assert not calls
     status, result = api("/api/run", payload | {"id": ready["id"]})
     if interrupt == "failure":

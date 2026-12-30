@@ -60,7 +60,9 @@ Before running a saved plan, rerun or batch without a model reply in the current
 
 ## Try the practice survey
 
-For some bivariate correlations, StatSide can [preview filters, groups or control variables](docs/sample-checks.md#confirm-the-scope-of-a-correlation). Check the scope and valid counts. When prompted, enter `confirm scope`. StatSide compares the online model’s interpretation with the preview and stops if they differ. SPSS computes the statistics locally. Use `/check` and compare the scope, counts and exported results with the SPSS Viewer.
+**Unreleased source changes.** The online installer still points to v0.2.1. That release offers [scope confirmation for some correlations](docs/sample-checks.md#confirm-the-scope-of-a-correlation). This branch also checks supported selections for independent and paired t tests, one-way ANOVA, linear regression, chi-square, descriptive statistics and reliability.
+
+Try “For each grade, compare anxiety by gender with an independent-samples t-test.” Check the measure, comparison and selected cases in the [preview](docs/sample-checks.md#check-each-group). Enter `confirm scope` only when it matches. Your online model independently reads the question and field descriptions. If the interpretations disagree, StatSide stops. SPSS computes the statistics locally. Compare eligible and valid counts, test rows and group order in `/check`, the Viewer and Word.
 
 The [English example](src/statside/sample/en/practice_data.sav) includes [a questionnaire](src/statside/sample/en/questionnaire.docx). Confirm that Q3 and Q7 are reverse-scored for anxiety. The [simulated responses](sample/make_sample.py) and [practice items](sample/make_english.py) are for software testing only. This project has not validated the questionnaire for research or diagnosis.
 
@@ -69,6 +71,7 @@ The [English example](src/statside/sample/en/practice_data.sav) includes [a ques
 | `Are anxiety and social support related?` | Direction, correlation and p value |
 | `Do men and women differ in anxiety?` | Independent-samples t test and effect size |
 | `/check` | Original question, SPSS tables, expected and reported counts, group order and t-test row when available |
+| `/clean` | Source preview only. Ask the online model to inspect the current data and propose changes to a new copy. |
 | `show the syntax` | The commands for the latest analysis |
 | `/paper` | Full result wording, including group means |
 | `write the report` | Export a Word report next to your data |
@@ -82,7 +85,17 @@ With the Welch request at the top of this page, expect 175 female and 148 male o
 
 One installation supports both languages. Ask in either language, or type `Reply in English` or `用中文回答`. Fields, group labels and table names keep their original wording.
 
-The Syntax Editor marks your questions with `▌ You` and model-assisted replies with `● AI`. Both use the current SPSS theme. Starting the assistant leaves other syntax windows and their color settings unchanged. The optional terminal supports Ctrl plus the mouse wheel for zoom. [See the optional terminal](docs/terminal-en.png) and [its row check](docs/check-en.png) replaying recorded SPSS output.
+**Unreleased Syntax Editor changes.** Type after the final `>` and press Enter to send. Status and menu items appear above the prompt. Submitted questions use `* ▌ You` and the SPSS comment color. Replies start with `● AI`. If comments are hard to read, use `/view plain` for the regular text color. Use `/view color` to restore the comment color. This choice applies only to your current StatSide session and leaves other syntax windows unchanged.
+
+The optional terminal supports Ctrl plus the mouse wheel for zoom. [See the optional terminal](docs/terminal-en.png) and [its row check](docs/check-en.png) replaying recorded SPSS output.
+
+### Preview data cleaning in the development build
+
+Start with `/clean Check age for 999 and 95. Do not change anything.` If your codebook confirms the rule, reply `Convert only age = 999 to system missing. Keep 95.` Check the field, rule and counts in the SPSS snapshot. Use `/clean cancel` to leave, or enter `/clean apply` on a new line to request a separate `cleaned.sav` and reusable `clean.sps`. SPSS keeps the original active. Open the copy yourself to analyze it.
+
+The model can query field summaries and repeated response patterns. It receives your question, recent cleaning exchanges, visible field names and labels, and requested aggregates. It may be wrong. Check the evidence against your codebook. Age, ID codes and small groups can be sensitive even in summaries. The local copy contains the original fields. Review the data and file paths before sharing.
+
+The preview supports numeric codes, values outside explicit bounds and reverse scoring into a new column. The tools offer no row deletion or source overwrite. A separate call to the same model reviews explanatory text and selects evidence. If the explanation is withheld, use the displayed counts and check your codebook. For changes, a fresh review compares the proposed edits with your instructions before execution. Model agreement does not guarantee a correct interpretation. Use a saved source without pending transformations. The public v0.2.1 installer does not include this preview.
 
 ## Privacy and interpretation
 

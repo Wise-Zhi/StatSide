@@ -12,6 +12,19 @@ from .lang import L
 _NAME = r"[^\W\d][\w.@#$]*"
 
 
+def teaching(question: str) -> bool:
+    """Label explicit requests for interpretation. This never authorizes a procedure."""
+    return bool(re.search(
+        r"解释|解读|(?:怎么|如何)理解|什么意思|意味着|为什么(?:要)?(?:用|选|取|是)"
+        r"|\b(?:explain|interpret|interpretation|what does|what do|why (?:use|choose|was|is|did))\b",
+        question, re.I))
+
+
+def has_estimate(part: str) -> bool:
+    """A familiar number can still belong to a different variable or test."""
+    return bool(re.search(r"(?<![a-zA-Z_])\d|[零一二两三四五六七八九十百千]+(?:名|人|份|位|个学生)", part))
+
+
 def _names(text: str) -> list[str]:
     text = re.sub(r"\([^)]*\)", " ", text)
     return [x.rstrip(".") for x in re.findall(_NAME, text) if x.upper() not in {"BY", "WITH", "TO", "ALL", "ENTER", "STEPWISE", "FORWARD", "BACKWARD", "REMOVE", "TEST", "FSTEP", "BSTEP", "LR", "WALD", "COND"}]

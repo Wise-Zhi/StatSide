@@ -52,30 +52,37 @@ def test_handoff_waits_for_view_and_existing_command_can_pick_it(tmp_path, monke
     assert loaded == [SAV] and d.term is None and not d.choosing
 
 
-def test_same_installer_no_language_screen_and_no_model_call(tmp_path, my_files):
+@pytest.mark.parametrize("language", ["zh", "en"])
+def test_same_installer_no_language_screen_and_no_model_call(tmp_path, my_files, language):
     f = Spss(SAV)
     d = desk.Desk(f, tmp_path / "r.json", ai.Config(), NoWindow(), brain=desk.Brain(tmp_path))
     d.terminal = FakeTerminal
     old = lang.now
     try:
-        lang.use("en")
+        lang.use(language)
         d.start("choose")
         d.tick()
-        assert "1  Syntax Editor" in f.text and "2  Terminal" in f.text
-        assert "语法编辑器" not in f.text and "中文" not in f.text
-        ask(d, f, "用中文回答")
-        assert "1  语法编辑器" in f.text and "Syntax Editor" not in f.text and d.choosing
+        if language == "en":
+            assert "1  Syntax Editor" in f.text and "2  Terminal" in f.text
+            assert "语法编辑器" not in f.text and "中文" not in f.text
+        else:
+            assert "1  语法编辑器" in f.text and "2  独立终端" in f.text and "Syntax Editor" not in f.text
+        initial = f.text
+        ask(d, f, "用中文回答" if language == "en" else "Answer in English")
+        assert f.text == initial and d.choosing and lang.now == language
+        assert not d.data and d.brain.live is None and not f.ran
         ask(d, f, "1")
         d.tick()
-        assert "选择 AI 服务" in f.text and "English" not in f.text
-        ask(d, f, "跳过")
+        assert d.guide and ("选择 AI 服务" if language == "zh" else "AI") in f.text
+        ask(d, f, "跳过" if language == "zh" else "skip")
         d.tick()
         d.tick()
         assert "反向题" not in f.text and not d.term and d.brain.live is None and not f.ran
         assert not d.data and not d.key and d.guide
-        ask(d, f, "取消")
-        ask(d, f, "焦虑和社会支持相关吗")
-        assert "/model" in f.text and "在线模型" in f.text and not f.ran and not d.data
+        ask(d, f, "取消" if language == "zh" else "cancel")
+        ask(d, f, "焦虑和社会支持相关吗" if language == "zh" else "Are anxiety and support correlated?")
+        assert "/model" in f.text and ("在线模型" if language == "zh" else "online model") in f.text
+        assert d.brain.live is None and not f.ran and not d.data
     finally:
         lang.use(old)
 

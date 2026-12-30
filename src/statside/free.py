@@ -29,7 +29,7 @@ _KNOWN = re.compile(r"(?:STATS\s+(?:REGRESS\s+PLOT|SUBGROUP\s+PLOTS|CANCORR|CATE
 _BLOCKS = ((r"MATRIX(?!\s*=)", r"END\s+MATRIX"), (r"BEGIN\s+GPL", r"END\s+GPL"), (r"DO\s+IF", r"END\s+IF"), (r"DO\s+REPEAT", r"END\s+REPEAT"), (r"LOOP", r"END\s+LOOP"), (r"BEGIN\s+EXPR", r"END\s+EXPR"))
 
 
-# Anything outside the SPSS menu counts as custom code and requires prior approval.
+# Menu membership affects the explanation, never the permission to execute.
 _MENU = """FREQUENCIES DESCRIPTIVES EXAMINE CROSSTABS MEANS T-TEST ONEWAY UNIANOVA GLM MIXED GENLIN GENLINMIXED VARCOMP MANOVA CORRELATIONS PARTIAL NONPAR
 REGRESSION CURVEFIT LOGISTIC NOMREG PLUM PROBIT WLS 2SLS PLS GENLOG HILOGLINEAR LOGLINEAR FACTOR RELIABILITY ALSCAL PROXSCAL PROXIMITIES CORRESPONDENCE ANACOR CATPCA CATREG OVERALS
 MULTIPLE MULT QUICK CLUSTER TWOSTEP DISCRIMINANT TREE KNN NAIVEBAYES MLP RBF NPAR NPTESTS ROC SURVIVAL KM COXREG MVA SUMMARIZE REPORT LIST CTABLES OLAP RATIO POWER META WEIGHTED BAYES CODEBOOK BOOTSTRAP
@@ -102,7 +102,9 @@ def _refuse(first: str) -> str | None:
 
 def check(text: str) -> str:
     """Explain any rejection. Otherwise return normalized syntax with a final period on each command."""
-    text = str(text).replace("\r\n", "\n").replace("\r", "\n").replace("\t", "  ").strip()
+    if not isinstance(text, str) or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]", text):
+        raise Refused(L("语法必须是可审阅的纯文本，请去掉控制字符。", "Provide plain syntax without display control characters."))
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "  ").strip()
     if not text:
         raise Refused(L("语法是空的。", "The syntax is empty."))
     if len(text) > LONGEST:
@@ -172,12 +174,22 @@ ALONE = lambda: L("每一步都在新的数据副本上单独跑，算出来的�
 
 
 def asks_first(steps: list[dict]) -> list[dict]:
-    def mine(s: dict) -> bool:
-        try:
-            return s.get("method") == "syntax" and own(s.get("syntax") or "")
-        except Refused:
-            return False  # Later validation will explain invalid syntax to the assistant. Skip the user approval prompt.
-    return [s for s in steps if mine(s)]
+    """Every submitted syntax block needs review, including menu commands."""
+    return [s for s in steps if s.get("method") == "syntax"]
+
+
+def effects(text: str) -> list[str]:
+    """Highlight common changes on the working copy without trusting the tool title."""
+    words = {m[1].upper() for c in commands(text) if (m := re.match(r"[+\-. ]*([A-Za-z]+)", c))}
+    actions = (
+        ("SELECT FILTER USE SAMPLE", L("筛选样本", "case selection")),
+        ("SPLIT", L("拆分分组", "split groups")),
+        ("WEIGHT", L("加权设置", "case weights")),
+        ("RECODE AUTORECODE", L("变量重编码", "recoding")),
+        ("COMPUTE COUNT IF RANK", L("计算变量", "calculated variables")),
+        ("AGGREGATE SORT DELETE VARSTOCASES CASESTOVARS", L("整理行或列", "changes to rows or columns")),
+    )
+    return [label for names, label in actions if any(_is(word, names.split()) for word in words)]
 
 
 def axes(text: str, names: dict[str, list[str]]) -> None:

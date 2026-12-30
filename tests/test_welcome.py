@@ -6,7 +6,7 @@ from io import BytesIO
 
 import pytest
 
-from statside import ai, connect, desk, lang
+from statside import ai, connect, desk, lang, word
 from test_desk import FakeSpss, NoWindow, ask, my_files  # noqa: F401
 
 GOOD = "sk-0123456789abcdef0123456789abcdef"
@@ -52,7 +52,14 @@ def everywhere(d, f):
     return files + json.dumps(d.log, ensure_ascii=False) + f.text
 
 
-def test_first_time_all_the_way(new, my_files, service):  # noqa: F811
+def last_reply(text, choice):
+    """Exclude prompts from earlier turns, including earlier uses of the same choice."""
+    _, marker, reply = text.rpartition(f"/* 你  {choice} */\n")
+    assert marker and reply.strip() and "/* 你  " not in reply
+    return reply
+
+
+def test_first_time_all_the_way(new, my_files, service, monkeypatch):  # noqa: F811
     d, f = new
     assert "1  English" not in f.text and "2  中文" not in f.text
     out = f.text
@@ -65,10 +72,23 @@ def test_first_time_all_the_way(new, my_files, service):  # noqa: F811
     assert service == [("https://api.deepseek.com/models", GOOD)]
     assert "sk-…cdef" in out and GOOD not in everywhere(d, f)
     assert connect.house(d.home, {}).key == GOOD and bool(d.brain)
+    monkeypatch.setattr(word, "snapshot", lambda *_: pytest.fail("The questionnaire has no read grant"))
+    monkeypatch.setattr(d, "think", lambda *_: pytest.fail("No document was authorized for the model"))
     f.outputs = ["auto"]
     ask(d, f, "1")
     d.tick(), d.tick()
-    assert "SPSS 练习" in f.data["path"] and "326 份" in f.text and "读 练习问卷.docx" in f.text
+    assert "SPSS 练习" in f.data["path"] and "326 份" in f.text
+    document = my_files["文档"] / "SPSS 练习" / "练习问卷.docx"
+    choice = d.choices.index("@" + document.name) + 1
+    assert f"○  核对 {document.name}（先确认读取权限）" in f.text
+    assert d._picker and d._picker.values[choice - 1] == str(choice)
+    assert not d.pending and not d._read_access and not d.chat["read"]
+    out = ask(d, f, str(choice))
+    assert d.pending and d.pending.kind == "read" and d.pending.path == document
+    assert f"允许本轮读 {document.name} 吗？" in out and "○  不读" in out
+    assert not d._read_access and not d.chat["read"]
+    assert "好，不读。" in ask(d, f, "2")
+    assert not d.pending and not d._read_access and not d.chat["read"] and not f.ran
 
 
 def test_key_is_taken_without_pressing_enter(new):
@@ -257,9 +277,9 @@ def test_model_command(new, service):
     ask(d, f, "取消")
     assert d.guide is None and connect.house(d.home, {}).model == "old-1"
     ask(d, f, "/model"), ask(d, f, "5")  # Change the key.
-    assert "粘贴 DeepSeek API Key" in f.text.rsplit("▌ ", 1)[1]
+    assert "粘贴 DeepSeek API Key" in last_reply(f.text, "5")
     ask(d, f, "/help")
-    assert d.guide is None and "▌ 你  /help" in f.text
+    assert d.guide is None and "/* 你  /help */" in f.text.splitlines()
 
 
 def test_switching_company_keeps_both_keys(new):
@@ -270,7 +290,11 @@ def test_switching_company_keeps_both_keys(new):
     ask(d, f, "4"), ask(d, f, GOOD), ask(d, f, "1")
     assert connect.house(d.home, {}).who == "kimi"
     ask(d, f, "/model"), ask(d, f, "4"), ask(d, f, "1")
-    assert "API Key" not in f.text.rsplit("▌ ", 1)[1] and connect.house(d.home, {}).who == "deepseek"
+    reply = last_reply(f.text, "1")
+    assert "已选择 DeepSeek · deepseek-flash" in reply and "API Key" not in reply
+    assert connect.house(d.home, {}).who == "deepseek"
+    assert all(connect.saved(d.home, who).key == GOOD for who in ("deepseek", "kimi"))
+    assert GOOD not in everywhere(d, f)
 
 
 def test_compatible_provider_requires_https_and_a_key(new, service):

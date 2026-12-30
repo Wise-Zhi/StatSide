@@ -27,7 +27,7 @@ def check() -> None:
         if not profile["rows"] or not profile["scales"] or not word.read(sample / doc):
             raise RuntimeError(f"Invalid practice files ({lang})")
         scales = profile["scales"]
-        syntax = plan.build(session.ds, {"scales": scales, "missing": profile["missing_codes"]},
+        syntax = plan.build(session.ds, {"scales": scales, "missing": []},
                             [{"method": "descriptives", "targets": [scales[0]["id"]]}])["syntax"]
         if "DESCRIPTIVES" not in syntax:
             raise RuntimeError("No descriptive syntax")

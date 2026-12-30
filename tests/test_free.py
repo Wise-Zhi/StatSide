@@ -169,6 +169,7 @@ def test_tables_with_two_way_heads():
 
 from test_agent import me  # noqa: E402, F401
 from test_desk import ask, my_files  # noqa: E402, F401
+from typed_fixture import typed  # noqa: E402, F401
 
 
 def spss_says(f, *replies):
@@ -184,56 +185,88 @@ def spss_says(f, *replies):
     return call
 
 
+def propose_factor(box, code=FACTOR):
+    reply, bad = box.call("analyse", {"question": "做因子分析", "steps": [step(code)]})
+    assert not bad and "waiting" in reply and not box.results
+    return ""
+
+
 def test_ai_fixes_its_own_syntax(me):  # noqa: F811
     d, f, _ = me
     d.bridge = spss_says(f, BAD)
 
-    def script(box):
-        got, bad = box.call("analyse", {"question": "做因子分析", "steps": [step(FACTOR.replace("Q1", "Q99x"))]})
-        assert bad and "Q99" in got["error"] and "再试" in got["error"]
-        got, bad = box.call("analyse", {"question": "做因子分析", "steps": [step()]})
-        assert not bad and ".812" in got["results"][0]["tables"]
+    def explain(box):
+        assert ".812" in box.results[0]["tables"]
         return "KMO 是 0.81，适合做因子分析。解释了 77.7% 的变化。"
-    d.brain.script = [script]
-    out = ask(d, f, "帮我做因子分析")
+    d.brain.script = [lambda box: propose_factor(box, FACTOR.replace("Q1", "Q99x")), propose_factor, explain]
+    assert "Q99x" in ask(d, f, "帮我做因子分析") and not f.hidden
+    assert "Q1 Q2 Q3_R" in ask(d, f, "同意") and f.hidden == [True] and not d.chat["plans"]
+    error = d.brain.heard[-1][1]
+    assert "Q99" in error and "再试" in error
+    out = ask(d, f, "同意")
     assert "KMO 是 0.81" in out and "77.7" not in out and "SPSS 自带的功能" in out and "论文写法参考" not in out.split("因子分析")[-1]
-    assert f.hidden == [True, True, False] and len(d.chat["plans"]) == 1 and sum(d.chat["tests"].values()) == 0 or d.chat["tests"]
+    assert f.hidden == [True, True, False] and len(d.chat["plans"]) == 1
+    assert sum(d.chat["tests"].values()) == 0 or d.chat["tests"]
 
 
 def test_after_several_failures_it_must_say_so(me):  # noqa: F811
     d, f, _ = me
     d.bridge = spss_says(f, *[BAD] * 9)
 
-    def script(box):
-        said = [box.call("analyse", {"question": "x", "steps": [step()]})[0]["error"] for _ in range(4)]
-        assert "不要再试了" in said[-1] and "不许自己估计" in said[-1] and "不要再试了" not in said[0]
-        return "SPSS 没跑出来。"
-    d.brain.script = [script]
-    assert "没跑出来" in ask(d, f, "帮我做因子分析") and not d.chat["plans"]
+    d.brain.script = [propose_factor] * 4 + [lambda _: "SPSS 没跑出来。"]
+    ask(d, f, "帮我做因子分析")
+    said = []
+    for attempt in range(4):
+        assert d.asked and f.hidden == [True] * attempt
+        out = ask(d, f, "同意")
+        said.append(d.brain.heard[-1][1])
+    assert "不要再试了" in said[-1] and "不许自己估计" in said[-1] and "不要再试了" not in said[0]
+    assert "没跑出来" in out and not d.chat["plans"] and not d.asked and f.hidden == [True] * 4
 
 
-def test_a_plan_with_ai_syntax_is_tried_before_it_is_shown(me):  # noqa: F811
-    d, f, _ = me
+def test_a_plan_with_ai_syntax_is_tried_only_after_review(typed):
+    d, f = typed.d, typed.f
     d.bridge = spss_says(f, BAD)
 
-    def script(box):
-        item = {"question": "结构如何", "why": "看有几个因子", "steps": [step()]}
-        assert "Q99" in box.call("propose_plan", {"items": [item]})[0]["error"]
-        assert "waiting" in box.call("propose_plan", {"items": [item]})[0]
-        return ""
-    d.brain.script = [script, lambda box: "适合做因子分析。"]
-    assert "因子分析" in ask(d, f, "我的假设是量表有两个因子") and not d.chat["plans"]
-    out = ask(d, f, "1")
-    assert d.chat["plans"] and "查看器里有 1 张表" in out
+    def script(code=FACTOR):
+        item = {"question": "结构如何", "why": "看有几个因子", "steps": [step(code)]}
+        receipt, bad = typed.send(q, "propose_plan", {"items": [item]})
+        assert not bad and "waiting" in receipt
+
+    q = "我的假设是量表有两个因子"
+    script(FACTOR.replace("Q1", "Q99"))
+    assert "自拟语法" in f.text and not d.chat["plans"] and not f.hidden
+    assert "Q99" in ask(d, f, "1") and not f.hidden
+    typed.allow = True
+    out = ask(d, f, "同意")
+    assert "这一条 SPSS 没跑出来" in out and "Q99" in out.split("这一条 SPSS 没跑出来")[-1]
+    assert f.hidden == [True] and not d.chat["plans"]
+    assert len(typed.reviews) == 1 and len(typed.turns) == 1
+    script()
+    assert "Q1 Q2 Q3_R" in ask(d, f, "1") and f.hidden == [True]
+    out = ask(d, f, "同意")
+    assert d.chat["plans"] and "查看器里有 1 张表" in out and f.hidden == [True, True, False]
+    assert len(typed.reviews) == 2 and typed.reviews[0]["review_id"] != typed.reviews[1]["review_id"]
 
 
-def test_package_from_the_window(me):  # noqa: F811
+def test_package_from_the_window(me, monkeypatch):  # noqa: F811
+    from statside import connect
+    monkeypatch.setattr(connect, "house", lambda *_: None)
     d, f, folder = me
     d.bridge = spss_says(f)
-    d.brain.script = [lambda box: str(box.call("analyse", {"question": "做因子分析", "steps": [step()]})[0])[:0] or "好了。"]
-    ask(d, f, "帮我做因子分析")
+    d.brain.script = [propose_factor, lambda _: "好了。"]
+    assert "FACTOR" in ask(d, f, "帮我做因子分析") and not f.hidden
+    ask(d, f, "同意")
+    assert f.hidden == [True, False]
     ask(d, f, "做个复现包")
-    out = ask(d, f, "1")
+    review = ask(d, f, "1")
+    assert "静默重跑" in review and "GET FILE" in review and f.hidden == [True, False]
+    ask(d, f, "不用")
+    assert not list(folder.glob("*.zip")) and f.hidden == [True, False]
+    ask(d, f, "做个复现包")
+    ask(d, f, "1")
+    out = ask(d, f, "同意")
+    assert f.hidden == [True, False, True]
     assert "复现包做好了" in out and "可核对的输出一致" in out and list(folder.glob("*复现包.zip"))
 
 

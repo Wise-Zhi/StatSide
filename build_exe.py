@@ -12,7 +12,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent
 SRC = ROOT / "src/statside"
-SKIP = ("webview", "clr", "matplotlib", "PIL", "pytest", "pyarrow", "IPython")
+SKIP = ("statside.app", "spss_ext", "STATSIDE_ASK", "webview", "clr",
+        "matplotlib", "PIL", "pytest", "pyarrow", "IPython")
+WORKER_FILES = ("STATSIDE.py", "STATSIDE.xml", "spss_worker.py", "inside.py")
 
 
 def notices(folder: Path) -> None:
@@ -57,7 +59,9 @@ def main() -> None:
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "dist"
     with tempfile.TemporaryDirectory(prefix="statside-build-") as d:
         notices(Path(d) / "licenses")
-        pack("--onedir", "--name", "statside", "--paths", str(ROOT / "src"), "--add-data", f"{SRC / 'worker'};statside/worker", "--add-data", f"{SRC / 'sample'};statside/sample",
+        pack("--onedir", "--name", "statside", "--paths", str(ROOT / "src"),
+             *[arg for name in WORKER_FILES for arg in ("--add-data", f"{SRC / 'worker' / name};statside/worker")],
+             "--add-data", f"{SRC / 'sample'};statside/sample",
              "--add-data", f"{d}/licenses;licenses",
              "--collect-all", "deepseek_harness", "--collect-all", "deepseek_harness_runtime", "--copy-metadata", "deepseek-harness-sdk", "--copy-metadata", "deepseek-harness-runtime-bin",
              *[x for m in SKIP for x in ("--exclude-module", m)], "--distpath", f"{d}/app", "--workpath", f"{d}/w1", "--specpath", d, str(SRC / "__main__.py"))

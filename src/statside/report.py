@@ -187,13 +187,35 @@ def _n(x) -> str:
     return f"{x:g}" if isinstance(x, float) else str(x)
 
 
+def sample_overview(total: int, sections: list[dict], scoped: bool) -> str:
+    """Summarize uncleaned data without generalizing one test's sample to other analyses."""
+    if scoped:
+        return L(f"原始数据共有 {total} 份。各项分析的样本范围和有效人数列在相应结果下。",
+                 f"The dataset contains {total} cases. Each result gives its own sample and valid case count.")
+    table = (sections[0].get("table") or {}) if len(sections) == 1 else {}
+    # Combine the two disjoint groups only for a single, unrestricted outcome.
+    if table.get("contrasts") and len(table["rows"]) == 2:
+        column = table["head"].index("n")
+        valid = sum(int(row[column]) for row in table["rows"])
+        missing = total - valid
+        if missing == 0:
+            return L(f"未另筛选，选入的 {total} 份数据均有效。",
+                     f"No additional filter was applied. All {total} cases were valid for this test.")
+        if missing > 0:
+            return L(f"未另筛选，选入全部 {total} 份。其中 {missing} 份因检验所需数据缺失未计入，有效 {valid} 份。",
+                     f"All {total} cases were selected without an additional filter. The test used {valid} valid cases "
+                     f"and omitted {missing} {'case' if missing == 1 else 'cases'} with missing data on the required variables.")
+    return L(f"原始数据共有 {total} 份，未设置全局剔除规则。各项分析的有效人数可能因所需数据缺失而减少，详见相应结果。",
+             f"The dataset contains {total} cases. No global exclusion rules were applied. "
+             "Missing values can reduce the valid count shown for each analysis.")
+
+
 def _data(r: Report, d: dict) -> None:
     c = d.get("cleaning")
     if c:
         r.add(c.get("text") or L(f"共收回 {c['kept'] + c['removed']} 份问卷，剔除 {c['removed']} 份，保留 {c['kept']} 份。", f"{c['kept'] + c['removed']} responses were collected, {c['removed']} were excluded and {c['kept']} were kept."))
-    elif d.get("scoped"):
-        r.add(L(f"原始数据共有 {d['rows']} 份。各项分析的样本范围和有效人数列在相应结果下。",
-                f"The dataset contains {d['rows']} cases. Each result gives its own sample and valid case count."))
+    elif d.get("scoped") or any(section.get("table") for section in d.get("sections", [])):
+        r.add(sample_overview(d["rows"], d.get("sections", []), bool(d.get("scoped"))))
     else:
         r.add(L(f"共有 {d['rows']} 份问卷，没有剔除。", f"There were {d['rows']} responses; none were excluded."))
     if d.get("late"):
@@ -204,7 +226,7 @@ def _data(r: Report, d: dict) -> None:
         r.add(L("量表的计分方式如下。反向题先反向计分，再计算得分；量表中有任何一题缺失，该份问卷不计该量表得分。", "The scales were scored as follows. Reverse-scored items were recoded first. If any item of a scale was missing, no score was computed for that response.")
               if any(s["reverse"] for s in d["scales"]) else L("量表的计分方式如下。量表中有任何一题缺失，该份问卷不计该量表得分。", "The scales were scored as follows. If any item of a scale was missing, no score was computed for that response."))
         r.table({"title": L("量表与计分", "Scales and Scoring"), "head": [L("量表", "Scale"), L("题数", "Items"), L("每题计分", "Item range"), L("反向题", "Reverse-scored"), L("得分", "Score")], "note": "", "rows": [
-            [s["name"], s["items"], f"{_n(s['min'])}–{_n(s['max'])}", L("、", ", ").join(s["reverse"]) or L("无", "None"), L("均分", "Mean") if s["method"] == "mean" else L("总分", "Total")] for s in d["scales"]]})
+            [s["name"], s["items"], f"{_n(s['min'])}–{_n(s['max'])}" if s["min"] is not None else L("未提供", "Not supplied"), L("、", ", ").join(s["reverse"]) or L("无", "None"), L("均分", "Mean") if s["method"] == "mean" else L("总分", "Total")] for s in d["scales"]]})
     codes: dict[str, list[str]] = {}
     for m in d.get("missing") or []:
         codes.setdefault(flat(m["variable"]), []).append(_n(m["value"]))
@@ -215,11 +237,14 @@ def _data(r: Report, d: dict) -> None:
 
 def _analyses(r: Report, sections: list[dict]) -> list[tuple[str, str]]:
     """Write each analysis and return notices to list separately."""
-    checks, asked = [], ""
+    checks, asked, ref = [], "", ""
     for s in sections:
         t = s.get("table")
         if s["title"]:
             r.add(s["title"], "Heading2")
+        if s.get("ref") and s["ref"] != ref:
+            ref, asked = s["ref"], ""
+            r.add(L("记录 ", "Record ") + ref, "Question")
         if flat(s.get("question") or "") != asked:
             asked = flat(s.get("question") or "")
             r.add(asked and L(f"研究问题：{asked}", f"Research question: {asked}"), "Question")
@@ -250,6 +275,14 @@ def build(d: dict) -> bytes:
                 r.add(where + L("：", ": ") + flat(note), "ReminderItem")
     if flat(d.get("syntax") or ""):
         r.add(L("附录：SPSS 语法", "Appendix: SPSS Syntax"), "Heading1", "<w:pageBreakBefore/>")
+        recorded = [s for s in d.get("sections", []) if s.get("ref") and s["title"]]
+        if recorded:
+            r.add(L("以下脚本用于合并重跑，计分步骤只列一次。可在相应会话中查看实际提交的语法。",
+                    "This combined rerun script includes scoring once. The original commands are available in the corresponding session."), "Question")
+            for i, s in enumerate(recorded, 1):
+                source = (" · ".join(s["sources"]) if not s["custom"]
+                          else L("自拟语法，需核对原表", "Custom syntax, check the original tables"))
+                r.add(f"{i}. {s['ref']} · {s['title']} · {source}", "Question")
         for row in clean(d["syntax"]).strip("\r\n").splitlines():
             r.body.append(raw_para(run(row.replace("\t", "    ")), "Syntax"))
     return _package("".join(r.body), flat(d.get("title") or ""))

@@ -8,7 +8,6 @@ from __future__ import annotations
 import re
 
 import numpy as np
-import pandas as pd
 
 from .data import ANSWER_TIME, Dataset, Variable
 from .lang import L
@@ -93,12 +92,11 @@ def _sustained_max(maxima: list[float], keep: int = 3) -> list[float]:
     return out
 
 
-def _reverse_candidates(ds: Dataset, items: list[str], drop: dict[str, list]) -> tuple[list[str], str]:
+def _reverse_candidates(ds: Dataset, items: list[str]) -> tuple[list[str], str]:
     """Flag items whose loadings on the first principal component have the opposite sign to most others. This is suggestive only."""
     x = ds.frame[items].copy()
     for n in items:
         x.loc[~x.index.isin(ds.valid(n).index), n] = np.nan
-        x[n] = x[n].where(~x[n].isin(drop.get(n, [])))
     x = x.dropna()
     x = x.loc[:, x.std() > 0]
     if len(x) < 20:
@@ -110,6 +108,16 @@ def _reverse_candidates(ds: Dataset, items: list[str], drop: dict[str, list]) ->
     if (load > 0).sum() < (load < 0).sum():
         load = -load
     return [n for n, w in zip(x.columns, load) if w < -0.2], "screened"
+
+
+def _label_bounds(v: Variable) -> tuple[float | None, float | None]:
+    """Use only this item's dictionary and its own SPSS missing declarations."""
+    if len(v.value_labels) < 3:
+        return None, None
+    points = [k for k, t in v.value_labels.items()
+              if np.isfinite(k) and not MISSING_WORDS.search(str(t))
+              and not any(a <= k <= b for a, b in v.missing_ranges)]
+    return (float(min(points)), float(max(points))) if len(points) >= 2 else (None, None)
 
 
 def recognize(ds: Dataset) -> dict:
@@ -155,31 +163,28 @@ def recognize(ds: Dataset) -> dict:
         if len(g) < MIN_ITEMS:
             continue
         items = [v.name for v in g]
-        drop = {n: [c["value"] for c in codes[n]] for n in items}
-        labelled = len(g[0].value_labels) >= 3
-        if labelled:
-            points = [k for k, t in g[0].value_labels.items() if not MISSING_WORDS.search(str(t))]
-            lo, hi = min(points), max(points)
-        else:
-            vals = pd.concat([ds.valid(n)[~ds.valid(n).isin(drop[n])] for n in items])
-            lo, hi = vals.min(), vals.max()
+        # Conflicting item endpoints cannot establish a common reverse-scoring key.
+        bounds = {_label_bounds(v) for v in g}
+        lo, hi = next(iter(bounds)) if len(bounds) == 1 else (None, None)
+        labelled = lo is not None
         prefix = _label_prefix(g[0])
         name = prefix if prefix and len(prefix) <= (30 if prefix.isascii() else 8) else L("量表", "Scale ") + str(len(scales) + 1)
         while name in used_names:
             name += "2"
         used_names.add(name)
-        candidates, basis = _reverse_candidates(ds, items, drop)
+        candidates, basis = _reverse_candidates(ds, items)
         scales.append({
             "id": f"S{len(scales) + 1}", "name": name, "items": items,
-            "min": _num(lo), "max": _num(hi), "range_from_labels": labelled,
+            "min": lo, "max": hi, "range_from_labels": labelled,
             "reverse": candidates, "reverse_basis": basis,
         })
     in_scale = {n for s in scales for n in s["items"]}
 
     variables = []
     for v in ds.variables:
-        s = ds.valid(v.name)
-        clean = s[~s.isin([c["value"] for c in codes[v.name]])] if v.kind == "numeric" else s
+        # The dictionary and /clean both describe the original SPSS snapshot.
+        # Candidate codes are suggestions, even when a code looks unusual.
+        clean = ds.valid(v.name)
         info = {
             "name": v.name, "label": v.label, "kind": v.kind,
             "role": "item" if v.name in in_scale else roles[v.name],

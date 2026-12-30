@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, replace
 from math import isfinite
 
-from . import contrast, lang, sense
+from . import anova, contrast, lang, sense
 from . import free as free_
 from .lang import L, live
 
@@ -68,11 +68,11 @@ class Table:
             elif tag == "dimension":
                 yield from self._walk(c, path)
 
-    def get(self, *want: str | _Level, last: str = "") -> float:
+    def get(self, *want: str | _Level, last: str = "", unique: bool = False) -> float:
         """Each item in want must occur verbatim in the path. last is a regex for the final header level."""
         matches = (c for c in self.cells if all(w in c.path for w in want)
                    and (not last or isinstance(c.path[-1], str) and re.search(last, c.path[-1])))
-        if any(isinstance(w, _Level) for w in want):
+        if unique or any(isinstance(w, _Level) for w in want):
             cell, = matches  # Group statistics require unique coordinates. Never silently take the first of several matches.
             value = cell.value
         else:
@@ -181,6 +181,22 @@ def _maybe(f):
 FREQ, PCT = r"^(频率|Frequency)$", r"^(有效百分比|Valid Percent)$"
 
 
+def _frequency_sizes(tabs, column):
+    """SPSS puts the variable on different axes for one and several frequency tables."""
+    if not any(t.kind == "Statistics" for t in tabs):
+        return []
+    stats = _only_table(tabs, "Statistics")
+    sizes = []
+    for metric in ({"有效", "Valid"}, {"缺失", "Missing"}):
+        value, = (c.value for c in stats.cells if len(c.path) == 3 and (
+            c.path[0] == column and re.fullmatch(N, c.path[1]) and c.path[2] in metric
+            or c.path[2] == column and re.fullmatch(N, c.path[0]) and c.path[1] in metric))
+        if not isfinite(value) or not value.is_integer() or value < 0:
+            raise ValueError(column)
+        sizes.append(int(value))
+    return sizes
+
+
 def _descriptives(tabs, refs, extra):
     lines, rows, notes = [], [], []
     cat, con = [r for r in refs if not r.continuous], [r for r in refs if r.continuous]
@@ -208,8 +224,8 @@ def _descriptives(tabs, refs, extra):
                 parts.append(L(f"{name} {n} 人（{pct}%）", f"{name} {n} ({pct}%)"))
                 rows.append([r.title if i == 0 else "", name, n, pct, *(["", ""] if con else [])])
             lines.append(r.title + L("：", ": ") + L("，", ", ").join(parts))
-            gone = _maybe(lambda: next(t for t in tabs if t.kind == "Statistics").get(r.column, last=r"^(缺失|Missing)$"))
-            if gone:
+            sizes = _frequency_sizes(tabs, r.column)
+            if sizes and (gone := sizes[1]):
                 notes.append(L(f"{r.title}有 {df(gone)} 人缺失，百分比按有效人数计算。", f"{r.title} is missing for {df(gone)} people; percentages are based on valid answers."))
     head = [VAR, L("类别", "Category"), "n", "%", *(["M", "SD"] if con else [])] if cat else [VAR, "n", L("最小值", "Min"), L("最大值", "Max"), "M", "SD"]
     return L("样本情况已算好。", "The sample is described below."), lines, [], make_table(L("样本基本情况", "Sample Characteristics") if cat else L("各变量的描述统计", "Descriptive Statistics"), head, rows, *notes)
@@ -264,13 +280,15 @@ def _correlation_cells(t: Table, kind):
 def _correlation(tabs, refs, extra):
     cells = _correlation_cells(_only_table(tabs, "Correlations"), extra)
     sym = "rs" if extra == "spearman" else "r"
-    lines, hits, ns, pairs = [], 0, [], []
+    lines, hits, ns, pairs, coefficients = [], 0, [], [], []
     grid = [[""] * len(refs) for _ in refs]
     for i, a in enumerate(refs):
         grid[i][i] = "—"
         for j, b in enumerate(refs[i + 1:], i + 1):
             r, p, n = (cells[a.column, b.column, stat] for stat in ("r", "p", "n"))
-            if None in (r, p, n):
+            if (not all(isfinite(x) for x in (r, p, n)) or not -1 <= r <= 1
+                    or not 0 <= p <= 1 or not n.is_integer() or n <= 2
+                    or (r, p, n) != tuple(cells[b.column, a.column, k] for k in ("r", "p", "n"))):
                 raise ValueError
             hits += p < 0.05
             how = L(f"呈显著{'正' if r > 0 else '负'}相关" if p < 0.05 else "相关不显著",
@@ -280,13 +298,18 @@ def _correlation(tabs, refs, extra):
             grid[j][i] = bare(r) + star(p)
             ns.append(n)
             pairs.append([a.title, b.title, int(n)])
-    desc = _maybe(lambda: [[num(_table(tabs, "Descriptive Statistics").get(r.column, last=x)) for x in (MEAN, SD)] for r in refs])
+            coefficients.append(r)
+    moments = []
+    if any(t.kind == "Descriptive Statistics" for t in tabs):
+        stats = _only_table(tabs, "Descriptive Statistics")
+        moments = [[stats.get(ref.column, last=x, unique=True) for x in (N, MEAN, SD)] for ref in refs]
+    desc = [[num(m), num(sd)] for _, m, sd in moments]
     rows = [[f"{i}. {r.title}", *(desc[i - 1] if desc else []), *grid[i - 1]] for i, r in enumerate(refs, 1)]
     count = f"n = {df(ns[0])}" + L("。", ".") if len(set(ns)) == 1 else L(f"成对删除缺失值，各对 n = {df(min(ns))}–{df(max(ns))}。", f"Pairwise deletion of missing values; n = {df(min(ns))}–{df(max(ns))} per pair.")
     # SPSS reports M and SD per variable but computes correlations over valid pairs. Report both sample sizes if they differ.
     if desc:
-        sizes = _maybe(lambda: [_table(tabs, "Descriptive Statistics").get(r.column, last=N) for r in refs])
-        if sizes and len(set(ns + sizes)) > 1:
+        sizes = [n for n, _, _ in moments]
+        if len(set(ns + sizes)) > 1:
             if len(set(ns)) == 1:
                 count = L(f"相关系数的有效配对数 n = {df(ns[0])}。", f"The correlation uses n = {df(ns[0])} valid pairs.")
             labels = [df(x) for x in sizes]
@@ -296,6 +319,8 @@ def _correlation(tabs, refs, extra):
     table = make_table(L(f"{_and([r.title for r in refs])}的相关", f"Correlation Between {_and([r.title for r in refs])}" if len(refs) == 2 else f"Correlations Among {_and([r.title for r in refs])}") if len(refs) < 4 else L("各变量的相关矩阵", "Correlation Matrix"), head, rows,
                        L("表中为 Spearman 等级相关系数。", "Values are Spearman rank correlations.") if extra == "spearman" else L("表中为 Pearson 相关系数。", "Values are Pearson correlations."), count)
     table["pair_counts"] = pairs
+    table["pair_coefficients"] = coefficients
+    table["descriptive_stats"] = moments
     return (L(f"{len(lines)} 组相关里有 {hits} 组显著。", f"{hits} of the {len(lines)} correlations are significant.") if len(lines) > 1 else (L("两者显著相关。", "The two are significantly correlated.") if hits else L("没有发现显著相关。", "No significant correlation was found."))), lines, [], table
 
 
@@ -386,8 +411,8 @@ def _ttest(tabs, refs, choice):
                        f"{one} and {two} " + (f"differed significantly in {y.title}, with {high} scoring higher" if p < 0.05 else f"did not differ significantly in {y.title}") + f", {prefix}{stat}."))
         which = [L("第一行", "first row"), L("第二行", "second row")][pos]
         if requested != "auto":
-            notes.append(L(f"{y.title} · 按计划取{which} {contrast.name(selected)}，{label}。",
-                           f"{y.title} · Prespecified {contrast.name(selected)}, {which}. Contrast {label}."))
+            notes.append(L(f"{y.title} · 按计划取{which} {contrast.name(selected)}。",
+                           f"{y.title} · Prespecified {contrast.name(selected)}, {which}."))
         else:
             used = which + (L("（假定等方差）", " (equal variances assumed)") if selected == "pooled" else L("（不假定等方差）", " (equal variances not assumed)"))
             notes.append(L(f"{y.title} · 莱文检验 {pval(levene)}，本次取{used}。", f"{y.title} · Levene's test {pval(levene)}. This analysis used the {used}."))
@@ -397,6 +422,15 @@ def _ttest(tabs, refs, choice):
     note = L(f"{_and(uneven)}方差不齐，t 和 df 为校正后的值。", f"Variances were unequal for {_and(uneven)}; t and df are corrected values.") if uneven else ""
     if choice:
         note = f"{contrast.name(requested)} · {label}" + L("。", ".") + note
+        if sign < 0:
+            original = " − ".join(names)
+            has_d = any(c["cohen_d"] is not None for c in contrasts)
+            effect_note = L("，所列 Cohen's d 也反号", ", as was each reported Cohen's d") if has_d else ""
+            notes.append(L(f"SPSS 原表为{original}，报告为{label}。t 和均值差反号{effect_note}，置信区间两端交换后反号。df 和双侧 p 不变。",
+                           f"SPSS used {original}. The report uses {label}. The t statistic and mean difference were negated{effect_note}. "
+                           "The confidence limits were swapped and negated. Degrees of freedom and the two-sided p value are unchanged."))
+        elif requested != "auto":
+            notes[-1] += L(f"SPSS 原表和报告均为{label}。", f" SPSS and the report both use {label}.")
     table = make_table(_by(g, deps), [VAR, g.title, "n", "M", "SD", "t", "df", "p", "Cohen's d"], rows, note)
     if contrasts:
         table["contrasts"] = contrasts
@@ -484,16 +518,21 @@ def _anova_value(t: Table, row: str, metric: str) -> float:
 def _anova(tabs, refs, extra):
     g, *deps = refs
     levels = _levels(g)
+    choices = extra if extra is not None else {}
+    overall, posthoc = anova.options(choices)
 
     find = lambda *kinds: _only_table(tabs, *kinds)
     desc, homo = find("Descriptives"), find("Test of Homogeneity of Variance", "Tests of Homogeneity of Variances", "Test of Homogeneity of Variances")
-    table, welch, post = find("ANOVA"), find("Robust Tests of Equality of Means"), find("Multiple Comparisons")
-    lines, notes, hits, data, uneven = [], [], 0, [], []
+    table, welch = find("ANOVA"), find("Robust Tests of Equality of Means")
+    post = find("Multiple Comparisons") if posthoc != "none" else None
+    lines, notes, hits, data, robust_names = [], [], 0, [], []
+    methods = set()
     for y in deps:
-        stats, hom, ordinary, robust, comparisons = (
-            _outcome(t, y.column, allow_unnamed=len(deps) == 1) for t in (desc, homo, table, welch, post))
+        stats, hom, ordinary, robust = (
+            _outcome(t, y.column, allow_unnamed=len(deps) == 1) for t in (desc, homo, table, welch))
         levene = _anova_value(hom, r"基于平均值|基于均值|Based on Mean", P)
-        if levene <= 0.05:
+        use_welch = anova.use_welch(choices, levene)
+        if use_welch:
             f, d1, d2, p = (_anova_value(robust, r"韦尔奇|Welch", metric) for metric in
                             (r"^(统计量?|Statistic|F)$", r"^(自由度|df)\s*1$", r"^(自由度|df)\s*2$", P))
             name = "Welch F"
@@ -511,26 +550,40 @@ def _anova(tabs, refs, extra):
         text = L(f"不同{g.title}的{y.title}差异{'' if p < 0.05 else '不'}显著，{stat}，{pval(p)}。各组：{groups}。",
                  f"The effect of {g.title} on {y.title} was {'' if p < 0.05 else 'not '}significant, {stat}, {pval(p)}. Groups: {groups}.")
         pairs = []
-        if p < 0.05:
-            pairs = _posthoc(comparisons, levels, levene > 0.05)
+        selected = anova.comparisons(choices, use_welch, p)
+        if selected != "none":
+            comparisons = _outcome(post, y.column, allow_unnamed=len(deps) == 1)
+            pairs = _posthoc(comparisons, levels, selected == "tukey")
             found = L("，", ", ").join(L(f"{g.level_names[i]}高于{g.level_names[j]}（{pval(q)}）", f"{g.level_names[i]} higher than {g.level_names[j]} ({pval(q)})") for i, j, q in pairs)
-            how = "Tukey" if levene > 0.05 else "Games-Howell"
+            how = "Tukey" if selected == "tukey" else "Games-Howell"
+            methods.add(how)
             text += L(f"事后比较（{how}）" + (f"：{found}。" if found else "没有发现哪两组之间差异显著。"),
                       f" Post hoc comparisons ({how})" + (f": {found}." if found else " found no significant difference between any two groups."))
-        if levene <= 0.05:
-            uneven.append(y.title)
-        data.append((y, stats, [num(f) + star(p), f"{df(d1)}, {df(d2)}", _pcell(p)], pairs, p, levene))
+        if use_welch:
+            robust_names.append(y.title)
+        data.append((y, stats, [num(f) + star(p), f"{df(d1)}, {df(d2)}", _pcell(p)], pairs))
         lines.append(text)
-        notes.append(L(f"{y.title} · 方差齐性检验 {pval(levene)}，本次取{'ANOVA 表' if levene > 0.05 else 'Welch 检验'}。", f"{y.title} · Test of equal variances {pval(levene)}. This analysis used the {'ANOVA table' if levene > 0.05 else 'Welch test'}.")
-                     + ("" if p < 0.05 else L("总体不显著，不要再挑两两比较来写。", " The overall test is not significant, so do not report single pairwise comparisons.")))
-    names, rows = [f"{_circled(i)} {x}" for i, x in enumerate(g.level_names)] if hits else g.level_names, []
-    for y, stats, tail, pairs, _, _ in data:
+        note = L(f"{y.title} · 方差齐性检验 {pval(levene)}，本次取{'Welch 检验' if use_welch else 'ANOVA 表'}。",
+                 f"{y.title} · Test of equal variances {pval(levene)}. This analysis used the {'Welch test' if use_welch else 'ANOVA table'}.")
+        if posthoc == "auto" and p >= .05:
+            note += L("总体检验不显著。语法请求了事后比较，摘要未列出两两结果。",
+                      " The overall test was not significant. The syntax requested post hoc comparisons. This summary omits pairwise results.")
+        if posthoc == "none":
+            note += L("未请求事后比较。", " No post hoc comparisons requested.")
+        notes.append(note)
+    names, rows = [f"{_circled(i)} {x}" for i, x in enumerate(g.level_names)] if methods else g.level_names, []
+    for y, stats, tail, pairs in data:
         after = L("、", ", ").join(f"{_circled(i)}>{_circled(j)}" for i, j, _ in pairs)
         rows += _group_rows(stats, g, y, [*tail, after], names)
-    how = {"Tukey" if lv > 0.05 else "Games-Howell" for *_, p, lv in data if p < 0.05}
+    robust_note = ""
+    if robust_names:
+        names = _and(robust_names)
+        robust_note = (L(f"{names}方差不齐，F 为 Welch F。", f"Variances were unequal for {names}. F is Welch F.")
+                       if overall == "auto" else L(f"{names}按指定方法报告 Welch F。", f"Welch F was requested for {names}."))
     table = make_table(_by(g, deps), [VAR, g.title, "n", "M", "SD", "F", "df", "p", L("事后比较", "Post hoc")], rows,
-                       L(f"{_and(uneven)}方差不齐，F 为 Welch F。", f"Variances were unequal for {_and(uneven)}; F is Welch F.") if uneven else "",
-                       L(f"事后比较用 {' 或 '.join(sorted(how, reverse=True))} 法，只列出差异显著的组。", f"Post hoc tests: {' or '.join(sorted(how, reverse=True))}. Only significant pairs are listed.") if how else "")
+                       robust_note,
+                       L(f"事后比较用 {' 或 '.join(sorted(methods, reverse=True))} 法，只列出差异显著的组。",
+                         f"Post hoc tests used {' or '.join(sorted(methods, reverse=True))}. Only significant pairs are listed.") if methods else "")
     return _found(hits), lines, notes, _full(table)
 
 
@@ -629,50 +682,116 @@ def _chisq(tabs, refs, extra):
         L(f"{a.title}与{b.title}的关联{'' if p < 0.05 else '不'}显著，{stats}{tail}", f"The association between {a.title} and {b.title} was {'' if p < 0.05 else 'not '}significant, {stats}{tail}")], notes, table
 
 
+def _regression_native(tabs, refs):
+    """Bind displayed cells and audit evidence to the same single-model coordinates."""
+    summary, anova, coef, residuals = (_only_table(tabs, kind) for kind in
+                                       ("Model Summary", "ANOVA", "Coefficients", "Residuals Statistics"))
+    model, = summary.rows()
+    if anova.rows() != [model] or coef.rows() != [model]:
+        raise ValueError("Ambiguous regression model")
+    constant, = {c.path[1] for c in coef.cells if c.path[1] in {"(Constant)", "(常量)", "（常量）"}}
+    names = [constant, *(ref.column_used for ref in refs[1:])]
+    if len(set(names)) != len(names) or {c.path[1] for c in coef.cells} != set(names):
+        raise ValueError("Unexpected regression terms")
+    terms = []
+    for name in names:
+        def value(metric):
+            cell, = (c for c in coef.cells if c.path[1] == name and re.fullmatch(metric, c.path[-1]))
+            if not isfinite(cell.value):
+                raise ValueError(metric)
+            return cell.value
+
+        terms.append(dict(b=value("B"), se=value(r"标准\s*错误|标准误差?|Std\. ?Error"),
+                          t=value("t"), p=value(r"显著性|Sig\.?"),
+                          beta=None if name == constant else value("Beta|贝塔"),
+                          vif=None if name == constant else value("VIF")))
+    # ANOVA df do not establish the listwise sample size. All four residual
+    # summaries must state the same positive integer N independently.
+    moments = [[_anova_value(residuals, row, metric) for metric in
+                (N, MEAN, SD, r"^(最小值|Minimum)$", r"^(最大值|Maximum)$")]
+               for row in (r"预测值|Predicted Value", r"残差|Residual",
+                           r"标准预测值|Std\. Predicted Value", r"标准残差|Std\. Residual")]
+    n, = {row[0] for row in moments}
+    if (not n.is_integer() or n <= len(names) or len(residuals.rows()) < 4
+            or any(c.value != n for c in residuals.cells if re.fullmatch(N, c.path[-1]))):
+        raise ValueError("Invalid residual sample")
+    sums = [[_anova_value(anova, row, metric) for metric in
+             (r"^(平方和|Sum of Squares)$", r"^(自由度|df)$", r"^(均方|Mean Square)$")[:size]]
+            for row, size in ((r"回归|Regression", 3), (r"残差|Residual", 3), (r"总计|Total", 2))]
+    dw = r"^(德宾[-–－]沃森|Durbin[-–]Watson)$"
+    return dict(terms=terms, residuals=moments, sums=sums,
+                f=_anova_value(anova, r"回归|Regression", "^F$"),
+                p=_anova_value(anova, r"回归|Regression", r"^(显著性|Sig\.?)$"),
+                r=summary.get(last=r"^R$", unique=True),
+                r2=summary.get(last=r"^(R 方|R Square)$", unique=True),
+                adjusted=summary.get(last=r"^(调整后 R 方|Adjusted R Square)$", unique=True),
+                durbin_watson=summary.get(last=dw, unique=True) if any(re.match(dw, c.path[-1]) for c in summary.cells) else None,
+                error=summary.get(last=r"^(标准估算的错误|估计标准误差|Std\. Error of the Estimate)$", unique=True))
+
+
 def _regression(tabs, refs, extra):
+    description, indicators = "", {}
+    if extra:
+        from . import regression_terms
+        reference, indicators = extra["reference"], extra["indicators"]
+        factor, = (r for r in refs[1:] if r.key == reference["field"])
+        description = regression_terms.description(factor, reference["level"])
+        refs = regression_terms.expand(refs, extra)
+        coef = _only_table(tabs, "Coefficients")
+        names = [c.get("varName") for c in coef.element.iter(NS + "category")]
+        if any(names.count(name) != 1 for name in indicators):
+            raise ValueError("Missing or ambiguous indicator in regression coefficients")
     y, *xs = refs
-    summary, table, coef = _table(tabs, "Model Summary"), _table(tabs, "ANOVA"), _table(tabs, "Coefficients")
-    reg = [c.value for c in table.cells[:5]]
-    d2, f, p = table.cells[6].value, reg[3], reg[4]
-    adj = summary.get(last=r"^(调整后|Adjusted)")
-    stat = f"F({df(reg[1])}, {df(d2)}) = {num(f)}"
+    native = _regression_native(tabs, refs)
+    f, p, adj = native["f"], native["p"], native["adjusted"]
+    reg, residual, _ = native["sums"]
+    stat = f"F({df(reg[1])}, {df(residual[1])}) = {num(f)}"
     lines = [L(f"回归模型{'' if p < 0.05 else '不'}显著，{stat}，{pval(p)}，调整后 R² = {bare(adj)}。",
                f"The regression model was {'' if p < 0.05 else 'not '}significant, {stat}, {pval(p)}, adjusted R² = {bare(adj)}.")]
-    notes, hits, rows, codes = [], 0, [_coef_row(coef, L("（常量）", "(Constant)"), next(x for x in (c.path[1] for c in coef.cells) if x.startswith("(")))], []
-    for r in xs:
-        c = r.column_used
-        beta, px = coef.get(c, last=r"^(Beta|贝塔)$"), coef.get(c, last=P)
-        t, vif = coef.get(c, last=r"^t$"), coef.get(c, last=r"VIF")
+    intercept, *terms = native["terms"]
+    notes, hits, rows, codes = [], 0, [_coef_row(L("（常量）", "(Constant)"), intercept)], []
+    if description:
+        lines[0] = description + L("。", ". ") + lines[0]
+        notes.append(L("各指示变量的 B 表示控制其他变量后，该组与参照组的因变量均值差。",
+                       "Each indicator's B is the adjusted difference in the mean outcome between that group and the reference group."))
+    for r, term in zip(xs, terms, strict=True):
+        beta, px, t, vif = term["beta"], term["p"], term["t"], term["vif"]
         hits += px < 0.05
         how = L(f"显著{'正' if beta > 0 else '负'}向预测{y.title}" if px < 0.05 else f"对{y.title}的预测不显著",
                 f" significantly {'positively' if beta > 0 else 'negatively'} predicted {y.title}" if px < 0.05 else f" did not significantly predict {y.title}")
+        if r.key in indicators:
+            how = L(f"的{y.title}调整后均值差异{'' if px < .05 else '不'}显著",
+                    f" showed {'a significant' if px < .05 else 'no significant'} adjusted mean difference in {y.title}")
         lines.append(r.title + how + L("，", ", ") + L("，", ", ").join([f"β = {bare(beta)}", f"t = {num(t)}", pval(px)]) + L("。", "."))
-        rows.append(_coef_row(coef, r.title, c))
+        rows.append(_coef_row(r.title, term))
         if vif > 10:
             notes.append(L(f"{r.title}的 VIF = {num(vif, 1)}，和其他自变量重叠太多。", f"VIF for {r.title} = {num(vif, 1)}: it overlaps too much with the other predictors."))
         if not r.continuous:
             codes.append(r.title + L("：", ": ") + L("，", ", ").join(f"{n} = {str(float(x)).removesuffix('.0')}" for n, x in zip(r.level_names, r.codes_used)) + L("。", "."))
             notes.append(L(f"{r.title}的 β 以“{r.level_names[0]}”为参照，正数表示“{r.level_names[1]}”更高。", f"β for {r.title} uses “{r.level_names[0]}” as the reference; a positive value means “{r.level_names[1]}” is higher."))
-    model = L("，", ", ").join([f"R² = {bare(summary.get(last=r'^(R 方|R Square)$'))}", L("调整后", "adjusted") + f" R² = {bare(adj)}", stat, pval(p)]) + L("。", ".")
+    model = L("，", ", ").join([f"R² = {bare(native['r2'])}", L("调整后", "adjusted") + f" R² = {bare(adj)}", stat, pval(p)]) + L("。", ".")
     table = make_table(L(f"{_and([r.title for r in xs])}对{y.title}的回归分析", f"Regression of {y.title} on {_and([r.title for r in xs])}") if len(xs) < 4 else L(f"{y.title}的回归分析", f"Regression Analysis of {y.title}"),
                        [VAR, "B", "SE", "β", "t", "p", "VIF"], rows, L(f"因变量为{y.title}。", f"Outcome: {y.title}."), model, *codes)
-    # Read the listwise n from the residual statistics. The ANOVA df is not an n.
-    ns = {c.value for t in tabs if t.kind == "Residuals Statistics"
-          for c in t.cells if c.path and re.fullmatch(N, c.path[-1]) and c.value is not None}
-    if len(ns) == 1:
-        n = next(iter(ns))
-        if n >= 0 and n == int(n):
-            table["residual_n"] = int(n)
+    table.update(residual_n=int(native["residuals"][0][0]), selection_stats=native)
+    if description:
+        table["reference"] = extra["reference"].copy()
     if p >= 0.05:
-        return L("模型整体不显著。", "The model as a whole is not significant."), lines, [L("模型不成立时，不要单独解释某个自变量。", "When the model does not hold, do not interpret single predictors."), *notes], table
-    return L(f"模型成立，{len(xs)} 个自变量里有 {hits} 个显著。", f"The model holds; {hits} of {len(xs)} predictors are significant."), lines, [*notes, L("横断面问卷的回归只能说“预测”，不能证明因果。", "Regression on a one-time survey can only show prediction, not cause.")], table
+        return L("模型整体不显著。", "The model as a whole is not significant."), lines, [
+            L("整体检验未达到显著水平。请结合分析计划、各系数的估计和不确定性解读。",
+              "The overall test was not significant. Interpret coefficient estimates and their uncertainty in light of the analysis plan."), *notes], table
+    verdict = (L(f"整体回归检验显著，{len(xs)} 个非截距系数中有 {hits} 个显著。",
+                 f"The overall regression test was significant. {hits} of {len(xs)} non-intercept coefficients were significant.")
+               if description else L(f"整体回归检验显著，{len(xs)} 个预测变量中有 {hits} 个系数显著。",
+                                     f"The overall regression test was significant. Coefficients for {hits} of {len(xs)} predictors were significant."))
+    return verdict, lines, [
+        *notes, L("回归结果本身不能证明因果关系。", "Regression alone cannot establish causation.")], table
 
 
-def _coef_row(coef: Table, title: str, key: str) -> list[str]:
-    p = coef.get(key, last=P)
-    opt = lambda pat, f: _maybe(lambda: f(coef.get(key, last=pat))) or ""  # The intercept has no standardized beta or VIF.
-    return [title, num(coef.get(key, last=r"^B$"), 3), num(coef.get(key, last=r"^(标准\s*错误|标准误差?|Std\. ?Error)$"), 3),
-            opt(r"^(Beta|贝塔)$", bare), num(coef.get(key, last=r"^t$")) + star(p), _pcell(p), opt(r"VIF", num)]
+def _coef_row(title, term):
+    p = term["p"]
+    return [title, num(term["b"], 3), num(term["se"], 3),
+            "" if term["beta"] is None else bare(term["beta"]), num(term["t"]) + star(p),
+            _pcell(p), "" if term["vif"] is None else num(term["vif"])]
 
 
 READERS = {"descriptives": _descriptives, "reliability": _reliability, "correlation": _correlation, "ttest": _ttest,
@@ -772,6 +891,24 @@ def digest(xml: bytes) -> list[str]:
             for t in root.iter(NS + "pivotTable") if t.get("subType") != "Notes"] + free(xml)["texts"]
 
 
+def step_digest(xml: bytes, specs: list[dict], i: int) -> list[str]:
+    """Re-use the exact procedure boundaries checked by read(). Never guess from a table caption."""
+    if len(specs) == 1:
+        return digest(xml)
+    from .data import DataError
+    entries = list(_tree(xml).iter(NS + "command"))
+    commands = {"Partial Corr"}.union(*COMMANDS.values())
+    entries = [c for c in entries if c.get("command") in commands or any(
+        t.get("subType") not in {"Notes", "Warnings"} for t in c.iter(NS + "pivotTable"))]
+    if [c.get("command") for c in entries] != list(_procedure_order(specs)):
+        raise DataError(L("无法分离原表，未打包。", "The source procedures cannot be separated. Nothing was packaged."))
+    start = len(list(_procedure_order(specs[:i])))
+    end = len(list(_procedure_order(specs[:i + 1])))
+    part = ET.Element(NS + "outputTree")
+    part.extend(entries[start:end])
+    return digest(ET.tostring(part, encoding="utf-8"))
+
+
 def _mine(xml: bytes, spec: dict) -> dict:
     got = free(xml)
     pairs = sense.pairs(got["tables"])
@@ -784,6 +921,25 @@ def _mine(xml: bytes, spec: dict) -> dict:
             "tables": got["tables"], "texts": got["texts"], "people": got["people"], "text": got["text"], "charts": got["charts"]}
 
 
+def _procedure_order(specs):
+    """Expected statistical commands only. TEMPORARY and SELECT IF produce no tables."""
+    for spec in specs:
+        method = spec["method"]
+        if method == "descriptives":
+            if any(not ref.continuous for ref in spec["refs"]):
+                yield "Frequencies"
+            if any(ref.continuous for ref in spec["refs"]):
+                yield "Descriptives"
+        elif method == "correlation":
+            if spec.get("controls"):
+                yield "Partial Corr"
+            else:
+                yield "Non Par Corr" if spec.get("kind") == "spearman" else "Correlations"
+        elif method in COMMANDS:
+            command, = COMMANDS[method]
+            yield from [command] * spec["commands"]
+
+
 def read(xml: bytes, specs: list[dict]) -> dict:
     """specs comes from plan.build and lists the method, variables, and command count for each step."""
     root = _tree(xml)
@@ -792,6 +948,13 @@ def read(xml: bytes, specs: list[dict]) -> dict:
         name = c.get("command", "")
         commands.append((name, [Table(t, name) for t in c.iter(NS + "pivotTable")]))
     problems, active = [], []
+    if all(s["method"] != "syntax" for s in specs):
+        procedures = {"Partial Corr"}.union(*COMMANDS.values())
+        observed = [name for name, tabs in commands
+                    if name in procedures or any(t.kind not in {"Notes", "Warnings"} for t in tabs)]
+        if observed != list(_procedure_order(specs)):
+            problems.append(L("SPSS 原表的分析步骤或顺序与确认的范围不一致。",
+                              "The SPSS procedures or their order differ from the confirmed plan."))
     for _, tabs in commands:
         for t in tabs:
             if t.kind == "Warnings":
@@ -805,26 +968,44 @@ def read(xml: bytes, specs: list[dict]) -> dict:
             out.append(_mine(xml, s))
             continue
         mine: list[Table] = []
+        procedures = []
         need = s["commands"]
         while need and k < len(commands):
             name, tabs = commands[k]
             k += 1
             # An unidentified correlation table still occupies its step. Never borrow the next one's output.
             if name in COMMANDS[s["method"]] or (s["method"] == "correlation" and any(t.kind == "Correlations" for t in tabs)):
+                procedures.append(tabs)
                 mine += tabs
                 need -= 1
         try:
+            if s["method"] == "reliability":
+                # Each scale is a separate procedure. Check boundaries before
+                # consuming the flattened tables in the reader.
+                for tabs in procedures:
+                    for kind in ("Case Processing Summary", "Reliability Statistics", "Item Statistics"):
+                        _only_table(tabs, kind)
             extra = s.get("contrast") if s["method"] == "ttest" else s.get("kind")
+            if s["method"] == "anova":
+                extra = s
+            if s["method"] == "regression":
+                extra = s if "reference" in s else None
             refs = _tidy(s["refs"])
             if s.get("controls"):
                 from . import adjusted
                 verdict, lines, notes, table = adjusted.read(mine, refs, s["controls"], control_titles=s["control_titles"])
             else:
                 verdict, lines, notes, table = READERS[s["method"]](mine, refs, extra)
-                if s.get("selection"):
-                    a, b = refs
-                    cells = _correlation_cells(_only_table(mine, "Correlations"), extra)
-                    table["coefficient"] = cells[a.column, b.column, "r"]
+                if s["method"] == "correlation":
+                    if s.get("selection"):
+                        table["coefficient"], = table["pair_coefficients"]
+                elif s["method"] != "regression" and table:
+                    from . import casework
+                    casework.capture(s, mine, table)
+            # All fixed templates, including adjusted correlations, converge here
+            # while the native tables are still available and before any labelling.
+            from . import inference
+            inference.verify(s, mine, table)
             if title := s.get("scope_label"):
                 table["title"] = title + " · " + table["title"]
                 if not s.get("controls"):
@@ -833,15 +1014,12 @@ def read(xml: bytes, specs: list[dict]) -> dict:
             sources = list(dict.fromkeys(" ".join((t.element.get("text") or t.kind).split())
                                          for t in mine if t.kind and t.kind not in {"Notes", "Warnings"}))
             out.append({"verdict": verdict, "lines": lines, "notes": notes, "table": table, "sources": sources})
-        except (KeyError, StopIteration, IndexError, TypeError, ValueError):
+        except (KeyError, StopIteration, IndexError, TypeError, ValueError, ArithmeticError):
             if s["method"] == "correlation":
                 verdict = L("无法确认 SPSS 表中的相关系数与指定的方法相符。请在输出窗口核对系数类型和数值。",
                             "I could not verify the correlation coefficient for the requested method. Please check its type and value in the SPSS Output Viewer.")
             else:
                 verdict = L("结果已在 SPSS 的输出窗口里，但我没能自动读懂，请直接看表格。", "The result is in the SPSS Output Viewer, but I could not read it. Please look at the tables there.")
             out.append({"verdict": verdict, "lines": [], "notes": [], "table": None})
-    if any(s.get("selection") for s in specs) and any(
-            name in {"Correlations", "Non Par Corr", "Partial Corr"} for name, _ in commands[k:]):
-        problems.append(L("出现了计划外的相关表。", "Unexpected additional correlation output."))
     warn = [L(f"SPSS 里设置了{a}，结果只反映这个设置下的数据。", f"SPSS has this setting on: {a}. The results only reflect the data under it.") for a in dict.fromkeys(active)]
     return {"steps": out, "problems": [] if any(x.get("free") for x in out) else list(dict.fromkeys(problems)), "settings": warn}

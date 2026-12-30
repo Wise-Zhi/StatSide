@@ -160,6 +160,22 @@ def test_options_only_at_the_end():
     assert not choices(paras([ASK, ("我", ["1"])])) and not choices(paras([("AI", ["  1  对", "  2  不对", "都行。"])]))
 
 
+@pytest.mark.parametrize("count,busy", [(0, ""), (2, ""), (3, ""), (3, "Working")])
+def test_rendered_numbers_need_a_matching_live_menu_without_opening_a_window(count, busy):
+    ui = term._Window.__new__(term._Window)
+    ui.t, ui.entries, ui.all, ui.busy = Terminal(), [], [], ""
+    ui.t.choice_count = count
+    ui.change = lambda content, *_: setattr(ui, "all", content)
+    ui.pick = lambda index: setattr(ui, "picked", index)
+    ui.layout = ui.spin = lambda: None
+    ui.show([ASK], busy, (), (), "", None)
+    assert [n for _, n in ui.options] == (["1", "2", "3"] if count == 3 and not busy else [])
+    assert ui.picked == -1
+    ui.t.choice_count = 0
+    ui.show([ASK], "", (), (), "", None)
+    assert not ui.options and ui.picked == -1
+
+
 def test_pace():
     def took(n):
         p, now, left = Pace(), 0.0, n
@@ -290,7 +306,7 @@ def test_menu(t):
     assert t.take() == "/undo"
     write(t, "@a")
     assert until(lambda: on(t, lambda ui: len(ui.menu)) == 1)
-    on(t, lambda ui: ui.enter())
+    on(t, lambda ui: (ui.updown(1), ui.enter()))
     assert t.take() is None and t.typed() == "@a.sav "
     write(t, "/n")
     assert until(lambda: on(t, lambda ui: len(ui.menu)) == 1)

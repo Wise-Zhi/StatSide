@@ -1,61 +1,43 @@
-import importlib.util
-import os
-import subprocess
-import sys
-import time
-from pathlib import Path
+"""Only SPSS command syntax may start the assistant from a menu."""
+
+import ast
+import runpy
 
 import pytest
 
-SCRIPT = Path(__file__).parents[1] / "spss_menu" / "open_statside.py"
-pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="只用于 Windows")
+from conftest import ROOT
+from statside.install_layout import MENU
+
+FOLDER = ROOT / "spss_menu"
 
 
-@pytest.fixture
-def menu(tmp_path):
-    spec = importlib.util.spec_from_file_location("open_statside", SCRIPT)
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
-    m.find_window = lambda: None
-    return m
-
-
-def wait_for(path, seconds=15):
-    end = time.time() + seconds
-    while time.time() < end:
-        if path.exists() and path.read_text("utf-8", "replace").count("]") >= 2:
-            return path.read_text("utf-8", "replace")
-        time.sleep(0.05)
-    raise AssertionError("start.bat 没有运行")
+def test_menu_matches_registered_syntax():
+    assert {p.name: p.read_bytes().strip() for p in FOLDER.glob("*.sps")} == MENU
+    assert MENU == {"StatSide.sps": b"STATSIDE.", "Editor.sps": b"STATSIDE EDITOR.",
+                    "Terminal.sps": b"STATSIDE TERMINAL."}
 
 
 @pytest.mark.parametrize("folder", ["论文 (终稿) & 数据", "a b"])
-def test_starts_once_without_spss_python_settings(menu, tmp_path, monkeypatch, folder):
+def test_old_menu_binding_only_explains_how_to_rebind(tmp_path, monkeypatch, capsys, folder):
     home = tmp_path / folder
-    (home / "spss_menu").mkdir(parents=True)
-    (home / "start.bat").write_text('@echo off\r\necho [%PYTHONHOME%] [ok]>>"%~dp0ran.txt"\r\n', "utf-8")
+    home.mkdir()
+    script = home / "open_statside.py"
+    script.write_bytes((FOLDER / script.name).read_bytes())
+    tree = ast.parse(script.read_text("utf-8"), feature_version=(3, 8))
+    assert not any(isinstance(n, (ast.Import, ast.ImportFrom)) for n in ast.walk(tree))
+    assert {ast.unparse(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)} == {"print"}
+    monkeypatch.chdir(home)
+    monkeypatch.setenv("STATSIDE_SIDEBAR", "1")
     monkeypatch.setenv("PYTHONHOME", r"C:\SPSS\Python3")
-    marker = tmp_path / "marker"
-    assert menu.main(str(home / "spss_menu"), str(marker)) == "started"
-    assert menu.main(str(home / "spss_menu"), str(marker)) == "starting"
-    assert wait_for(home / "ran.txt").split() == ["[]", "[ok]"]
-    os.utime(marker, (time.time() - 60,) * 2)
-    assert menu.main(str(home / "spss_menu"), str(marker)) == "started"
+    for _ in range(2):
+        runpy.run_path(str(script), run_name="__main__")
+        message = capsys.readouterr().out
+        assert "StatSide.sps" in message and "STATSIDE." in message
+        assert "语法编辑器" in message and "terminal" in message.lower()
+    assert list(home.iterdir()) == [script]
 
 
-def test_brings_running_one_front(menu, tmp_path):
-    calls = []
-    menu.find_window, menu.bring_front = (lambda: 42), calls.append
-    menu.start = lambda bat: pytest.fail("不该再开一个")
-    assert menu.main(str(tmp_path / "spss_menu"), str(tmp_path / "marker")) == "front"
-    assert calls == [42]
-
-
-def test_window_title_matches_app():
-    """A title mismatch causes the menu to open a new window every time."""
-    app = (SCRIPT.parents[1] / "src" / "statside" / "app.py").read_text("utf-8")
-    assert 'create_window("统计侧边栏"' in app and 'TITLE = "统计侧边栏"' in SCRIPT.read_text("utf-8")
-
-
-def test_start_bat_is_next_to_folder():
-    assert (SCRIPT.parents[1] / "start.bat").is_file()
+def test_menu_instructions_only_offer_the_current_commands():
+    text = (FOLDER / "README.md").read_text("utf-8")
+    assert all(name in text for name in MENU)
+    assert all(word not in text.lower() for word in ("open_statside.py", ".spe)", "statside_ask", "statside_api_key", "sidebar"))

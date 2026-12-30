@@ -8,14 +8,26 @@ from types import SimpleNamespace
 
 import pytest
 
+from statside.install_layout import MENU
+
+
+def make_payload(path, program="new", *, menu=MENU, extra=None):
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("statside.exe", program)
+        z.writestr("_internal/test", "library")
+        for file, command in menu.items():
+            z.writestr("menu/" + file, command + b"\r\n")
+        for file, body in (extra or {}).items():
+            z.writestr(file, body)
+
 
 @pytest.mark.parametrize("code", [0, 3])
-def test_installing_never_opens_the_program(tmp_path, monkeypatch, code):
+@pytest.mark.parametrize("from_spss", [False, True])
+def test_installing_never_opens_the_program(tmp_path, monkeypatch, code, from_spss):
     spec = importlib.util.spec_from_file_location("statside_setup", Path(__file__).parents[1] / "packaging/setup.py")
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
-    with zipfile.ZipFile(tmp_path / "app.zip", "w") as z:
-        z.writestr("statside.exe", "x")
+    make_payload(tmp_path / "app.zip", "x")
     ran, links, said = [], [], []
 
     def run(args, **_):
@@ -31,11 +43,17 @@ def test_installing_never_opens_the_program(tmp_path, monkeypatch, code):
     monkeypatch.setattr(m, "folder", lambda name: tmp_path / name)
     monkeypatch.setattr(m, "shortcut", lambda at, exe: links.append(at.parent.name))
     monkeypatch.setattr(m, "ctypes", SimpleNamespace(windll=SimpleNamespace(user32=SimpleNamespace(MessageBoxW=lambda _, text, *__: said.append((text, __[-1])) or 6))))
-    m.install(tmp_path / "statside", False)
+    if from_spss:
+        with pytest.raises(SystemExit) as done:
+            m.install(tmp_path / "statside", False, spss=True)
+        assert done.value.code == code and not said
+    else:
+        m.install(tmp_path / "statside", False)
     assert ran == [["--ready"]] and links == ["Programs"]
-    (text, kind), = said
-    assert "STATSIDE." in text and "1" in text and "2" in text and not kind & 0xF
-    assert ("重开" in text or "restart" in text) == bool(code)
+    if not from_spss:
+        (text, kind), = said
+        assert "STATSIDE." in text and "1" in text and "2" in text and not kind & 0xF
+        assert ("重开" in text or "restart" in text) == bool(code)
 
 
 @pytest.fixture
@@ -43,9 +61,7 @@ def upgrade(tmp_path, monkeypatch):
     spec = importlib.util.spec_from_file_location("statside_setup", Path(__file__).parents[1] / "packaging/setup.py")
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
-    with zipfile.ZipFile(tmp_path / "app.zip", "w") as z:
-        z.writestr("statside.exe", "new")
-        z.writestr("_internal/test", "library")
+    make_payload(tmp_path / "app.zip")
     monkeypatch.setattr(m.sys, "_MEIPASS", str(tmp_path), raising=False)
     monkeypatch.setattr(m, "running", lambda _: None)
     home = tmp_path / "statside"
@@ -95,6 +111,34 @@ def test_bad_payload_stops_before_replacement(upgrade):
     with pytest.raises(OSError):
         m.install(home.parent / "extract", True)
     assert not (home.parent / "extract").exists()
+
+
+@pytest.mark.parametrize("file", [
+    "menu/open_statside.py", "menu/old.sps", "menu/statside.sps", "spss_ext/问AI.spe",
+    "_internal/statside/worker/STATSIDE_ASK.py", "_internal/STATSIDE_ASK.xml",
+    "_internal/statside/static/index.html", "_internal/statside/app.py", "_internal/old.SPE",
+    r"_internal\..\menu\StatSide.sps",
+])
+def test_obsolete_payload_is_rejected_before_replacement(upgrade, file):
+    m, home = upgrade
+    payload = home.parent / "app.zip"
+    make_payload(payload, extra={file: b"STATSIDE ASK."})
+    with pytest.raises(OSError):
+        m.unpack(payload, home, False)
+    assert (home / m.EXE).read_text() == "previous"
+    assert not (home / "menu").exists()
+
+
+@pytest.mark.parametrize("menu", [{}, MENU | {"StatSide.sps": b"STATSIDE ASK."},
+                                 MENU | {"Editor.sps": b"STATSIDE EDITOR.\nEXECUTE."}])
+def test_extract_only_checks_menu_before_writing(upgrade, menu):
+    m, home = upgrade
+    payload = home.parent / "app.zip"
+    make_payload(payload, menu=menu)
+    target = home.with_name("extract")
+    with pytest.raises(OSError):
+        m.unpack(payload, target, True)
+    assert not target.exists()
 
 
 def test_next_upgrade_accepts_only_the_supplied_menu_entries(upgrade):

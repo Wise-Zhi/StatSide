@@ -1,11 +1,13 @@
-"""Test the entry point inside SPSS. Use SPSS dialogs and the Viewer for questions and answers without a sidebar."""
+"""Legacy session checks and the supported SPSS extension protocol."""
 
 import ast
-import importlib.util
 import json
+import os
+import runpy
 import subprocess
 import sys
 import xml.dom.minidom
+from types import SimpleNamespace
 
 import pytest
 
@@ -13,11 +15,11 @@ from conftest import ROOT, make_sample
 from statside import ai, lang
 from statside.data import DataError
 from statside.inside import Inside
+from statside.worker import STATSIDE
 
 SAV = make_sample.HERE / "焦虑问卷_模拟.sav"
 ASK = {"file": str(SAV), "question": "男生和女生的焦虑有差别吗", "confirm": False, "reversed": None}
 OUT = ROOT / "tests/spss27/sav_ttest.xml"
-ANSWER = json.dumps({"reply": "比较两组。", "steps": [{"method": "ttest", "group": "gender", "targets": ["S1"]}]})
 
 
 @pytest.fixture
@@ -31,7 +33,8 @@ def test_first_time_shows_the_setup_and_runs_nothing(me):
     out = me.ask(ASK)
     text = "\n".join(out["parts"][0]["text"])
     assert "syntax" not in out and out["parts"][0]["title"] == "先核对一下"
-    assert "反向题：Q3（焦虑：我觉得心里平静）、Q7" in text and "999 当作没有回答" in text
+    assert "反向题：Q3（焦虑：我觉得心里平静）、Q7" in text
+    assert "999" in text and "未应用" in text and "999 当作没有回答" not in text
 
 
 def test_confirm_once_then_remembered(me):
@@ -96,6 +99,28 @@ def test_failed_request_drops_inside_plan(me, monkeypatch):
         me.read({"file": str(OUT)})
 
 
+@pytest.mark.parametrize("tag", ["only_q3", "en_ttest"])
+def test_dialog_rejects_same_size_tables_with_other_scoring_or_labels(me, tag):
+    me.ask(ASK | {"confirm": True})
+    with pytest.raises(DataError):
+        me.read({"file": str(ROOT / f"tests/oms_scope/{tag}.xml")})
+    assert me.plan is None and me.s.analysis_hold
+    with pytest.raises(DataError):
+        me.read({"file": str(OUT)})
+
+
+def test_dialog_never_reuses_an_old_or_modified_plan(me):
+    me.ask(ASK | {"confirm": True})
+    me.plan["syntax"] += "\n* Changed.\n"
+    with pytest.raises(DataError):
+        me.read({"file": str(OUT)})
+    me.ask(ASK)
+    out = me.read({"file": str(OUT)})
+    assert "有效 323/326" in str(out)
+    with pytest.raises(DataError):
+        me.read({"file": str(OUT)})
+
+
 @pytest.mark.parametrize("field, value", [
     ("STATSIDE_API_URL", ""), ("STATSIDE_MODEL", ""), ("STATSIDE_API_URL", "https://localhost/v1"),
 ])
@@ -121,58 +146,51 @@ def test_reopening_the_same_input_cannot_drop_a_pending_filter(me):
 
 
 @pytest.mark.parametrize("configured", [False, True])
-def test_talks_line_by_line_like_spss_does(tmp_path, configured):
-    env = {"STATSIDE_HOME": str(tmp_path), "STATSIDE_LANG": "zh", "SYSTEMROOT": "C:\\Windows", "PATH": "",
-           "PYTHONPATH": str(ROOT / "src"), "TEMP": str(tmp_path), "TMP": str(tmp_path), "USERPROFILE": str(tmp_path)}
-    args = ["-m", "statside.inside"]
+def test_extension_never_opens_a_question_or_result_pipe(tmp_path, monkeypatch, configured):
+    # A former dialog binding cannot authorize analysis, even with credentials and a saved result.
+    env = {"PYTHONHOME": "spss", "PYTHONPATH": "spss", "STATSIDE_SIDEBAR": "1"}
     if configured:
         env["STATSIDE_API_KEY"] = "test-key"
-        args = ["-c", f"from statside import ai, inside; ai._post = lambda *_: {ANSWER!r}; inside.main()"]
-    with subprocess.Popen([sys.executable, "-s", "-B", "-X", "utf8", *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          text=True, encoding="utf-8", env=env) as p:
-        def say(d):
-            p.stdin.write(json.dumps(d) + "\n")
-            p.stdin.flush()
-            return json.loads(p.stdout.readline())
-
-        reply = say(ASK | {"op": "ask", "confirm": True})
-        result = say({"op": "read", "file": str(OUT)})
-        if configured:
-            assert "T-TEST" in reply["syntax"] and result["parts"][0]["title"].startswith("答：")
-        else:
-            assert "syntax" not in reply and "STATSIDE_API_KEY" in str(reply)
-            assert result["parts"][0]["title"] == "没有完成"
-        assert say({"op": "read", "file": str(tmp_path / "没有.xml")})["parts"][0]["title"] == "没有完成"
-        p.stdin.close()
-        assert p.wait(20) == 0
+    calls = []
+    exe = tmp_path / "statside.exe"
+    exe.touch()
+    monkeypatch.setattr(STATSIDE, "EXE", str(exe))
+    monkeypatch.setattr(STATSIDE, "os", SimpleNamespace(path=os.path, environ=env))
+    monkeypatch.setattr(STATSIDE, "subprocess", SimpleNamespace(
+        DEVNULL=subprocess.DEVNULL, Popen=lambda args, **kw: calls.append((args, kw))))
+    STATSIDE.Run({"STATSIDE": [{"": []}], "ask": ASK | {"confirm": True}, "read": {"file": str(OUT)}})
+    (args, options), = calls
+    assert args == [str(exe), "--choose"]
+    assert all(options[stream] == subprocess.DEVNULL for stream in ("stdin", "stdout", "stderr"))
+    assert not {"PYTHONPATH", "PYTHONHOME"}.intersection(options["env"])
+    assert not list(tmp_path.glob("*.sps")) and not list(tmp_path.glob("*.xml"))
 
 
-def _build():
-    spec = importlib.util.spec_from_file_location("build", ROOT / "spss_ext/build.py")
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
-    return m
-
-
-def test_command_and_dialog_agree():
-    b = _build()
-    dom = xml.dom.minidom.parseString(b.dialog().encode())
-    names = {p.getAttribute("Name") for p in xml.dom.minidom.parse(str(ROOT / "spss_ext/STATSIDE_ASK.xml")).getElementsByTagName("Parameter")}
-    made = {p.getAttribute("syntax").split("=")[0] for p in dom.getElementsByTagName("Property") if "=" in p.getAttribute("syntax")}
-    assert made == names
-    assert b.properties().isascii()
+def test_command_and_menu_agree():
+    path = ROOT / "src/statside/worker/STATSIDE.xml"
+    command = xml.dom.minidom.parse(str(path)).documentElement
+    assert command.getAttribute("Name") == "STATSIDE"
+    sub, = command.getElementsByTagName("Subcommand")
+    assert sub.getAttribute("Name") == "" and sub.getAttribute("Occurrence") == "Optional"
+    tokens = [(p.getAttribute("Name"), p.getAttribute("ParameterType"))
+              for p in sub.getElementsByTagName("Parameter")]
+    assert sorted(tokens) == [("EDITOR", "LeadingToken"), ("TERMINAL", "LeadingToken")]
+    assert {(p.read_text("ascii").strip()) for p in (ROOT / "spss_menu").glob("*.sps")} == {
+        "STATSIDE.", *(f"STATSIDE {name}." for name, _ in tokens)}
 
 
 def test_spss_side_runs_on_old_python():
-    ast.parse((ROOT / "spss_ext/STATSIDE_ASK.py").read_text(encoding="utf-8"), feature_version=(3, 4))
+    ast.parse((ROOT / "src/statside/worker/STATSIDE.py").read_text(encoding="utf-8"), feature_version=(3, 4))
 
 
-def test_package_has_what_spss_needs(tmp_path):
-    import io
-    import zipfile
-    z = zipfile.ZipFile(_build().package(tmp_path / "a.spe"))
-    raw = z.read("META-INF/MANIFEST.MF")
-    assert all(len(x) <= 72 for x in raw.split(b"\r\n"))
-    info = dict(x.split(": ", 1) for x in raw.decode("utf-8").replace("\r\n ", "").strip().split("\r\n"))
-    assert {info["Dialog-Specs"], info["Command-Specs"], info["Code-Files"]} <= set(z.namelist())
-    assert "STATSIDE_ASK.xml" in zipfile.ZipFile(io.BytesIO(z.read(info["Dialog-Specs"]))).namelist()
+@pytest.mark.parametrize("stage", [False, True])
+def test_retired_dialog_builder_cannot_create_an_installer(tmp_path, monkeypatch, stage):
+    script = tmp_path / "build.py"
+    script.write_bytes((ROOT / "spss_ext/build.py").read_bytes())
+    tree = ast.parse(script.read_text("utf-8"))
+    assert not any(isinstance(n, (ast.Import, ast.ImportFrom)) for n in ast.walk(tree))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", [str(script)] + ([str(tmp_path / "stage")] if stage else []))
+    with pytest.raises(SystemExit, match=r"STATSIDE\."):
+        runpy.run_path(str(script), run_name="__main__")
+    assert list(tmp_path.iterdir()) == [script]

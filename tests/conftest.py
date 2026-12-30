@@ -1,6 +1,7 @@
 import os
 import sys
 import tempfile
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -26,7 +27,12 @@ def opened(ext):
     p = s.open(f"问卷{ext}", (make_sample.HERE / f"焦虑问卷_模拟{ext}").read_bytes())
     if ext == ".xlsx":
         p["scales"][0]["name"], p["scales"][1]["name"] = "焦虑", "社会支持"
-    setup = {"scales": p["scales"], "missing": [{"variable": m["variable"], "value": m["value"]} for m in p["missing_codes"]]}
+    # The simulated questionnaire has an explicit key in sample/make_sample.py.
+    scales = deepcopy(p["scales"])
+    for scale, high in zip(scales, (5, 7), strict=True):
+        scale.update(min=1, max=high)
+    age = next(v["name"] for v in p["variables"] if "年龄" in v["label"])
+    setup = {"scales": scales, "missing": [{"variable": age, "value": 999}]}
     return s, p, setup
 
 
@@ -67,7 +73,7 @@ def scripted_model(monkeypatch):
         if len(messages) >= 5 and question.startswith(("这个计划不成立", "This plan does not work")):
             question = messages[-3]["content"]
         setup = setup() if callable(setup) else setup
-        setup = setup or {"scales": session.profile["scales"], "missing": session.profile["missing_codes"]}
+        setup = setup or {"scales": session.profile["scales"], "missing": []}
         return json.dumps(replay_plan(question, session.profile, setup), ensure_ascii=False)
 
     def attach(session, setup=None):

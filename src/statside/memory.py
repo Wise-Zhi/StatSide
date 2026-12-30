@@ -13,6 +13,7 @@ import threading
 import time
 from pathlib import Path
 
+from . import plan
 from .clean import TITLES
 from .data import Dataset
 
@@ -22,22 +23,31 @@ TOLERATE = 0.05  # If the fraction of out-of-range values exceeds this threshold
 
 
 def fingerprint(ds: Dataset) -> str:
-    text = json.dumps(sorted([v.name, v.label.strip(), v.kind] for v in ds.variables), ensure_ascii=False)
+    text = json.dumps(sorted([v.name, v.label.strip(), v.kind, sorted(v.value_labels.items()),
+                              sorted(v.missing_ranges)] for v in ds.variables), ensure_ascii=False)
     return hashlib.sha256(text.encode()).hexdigest()
 
 
 def _fits(ds: Dataset, setup: dict) -> bool:
+    # Validate stored structure just like an incoming typed key. Do not run
+    # old exclusions or require a still-unresolved reverse key for other fields.
+    key = {"scales": setup["scales"], "missing": setup["missing"]}
+    plan._tool_fields(ds, key, [])
+    ctx = plan.Context(ds, key)
     for s in setup["scales"]:
-        if not s["items"] or not set(s["reverse"]) <= set(s["items"]) or not s["min"] < s["max"]:
+        # A v2 entry is a complete key, unlike a tool proposal with optional fields.
+        if ("score" not in s or "reverse" not in s or not isinstance(s["name"], str)
+                or not s["name"].strip() or not s["name"].isprintable()):
             return False
+        if s["min"] is None and s["max"] is None:
+            continue
         total = bad = 0
         for n in s["items"]:
-            v = ds.valid(n)
-            v = v[~v.isin([m["value"] for m in setup["missing"] if m["variable"] == n])]
+            v = ctx.valid(n)
             total, bad = total + len(v), bad + int(((v < s["min"]) | (v > s["max"])).sum())
         if bad > TOLERATE * total:
             return False
-    return all(ds.has(m["variable"]) for m in setup["missing"]) and all(c["id"] in TITLES for c in setup["clean"])
+    return all(c["id"] in TITLES for c in setup["clean"])
 
 
 class Memory:
@@ -69,7 +79,11 @@ class Memory:
         if not self.path:
             return False
         pick = lambda rows, *keys: [{k: r.get(k) for k in keys} for r in rows or []]
-        entry = {"at": time.time(), "scales": pick(setup.get("scales"), "id", "name", "items", "reverse", "min", "max", "score"),
+        scales = pick(setup.get("scales"), "id", "name", "items", "reverse", "min", "max", "score", "range_from_labels")
+        for scale in scales:
+            if scale["score"] is None:
+                scale["score"] = "sum"
+        entry = {"version": 2, "at": time.time(), "scales": scales,
                  "missing": pick(setup.get("missing"), "variable", "value"), "clean": pick(setup.get("clean"), "id", "value"),
                  "shown": pick(shown, "variable", "value")}
         with self.lock:
@@ -82,14 +96,16 @@ class Memory:
         """codes lists missing-value codes detected in the current data. Return settings ready to populate the page."""
         e = self._read().get(fingerprint(ds)) if self.path else None
         try:
-            if not _fits(ds, e):
+            # Earlier releases stored observed extrema as if they were a scoring key.
+            if e.get("version") != 2 or not _fits(ds, e):
                 return None
             same = lambda m: (m["variable"], float(m["value"]))
             shown, now = {same(m) for m in e["shown"]}, [{"variable": m["variable"], "value": m["value"]} for m in codes]
-            # Keep previously selected codes still present and select newly detected codes by default.
+            # Similar questionnaires need not share missing codes or case exclusions.
             old = [m for m in e["missing"] if ds.has(m["variable"]) and (ds.valid(m["variable"]) == m["value"]).any()]
             fresh = [m for m in now if same(m) not in shown and same(m) not in {same(x) for x in old}]
-            return {"scales": e["scales"], "missing": old + fresh, "clean": e["clean"], "at": e["at"]}
+            return {"scales": e["scales"], "missing": [], "clean": [], "at": e["at"],
+                    "missing_suggestions": old + fresh, "clean_suggestions": e["clean"]}
         except (KeyError, TypeError, ValueError, AttributeError):
             return None
 

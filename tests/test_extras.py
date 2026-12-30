@@ -12,7 +12,7 @@ from statside import agent, desk, free, package, plan, process, report, word
 from statside.data import DataError
 from test_agent import me  # noqa: F401
 from test_desk import ask, my_files  # noqa: F401
-from test_free import FACTOR, OK, go, live, spss_says, step  # noqa: F401
+from test_free import FACTOR, OK, go, live, propose_factor, spss_says, step  # noqa: F401
 
 
 @pytest.fixture(autouse=True)
@@ -25,7 +25,7 @@ def no_process(tmp_path, monkeypatch):
 def test_code_is_boxed_and_can_be_copied_as_it_is():
     text = ["看这个", *(desk.CODE + x for x in "REGRESSION\n  /DEPENDENT S1_score\n  /METHOD=ENTER 'it''s'.".split("\n")), "完了"]
     out = desk.paint(text, 60)
-    assert out[:4] == ["  看这个", "", "  SPSS 语法", ""] and out[-2:] == ["", "  完了"]  # Separate commands with blank lines so SPSS applies syntax highlighting.
+    assert out[:4] == ["  看这个", "", "    └─ SPSS 语法", ""] and out[-2:] == ["", "  完了"]  # Separate commands with blank lines so SPSS applies syntax highlighting.
     assert free.check("\n".join(out[4:-2])).split() == "REGRESSION /DEPENDENT S1_score /METHOD=ENTER 'it''s'.".split()
     long = desk.paint([desk.CODE + "FACTOR /VARIABLES " + " ".join(f"Q{i}" for i in range(40)) + "."], 50)
     assert max(sum(map(desk._width, x)) for x in long) <= 50 and free.check("\n".join(long[2:])).count("Q") == 40
@@ -65,18 +65,25 @@ def test_half_written_code_is_not_shown():
 def test_ai_written_syntax_is_shown_and_full_syntax_on_request(me):  # noqa: F811
     d, f, _ = me
     d.bridge = spss_says(f)
-    d.brain.script = [lambda box: "好了。" if box.call("analyse", {"question": "因子", "steps": [step()]}) else ""]
-    out = ask(d, f, "帮我做因子分析")
-    assert "SPSS 语法" in out and "/EXTRACTION PC." in out and "DATASET COPY" not in out
-    out = ask(d, f, "看语法")
-    assert "COMPUTE Q3_R" in out and "DATASET ACTIVATE 数据集1." in out
+    preview, response = did(d, f)
+    assert "SPSS 语法" in preview and "DATASET COPY" in preview and "/EXTRACTION PC." in preview
+    # The result shows the model's block. Review and "show syntax" include the wrapper.
+    assert "SPSS 语法" in response and "/EXTRACTION PC." in response and "DATASET COPY" not in response
+    ask(d, f, "看语法")
+    out = "\n".join(d.log[-1][1])
+    assert "COMPUTE Q3_R" in out and "DATASET ACTIVATE 数据集1." in out and f.hidden == [True, False]
 
 
 # ---------- Ask before creating extra files ----------
 
 def did(d, f):
-    d.brain.script = [lambda box: "好了。" if box.call("analyse", {"question": "因子", "steps": [step()]}) else ""]
-    ask(d, f, "帮我做因子分析")
+    d.brain.script = [propose_factor, lambda _: "好了。"]
+    preview = ask(d, f, "帮我做因子分析")
+    assert "静默试跑" in preview and not f.hidden and not d.s.done
+    before = len(d.log)
+    ask(d, f, "同意")
+    assert f.hidden == [True, False] and len(d.s.done) == 1
+    return preview, "\n".join(line for _, lines in d.log[before:] for line in desk.paint(lines, d.cols))
 
 
 def words(f):
@@ -112,12 +119,17 @@ def test_second_report_asks_update_or_new(me):  # noqa: F811
 
 
 @pytest.mark.parametrize("pick,has", [("1", False), ("2", True)])
-def test_package_holds_a_report_only_if_wanted(me, pick, has):  # noqa: F811
+def test_package_holds_a_report_only_if_wanted(me, pick, has, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(desk.connect, "house", lambda *_: None)
     d, f, folder = me
     d.bridge = spss_says(f)
     did(d, f)
     ask(d, f, "做个复现包")
-    ask(d, f, pick)
+    preview = ask(d, f, pick)
+    assert "静默重跑" in preview and "FACTOR" in preview and not list(folder.glob("*.zip"))
+    assert f.hidden == [True, False]
+    ask(d, f, "同意")
+    assert f.hidden == [True, False, True]
     with zipfile.ZipFile(next(folder.glob("*.zip"))) as z:
         assert ("report.docx" in z.namelist()) is has and ("report.docx" in z.read("README.txt").decode("utf-8-sig")) is has
 
@@ -179,8 +191,11 @@ def test_keeps_the_look_of_a_document_made_in_word(tmp_path):
 def test_ai_edits_the_report_and_it_can_go_back(me):  # noqa: F811
     d, f, folder = me
     d.bridge = spss_says(f)
+    ask(d, f, "对")
     did(d, f)
-    ask(d, f, "写报告")
+    d.write()
+    d.draw()
+    before = d.mine().read_bytes()
 
     def script(box):
         got = box.call("read_word", {})[0]["paragraphs"]
@@ -189,8 +204,10 @@ def test_ai_edits_the_report_and_it_can_go_back(me):  # noqa: F811
         return "标题改了。"
     d.brain.script = [script]
     out = ask(d, f, "把标题改成大学生焦虑研究")
-    assert "改好了" in out and "改成：大学生焦虑研究" in out and words(d.mine())[0] == "大学生焦虑研究"
-    assert "改回去了" in ask(d, f, "改回去") and words(d.mine())[0] != "大学生焦虑研究"
+    assert "大学生焦虑研究" in out and d.asked and d.mine().read_bytes() == before
+    assert "标题改了。" not in out
+    assert "改好了" in ask(d, f, "1") and words(d.mine())[0] == "大学生焦虑研究"
+    assert "改回去了" in ask(d, f, "/undo word") and d.mine().read_bytes() == before
 
 
 def test_someone_elses_word_file_only_when_named(me):  # noqa: F811
@@ -198,11 +215,19 @@ def test_someone_elses_word_file_only_when_named(me):  # noqa: F811
     (folder / "我的论文.docx").write_bytes(report.build({"title": "论文", "rows": 1}))
 
     def script(box):
-        assert box.call("read_word", {"name": "我的论文.docx"})[1]
+        response, bad = box.call("read_word", {"name": "我的论文.docx"})
+        assert not bad and "waiting" in response and "paragraphs" not in response
         return "要改哪一份？"
-    d.brain.script = [script, lambda box: "好。" if not box.call("read_word", {"name": "我的论文.docx"})[1] else "不行"]
+    def authorized(box):
+        data, bad = box.call("read_word", {"name": "我的论文.docx"})
+        assert not bad and data["paragraphs"][0]["text"] == "论文"
+        return "好。"
+    d.brain.script = [script, script, authorized]
     ask(d, f, "帮我改一下标题")
-    assert "● AI  好。" in ask(d, f, "改 @我的论文.docx 的标题")
+    assert d.pending
+    ask(d, f, "改 @我的论文.docx 的标题")
+    assert d.pending and not d.chat["read"]
+    assert "● AI  好。" in ask(d, f, "1") and not d._read_access
 
 
 # ---------- PROCESS ----------
@@ -268,13 +293,15 @@ def test_downloads_after_yes_and_goes_on_with_the_question(me, site):  # noqa: F
 
     def after(box):
         got, bad = box.call("analyse", {"question": "中介", "steps": [MED]})
-        assert not bad, got
-        return "做好了。"
-    d.brain.script = [lambda box: str(box.call("get_process", {}))[:0], after]
+        assert not bad and "waiting" in got, got
+        return ""
+    d.brain.script = [lambda box: str(box.call("get_process", {}))[:0], after, lambda _: "做好了。"]
     ask(d, f, "社会支持是不是中介，要 bootstrap")
     out = ask(d, f, "1")
     assert site.seen == [process.PAGE, "https://www.afhayes.com/public/processv51.zip"]
-    assert process.ready().read_bytes() == SPS and "PROCESS 5.1 装好了" in out and "做好了" in out
+    assert process.ready().read_bytes() == SPS and "PROCESS 5.1 装好了" in out
+    assert "INSERT FILE" in "\n".join(d.log[-1][1]) and "/boot=5000" in out and not f.hidden, out
+    assert "做好了" in ask(d, f, "同意") and f.hidden == [True, False]
     assert "社会支持是不是中介" in d.brain.heard[-1][1] and "已经装好了" in ask(d, f, "安装 PROCESS")
 
 

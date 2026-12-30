@@ -8,13 +8,11 @@ dependencies = [
     "pyreadstat>=1.2.8",
     "openpyxl>=3.1",
     "deepseek-harness-sdk==0.3.0rc2",
+    "scipy==1.17.1",
 ]
 
 [project.scripts]
 statside = "statside.desk:main"
-
-[project.optional-dependencies]
-sidebar = ["pywebview>=5.3"]
 
 [dependency-groups]
 dev = [
@@ -25,6 +23,28 @@ dev = [
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.build]
+exclude = [
+    "/src/statside/app.py",
+    "/src/statside/static",
+    "/spss_ext",
+    "/spss_menu/open_statside.py",
+    "**/__pycache__",
+    "*.pyc",
+]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src/statside",
+    "/spss_menu/*.sps",
+    "/pyproject.toml",
+    "/uv.lock",
+    "/start.bat",
+    "/install.ps1",
+    "/build_exe.py",
+    "/packaging/setup.py",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/statside"]

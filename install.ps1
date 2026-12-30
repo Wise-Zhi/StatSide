@@ -72,7 +72,7 @@ try {
         } else {
             throw "Setup exited with code $code. Close the assistant and retry."
         }
-        Write-StatSideMessage '在 SPSS 语法窗口里运行 STATSIDE.' 'Run STATSIDE. in an SPSS syntax window.'
+        Write-StatSideMessage '在 SPSS 语法窗口里运行 STATSIDE. 输入 1 留在语法编辑器，或输入 2 打开终端，按回车确认。' 'Run STATSIDE. in an SPSS syntax window. Enter 1 for the Syntax Editor or 2 for the terminal and press Enter.'
     }
 } catch {
     $status = 1

@@ -1,5 +1,20 @@
 # Case-count fixtures
 
+## Checks for the full dataset
+
+These four SPSS 27 outputs distinguish changes that leave the sample size unchanged. They were captured in a separate Windows profile. Only local path prefixes, XML byte order marks and line endings were removed or normalized. All numerical attributes were compared with the originals.
+
+| File | Data | Commands |
+| --- | --- | --- |
+| `en_ttest.xml` | [English practice data](../../src/statside/sample/en/practice_data.sav) | Score anxiety with Q3 and Q7 reversed, then run the independent-samples test grouped by gender codes 1 and 2. |
+| `en_auto.xml` | Same English practice data | Frequencies for gender and grade, descriptives for age and both scales, reliability for each scale, their correlation, gender t tests and one-way ANOVAs by grade. |
+| `only_q3.xml` | [Chinese practice data](../../src/statside/sample/zh/练习数据.sav) | The same independent test with only Q3 reversed. This is an intentional scoring change for a regression test. |
+| `dirty_descriptives.xml` | Altered survey from [test_server.py](../test_server.py) | Set age 999 as missing. Run gender frequencies and descriptives for age and the anxiety total after the usual reversals. |
+
+The first two files use English output labels and the others use Simplified Chinese. A value label must still match the code and data actually used for analysis, regardless of the display language.
+
+## Original fixtures
+
 These XML outputs were produced with IBM SPSS Statistics 27.0.0.0 on Windows using the bundled Python 3.8.2 backend and Simplified Chinese output. Local paths were replaced with relative filenames and line endings normalized. All numeric cells were preserved. The files use only simulated surveys.
 
 ## Correlations

@@ -28,7 +28,38 @@ In v0.2.1, some bivariate correlations support a preview of filters, groups or c
 
 For follow-ups, include the measures and group names again. A short reply such as “And the women?” can trigger a clarification. A request to use the whole sample does not cancel a control variable. To drop a prior adjustment, explicitly request an unadjusted correlation and name both measures. Use `/new` for an unrelated question. If SPSS or its Python connection stops responding, check the Viewer for partial tables and repeat the complete request before citing any result.
 
-Scope confirmation is limited to some clearly specified bivariate correlations. A split produces one analysis per group. Explicitly combined groups produce a single subset analysis. Row ranges depend on the active order. Partial Pearson uses complete cases. Labelled categorical controls use temporary indicators with the displayed reference levels. Confirm only if this coding suits the analysis. New sessions require fresh confirmation. Other filters, cleaning combined with these selections and ambiguous requests may require a separate data copy.
+In v0.2.1, scope confirmation covers some clearly specified bivariate correlations. A split produces one analysis per group. Explicitly combined groups produce a single subset analysis. Row ranges depend on the active order. Partial Pearson uses complete cases. Labelled categorical controls use temporary indicators with the displayed reference levels. Confirm only if this coding suits the analysis. New sessions require fresh confirmation. Other filters, cleaning combined with these selections and ambiguous requests may require a separate data copy.
+
+## Check each group
+
+**Unreleased source changes.** Use the Chinese practice survey and confirm reverse scoring for Q3 and Q7. Ask “For each grade, run an independent samples t-test comparing anxiety by gender.” Four years should appear before you confirm. Grade determines the four subsets. Gender determines the two groups within each comparison.
+
+| Practice survey | First year | Second year | Third year | Fourth year |
+| --- | ---: | ---: | ---: | ---: |
+| Selected cases | 90 | 101 | 77 | 58 |
+| Valid anxiety totals | 90 | 99 | 77 | 57 |
+
+Q5 is missing for three respondents. A model that uses age may lose more cases. Look for separate temporary selections in `show the syntax`. Check the number of analyses, predictors, outcomes, sample sizes and direction in `/check` and `/paper`. Open the Word appendix to compare commands. Use `/new` before another question if you want separate files.
+
+The branch checks supported selections for independent and paired t tests, one-way ANOVA, linear regression, chi-square, descriptive statistics, Cronbach’s alpha and correlations. Support varies by method. A four-category regression predictor requires a coding decision. Different score ranges can make a paired comparison misleading. An unsupported request should stop for clarification. Custom syntax still requires manual review. Read every preview and compare against the Viewer.
+
+### Choose a regression reference group
+
+**Development branch only.** In the practice survey, ask whether social support predicts anxiety after controlling for gender, age and year of study. Check all three controls before typing `confirm scope`. If the model agrees with the variable roles, StatSide pauses and shows the four year labels. No regression has run yet.
+
+To compare each later year with the first, type `reference group 大一` when that exact label is listed. This **runs the regression once**. Type `cancel` to stop. The model cannot choose the group. The command applies only to the pending question and the verified data. Repeat the question after changing data or scoring.
+
+This workflow supports one categorical control with three or more verified levels. SPSS uses temporary indicator variables. The four years produce three coefficients. For a different reference, start a new chat and repeat the analysis. Check the labels, valid sample size and signs of the comparisons in `/check` and the Viewer.
+
+### Follow a result from the screen to Word
+
+Look for the same `SS-` reference in the reply, `/check`, `/paper`, `show the syntax` and the Word report. Use the reference to find the question and source tables for that result. The syntax view gives the commands submitted for the most recent analysis. A combined Word appendix is a script for rerunning several analyses together, with the sources listed by step.
+
+For the practice survey, the female-minus-male Welch comparison selects all 326 rows. Three are missing an anxiety item, leaving 323 scores. The Viewer may show male minus female. For the requested order, negate the mean difference, *t* and signed *d*, and reverse and negate the confidence limits. The degrees of freedom and two-sided *p* stay the same. For a female-only correlation, check both the label **Pearson** and the 175 complete pairs.
+
+The practice file contains four age codes of 999. After confirmation a regression may set `MISSING VALUES age (999).` in the active SPSS session. Starting a new chat does not undo that SPSS setting. StatSide checks the next snapshot against the declarations from completed analyses. Reopen the data and review the settings if you change the missing-value definition yourself. Keep an untouched copy of the source file.
+
+Built-in procedures use a model proposal followed by local checks. A custom command has its own review. Approval covers the displayed silent trial and, if it succeeds, a Viewer run. Revised commands and any replay of custom syntax for a replication package require new consent. Check custom output manually.
 
 ## What to do
 
@@ -68,7 +99,38 @@ v0.2.1 的部分二变量相关分析可预览筛选条件、分组或控制变�
 
 追问时请写明变量和组别。只说“那女生呢”时，程序可能要求补充。“改用全样本”不会取消之前要求的控制变量。要取消控制，请明确说“计算焦虑与社会支持的普通相关”。新任务可用 `/new`。如果 SPSS 或它的 Python 连接中断，查看器可能只留下部分表格，请重新提出完整问题并核对后再引用。
 
-范围确认仅适用于部分能明确识别的二变量相关问题。分组计算与合在一起计算会产生不同的分析。前后若干份按当前数据顺序取样。偏相关采用完整个案。带值标签的分类控制变量会按预览中的参照组做临时虚拟变量编码。若研究设计要求把年级当作连续变量，请勿确认分类编码。其他复杂限制、同时做答卷剔除的请求或含糊的问法，建议先另存并核实数据副本。
+v0.2.1 的范围确认仅适用于部分能明确识别的二变量相关问题。分组计算与合在一起计算会产生不同的分析。前后若干份按当前数据顺序取样。偏相关采用完整个案。带值标签的分类控制变量会按预览中的参照组做临时虚拟变量编码。若研究设计要求把年级当作连续变量，请勿确认分类编码。其他复杂限制、同时做答卷剔除的请求或含糊的问法，建议先另存并核实数据副本。
+
+## 逐组核对
+
+**以下改动尚未发布。** 打开中文模拟问卷，确认 Q3、Q7 反向计分。输入「按年级分别比较男女焦虑总分，做独立样本 t 检验」。年级决定分几次分析，性别决定每次比较哪两组。看到四个年级且范围准确，再输入 `确认范围`。
+
+| 模拟问卷 | 大一 | 大二 | 大三 | 大四 |
+| --- | ---: | ---: | ---: | ---: |
+| 选入人数 | 90 | 101 | 77 | 58 |
+| 有效焦虑总分人数 | 90 | 99 | 77 | 57 |
+
+有 3 人漏答 Q5。若回归还用到年龄，有效人数可能更少。输入「看语法」应看到逐组的临时筛选。对照 `/check`、`/paper` 和原始输出，核实分析次数、因变量、预测变量、人数和方向。导出 Word 后检查附录命令。每题需要单独报告时，先用 `/new` 开新对话。
+
+本分支核对八类固定分析中可识别的范围，包括独立样本和配对样本 t 检验、单因素方差分析、线性回归、卡方检验、描述统计、Cronbach’s α 信度分析和相关分析。各方法可用的筛选条件有所不同。四分类变量进入线性回归前需要确认编码。不同计分范围的量表直接比较总分容易误导。遇到无法核实的要求，应先澄清再运行。自定义语法仍须手动复核。
+
+### 选择回归的参照组
+
+**仅开发分支支持。** 用练习问卷提问「做多元线性回归，控制性别、年龄和年级后，社会支持能否预测焦虑？」核对三个控制变量后输入 `确认范围`。在线模型核对变量角色后，StatSide 会列出四个年级，等待你选择。此时还没有运行回归。
+
+如需把其他三个年级分别与大一比较，在选项中核对组名，再输入 `参照组 大一`。**这一步会立即运行一次回归**。输入 `取消` 可以放弃。模型无权替你选组。选项只对当前问题和已核实的数据有效。更改数据或计分设置后，请重新提问。
+
+这条流程支持一个有三类及以上且能够核实组别的分类控制变量。SPSS 用临时指示变量编码，四个年级得到三个组间比较系数。需要更换参照组时，新建对话并重复上述步骤。请在 `/check` 和查看器中核对组名、有效样本量和比较方向。
+
+### 从屏幕查到 Word
+
+用同一个 `SS-` 记录号对照首屏、`/check`、`/paper`、「看语法」和 Word 里的问题与原表。「看语法」显示最近一次分析实际提交的命令。合并报告的附录按步骤列出来源，提供多项分析一起重跑的脚本。
+
+用练习问卷做“女生减男生”的 Welch 检验。326 人都在选入范围内，3 人因焦虑题目缺失未进入检验，有效人数是 323。若查看器显示“男减女”，换成报告方向时，均值差、*t* 和带符号的 *d* 反号，区间上下限交换后反号。自由度和双侧 *p* 不变。只看女生的相关分析要核对 **Pearson** 和 175 个有效配对。
+
+模拟问卷有 4 人的年龄记为 999。确认计分后，回归等用到年龄的分析可能在当前 SPSS 数据集中执行 `MISSING VALUES age (999).`。开新对话不会撤销这一设置。StatSide 会按已完成分析实际写入的定义核对下一次快照。若自行修改了缺失值定义，请重新读取数据并核实设置。请保留原始文件的副本。
+
+内置分析由模型提议，程序核对后执行。自拟语法需单独审阅。一次授权包括界面所示的一次静默试跑，成功后再运行一次并在查看器显示结果。语法改动或为复现包重跑自拟语法时需要重新确认。自拟语法的结果请手动对照原表。
 
 ## Reproduction
 

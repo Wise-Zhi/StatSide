@@ -10,7 +10,7 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import __version__, free, plan, process, results, spss
+from . import __version__, free, plan, process, report, results, sample_audit, spss
 from .data import DataError
 from .lang import L
 
@@ -45,9 +45,13 @@ def personal(s) -> list[str]:
 def _tables(use: list[dict]) -> str:
     out = []
     for r in use:
-        out += [f"# {r['question']}", ""]
+        out += [f"# {r.get('request') or r['question']}", r["record_ref"], ""]
         for t, x in zip(r["titles"], r["result"]["steps"]):
             out += [f"## {t}", *x["lines"], *([] if x["lines"] else [x["verdict"]])]
+            if sources := x.get("sources"):
+                out.append(L("原表  ", "Source tables  ") + " · ".join(sources))
+            if facts := sample_audit.summary(x):
+                out.append(facts)
             for g in x.get("tables") or [x["table"]] if x.get("tables") or x.get("table") else []:
                 out += ["", g["title"], *("\t".join(str(c) for c in row) for row in (g["head"], *g["rows"])), *([g["note"]] if g.get("note") else [])]
             out += ["", *x.get("texts", []), ""]
@@ -58,12 +62,21 @@ def _readme(title: str, s, use: list[dict], said: list[str], model: str, word: b
     v = spss.version(spss.home()) if spss.home() else ()
     mine = [t for r in use for t, x in zip(r["titles"], r["result"]["steps"]) if x.get("free")]
     kept = use[-1]["sample"]
+    total = len(s.ds.frame)
+    if kept:
+        sample = L(f"共 {total} 份，按语法中的标准剔除 {kept['removed']} 份，保留 {kept['kept']} 份。",
+                   f"The rules in the syntax excluded {kept['removed']} of {total} cases and retained {kept['kept']}.")
+    else:
+        items = [item for r in use for item in r["result"]["steps"]]
+        scoped = any(item.get("sample_audit", {}).get("scope") for item in items)
+        sample = report.sample_overview(total, items, scoped)
     return "\n".join([
         L(f"{title} 复现包", f"Replication package: {title}"), "=" * 40, "",
         L("怎么重跑", "How to run"),
         L("1. 解压到一个文件夹。", "1. Unzip everything into one folder."),
         L("2. 用 SPSS 打开 analysis.sps，把开头 FILE HANDLE 那一行引号里的文件夹改成你解压的地方。", "2. Open analysis.sps in SPSS and change the folder in the FILE HANDLE line near the top to where you unzipped it."),
-        L("3. 按 Ctrl+A，再按 Ctrl+R。结果在 SPSS 的查看器里，应该和 results.txt 一样。", "3. Press Ctrl+A, then Ctrl+R. The results appear in the SPSS Output Viewer and should match results.txt."), "",
+        L("3. 按 Ctrl+A，再按 Ctrl+R。将查看器原表与 results.txt 核对，注意语法注释中的检验行和差值方向。",
+          "3. Press Ctrl+A, then Ctrl+R. Compare the Viewer tables with results.txt, checking the test row and subtraction order in the syntax comments."), "",
         L("里面有什么", "Contents"),
         L("data.sav      本次分析使用的数据快照，可能包含个人信息", "data.sav      data snapshot used for this analysis, potentially including personal information"),
         L("analysis.sps  从计分到分析的全部 SPSS 语法", "analysis.sps  all SPSS syntax, from scoring to analysis"),
@@ -78,7 +91,7 @@ def _readme(title: str, s, use: list[dict], said: list[str], model: str, word: b
         L(f"语法由 statside {__version__} 生成，所有数字都由 SPSS 计算。", f"The syntax was produced with statside {__version__}. Every number was computed by SPSS.") + (L(f"使用的 AI 模型：{model}。", f" AI model used: {model}.") if model else ""),
         *([L("下面这些分析的语法是 AI 编写的：", "The AI wrote the syntax for these analyses: ") + L("；", "; ").join(mine)] if mine else []), "",
         L("样本", "Sample"),
-        L(f"共 {len(s.ds.frame)} 份", f"{len(s.ds.frame)} responses") + (L(f"，按语法里写明的标准剔除 {kept['removed']} 份，保留 {kept['kept']} 份。", f"; {kept['removed']} excluded by the rules in the syntax, {kept['kept']} kept.") if kept else L("，没有剔除。", "; none excluded.")), "",
+        sample, "",
         L("核对", "Check"), *said, time.strftime("%Y-%m-%d"), ""])
 
 
@@ -104,9 +117,9 @@ def _check(s, text: str, want: list[str]) -> tuple[bool | None, str]:
                     f"The rerun does not match ({off} tables differ), so do not submit this yet. A filter, weight or split file is probably switched on in SPSS. Turn it off, type “rerun”, then make the package again.")
 
 
-def make(s, setup: dict, where: Path, model: str = "", word: bool = False) -> Package:
-    s.ensure_reportable(setup)
-    use = s._included(setup)
+def make(s, setup: dict, where: Path, model: str = "", word: bool = False, *, selection=None) -> Package:
+    from . import records
+    use = records.selected(s, setup, selection, replay=True)
     if not use:
         raise DataError(L("还没有按现在的设置做过分析。", "Nothing has been run with the current settings yet."))
     title = Path(s.ds.filename).stem
@@ -135,10 +148,11 @@ def make(s, setup: dict, where: Path, model: str = "", word: bool = False) -> Pa
         z.writestr("analysis.sps", script(L("C:/改成你的文件夹", "C:/change/this/folder"), body, title).replace("\n", "\r\n").encode("utf-8-sig"))
         z.writestr("results.txt", _tables(use).replace("\n", "\r\n").encode("utf-8-sig"))
         if word:
-            z.writestr("report.docx", s.report({"setup": setup})[1])
+            z.writestr("report.docx", s.report({"setup": setup}, selection=selection)[1])
         z.writestr("README.txt", _readme(title, s, use, said, model, word, macro, charts).replace("\n", "\r\n").encode("utf-8-sig"))
     try:
-        target.write_bytes(buf.getvalue())
+        with target.open("xb") as file:
+            file.write(buf.getvalue())
     except OSError:
         raise DataError(L(f"写不进 {where}，请把数据放到自己的文件夹里再试。", f"I cannot write to {where}. Move the data into a folder of your own and try again.")) from None
     return Package(target, said, same)

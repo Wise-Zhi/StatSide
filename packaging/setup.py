@@ -15,7 +15,7 @@ import winreg
 import zipfile
 from pathlib import Path
 
-from statside.install_layout import replaceable
+from statside.install_layout import MENU, replaceable
 
 NAME, EXE = "AI Assistant for SPSS", "statside.exe"
 KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\statside"
@@ -54,6 +54,32 @@ def running(home: Path) -> None:
         raise OSError(L("请先关闭 AI 助手，再安装新版。", "Close the AI assistant before updating."))
 
 
+def check_payload(z: zipfile.ZipFile) -> None:
+    """Check the distribution layout and the exact SPSS commands before extraction."""
+    required = {EXE, *("menu/" + name for name in MENU)}
+    invalid = L("安装包中的启动文件不正确。", "The installer contains invalid startup files.")
+    for item in z.infolist():
+        path = item.filename
+        if path in required:
+            required.remove(path)
+            if path == EXE:
+                if not item.file_size:
+                    raise OSError(invalid)
+            elif item.file_size > 128 or z.read(item).strip() != MENU[path.split("/")[1]]:
+                raise OSError(invalid)
+            continue
+        # The onedir builder puts all other files under _internal. Reject Windows aliases,
+        # repeated menu entries and retired launchers even if nested in runtime data.
+        parts = path.casefold().split("/")
+        if (not path.startswith("_internal/") or "\\" in path or ":" in path
+                or any(not part or part.endswith((".", " ")) for part in parts)
+                or parts[-1].endswith(".spe") or parts[-1].split(".")[0] in {"open_statside", "statside_ask"}
+                or "/statside/static/" in path.casefold() or path.casefold().endswith("/statside/app.py")):
+            raise OSError(invalid)
+    if required:
+        raise OSError(L("安装包缺少程序或 SPSS 菜单。", "The installer is missing its application or SPSS menu."))
+
+
 def unpack(payload: Path, home: Path, extract_only: bool) -> None:
     """Extract to a temporary directory on the same volume. Remove the old version from this upgrade only after the rename succeeds."""
     if home.is_symlink() or home.is_junction():
@@ -69,8 +95,7 @@ def unpack(payload: Path, home: Path, extract_only: bool) -> None:
     new, old = stage / "new", stage / "previous"
     try:
         with zipfile.ZipFile(payload) as z:
-            if EXE not in z.namelist() or not z.getinfo(EXE).file_size:
-                raise OSError(L("安装包缺少程序。", "The installer is missing its application."))
+            check_payload(z)
             z.extractall(new)
         if home.exists():
             home.rename(old)

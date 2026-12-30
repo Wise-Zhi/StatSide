@@ -1,17 +1,126 @@
 """Word edits stay in memory until the model turn succeeds."""
 
+import json
 import os
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from statside import agent, desk, lang, report, word
+from statside import agent, desk, interpretation, lang, report, word
 from statside.data import DataError
+from test_desk import ask, my_files  # noqa: F401
+from typed_fixture import typed  # noqa: F401
 
 
 def document(title):
     return report.build({"title": title, "rows": 326})
+
+
+def test_equation_in_an_ordinary_document_does_not_define_a_report_region(tmp_path):
+    path = tmp_path / "manual.docx"
+    paragraph = report.para("Release 2 = revision")
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr(word.BODY, f'<w:document xmlns:w="urn:w"><w:body>{paragraph}</w:body></w:document>')
+    original = path.read_bytes()
+    draft, changes = word.prepare(path, [{"n": 1, "text": "Release 2 = update"}], set())
+    assert changes == [("Release 2 = revision", "Release 2 = update")]
+    assert word.read(path, body=draft) == [{"n": 1, "text": "Release 2 = update"}]
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("finish", ["disconnect", "cancel", "approve"])
+def test_live_draft_cannot_save_itself_or_reuse_the_export_grant(typed, monkeypatch, finish):
+    from test_report_edit_guard import publish_report
+    d, f = typed.d, typed.f
+    path = publish_report(typed, monkeypatch)
+    previous = path.read_bytes()
+    undo = word.kept(path, d.home / "word")
+    traced = []
+
+    def revise(channel):
+        initial, bad = channel.call("read_word", {})
+        assert not bad
+        n = initial["paragraphs"][0]["n"]
+        for title in ("暂存标题", "正式标题"):
+            receipt, bad = channel.call("edit_word", {"changes": [{"n": n, "text": title}]})
+            assert not bad and receipt["staged"]
+            view, bad = channel.call("read_word", {})
+            assert not bad and view["paragraphs"][0]["text"] == title
+            assert path.read_bytes() == previous and not undo.exists()
+            traced.append(title)
+        error, denied = channel.call("save_report", {"preview_id": "not-a-live-ticket"})
+        assert denied and "error" in error and not undo.exists()
+        traced.append("denied")
+        if finish == "disconnect":
+            raise TimeoutError("synthetic interruption")
+        return "已经保存。"
+
+    typed.turn("两处标题一起改", revise)
+    assert traced == ["暂存标题", "正式标题", "denied"]
+    assert not d.brain.live.box.edited and not d.brain.live.box._draft
+    assert path.read_bytes() == previous and not undo.exists() and "已经保存。" not in f.text
+    if finish == "disconnect":
+        assert d.s.analysis_hold and not d.asked and not d.offer
+    else:
+        assert d.asked and all(title in str(d.log[-1]) for title in traced[:2])
+        save = d.asked[0]
+        ask(d, f, "1" if finish == "approve" else "2")
+        save()
+    if finish == "approve":
+        assert word.read(path)[0]["text"] == "正式标题" and undo.read_bytes() == previous
+        ask(d, f, "/undo word")
+    else:
+        assert not undo.exists() and not d._word_undo
+    assert path.read_bytes() == previous and len(f.ran) == 1
+    assert d.chat["report"]["sha"] == word.sha(path)
+
+
+@pytest.mark.parametrize("change", ["reject", "wrong-id", "missing", "old-id", "source", "hold", "report", "provider"])
+def test_only_the_current_editorial_review_can_authorize_a_save(typed, monkeypatch, change):
+    from test_report_edit_guard import preview_title, publish_report
+    d, f = typed.d, typed.f
+    path = publish_report(typed, monkeypatch)
+    reviews = []
+
+    def review(owner, house, instructions, payload):
+        request = json.loads(payload)
+        assert owner is d and not d.listening and house == d._scope_provider()
+        assert request["purpose"] == "report_edit"
+        assert set(request["edits"]) == {"title"} and "r(321)" not in payload
+        token = request["review_id"]
+        reviews.append(token)
+        if change == "old-id":
+            return reviews[0]
+        if change == "source":
+            path.write_bytes(document("Separate edit"))
+        elif change == "hold":
+            d.s.hold_analysis()
+        elif change == "report":
+            d.chat.pop("report")
+        elif change == "provider":
+            d.brain_changed()
+        return {"reject": "REJECT", "missing": "", "wrong-id": token + " extra"}.get(change, token)
+
+    monkeypatch.setattr(interpretation, "ask", review)
+    if change == "old-id":
+        preview_title(typed, path, "先前版本")
+        ask(d, f, "1")
+        assert word.read(path)[0]["text"] == "先前版本"
+    before, backup = path.read_bytes(), word.kept(path, d.home / "word")
+    saved_undo = backup.read_bytes() if backup.exists() else None
+    delayed = preview_title(typed, path, "新版本")
+    assert len(reviews) == int(change == "old-id")
+    ask(d, f, "1")
+    delayed()
+    assert len(reviews) == len(set(reviews)) == 1 + int(change == "old-id")
+    if change == "source":
+        assert word.read(path)[0]["text"] == "Separate edit"
+    else:
+        assert path.read_bytes() == before
+    assert (backup.read_bytes() if backup.exists() else None) == saved_undo
+    assert not d.asked and not d.offer and len(f.ran) == 1
 
 
 @pytest.fixture
@@ -19,10 +128,17 @@ def editing(tmp_path):
     folder = tmp_path / "project"
     folder.mkdir()
     path = folder / "report.docx"
-    path.write_bytes(document("Original"))
+    verified = document("Original")
+    path.write_bytes(verified)
     d = SimpleNamespace(home=tmp_path / "home", setup={}, data={"path": str(folder / "sample.sav")},
                         stage=lambda *_: None, folder=lambda: folder,
                         chat={"report": {"path": str(path), "sha": word.sha(path)}, "read": []})
+    d.s = SimpleNamespace(hold_message=lambda: None, report=lambda context, *, selection: (path.name, verified))
+    d._history_issue = lambda: None
+    d._publication_source = lambda: (d.s, path)
+    d._scope_provider = lambda: "fixture"
+    d.halt = False
+    d.brain = SimpleNamespace(review_answer=lambda owner, instructions, payload: json.loads(payload)["review_id"])
     d.mine = lambda: desk.Desk.mine(d)
     box = agent.Box(d)
     box.begin("Edit the report")
@@ -37,6 +153,22 @@ def editing(tmp_path):
 
 def title(box, text):
     return box.edit_word([{"n": 1, "text": text}])
+
+
+@pytest.mark.parametrize("when", ["stage", "commit"])
+def test_report_without_a_session_cannot_use_the_file_as_its_own_evidence(editing, when):
+    box, f, old = editing
+    original, undo = f.read_bytes(), old.read_bytes()
+    if when == "commit":
+        assert title(box, "Preview")["staged"]
+    box.desk.s = None
+    with pytest.raises(DataError):
+        if when == "stage":
+            title(box, "Preview")
+        else:
+            box.commit_edits()
+    assert not box.edited and not box._draft
+    assert f.read_bytes() == original and old.read_bytes() == undo
 
 
 def test_multiple_edits_share_one_in_memory_document_and_one_undo(editing):
@@ -71,8 +203,13 @@ def test_unfinished_turn_leaves_no_test_result_or_backup(editing, end):
     original, undo = f.read_bytes(), old.read_bytes()
     statistic = "t(321) = -1.43, p = .155"
     box.facts.append(statistic)
-    box.edit_word([{"after": 1, "text": statistic}])
-    assert ".155" in str(box.read_word()) and ".155" not in str(word.read(f))
+    # Even known statistics cannot be added to the report as author prose.
+    with pytest.raises(DataError):
+        box.edit_word([{"after": 1, "text": statistic}])
+    assert not box.edited and ".155" not in str(box.read_word())
+    note = "Unfinished author note"
+    assert box.edit_word([{"after": 1, "text": note}])["staged"]
+    assert note in str(box.read_word()) and note not in str(word.read(f))
     if end == "scope":
         box.scope_block = "blocked"
     elif end == "stop":
@@ -84,6 +221,7 @@ def test_unfinished_turn_leaves_no_test_result_or_backup(editing, end):
     box.commit_edits()
     box.discard_edits()
     assert not box.edited and ".155" not in str(box.read_word())
+    assert note not in str(box.read_word())
     assert f.read_bytes() == original and old.read_bytes() == undo
     assert box.desk.chat["report"]["sha"] == word.sha(f)
 
@@ -267,6 +405,12 @@ def test_other_or_manually_edited_document_still_requires_consent(editing, exter
     target.write_bytes(document("User text"))
     before, undo = target.read_bytes(), old.read_bytes()
     box.begin(f"Edit @{target.name}")
+    result = box.edit_word([{"n": 1, "text": "Proposed"}], name=target.name)
+    assert "waiting" in result and not box.edited
+    assert box.wants == ("read", target)
+    assert target.read_bytes() == before and old.read_bytes() == undo
+    box.begin(f"Edit @{target.name}")
+    box.desk._read_access = word.snapshot(target)
     result = box.edit_word([{"n": 1, "text": "Proposed"}], name=target.name)
     assert "waiting" in result and not box.edited
     assert box.wants[:3] == ("edit", target, word.sha(target))
