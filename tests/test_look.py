@@ -1,7 +1,6 @@
-"""Test only in a temporary registry location and leave actual SPSS preferences untouched."""
+"""Exercise preference migration against an isolated, in-memory registry."""
 
-import uuid
-import winreg as w
+from contextlib import nullcontext
 
 import pytest
 
@@ -10,28 +9,59 @@ from statside import look
 NAV, LINES = "syntax_display_nav_pane", "syntax_display_line_nums"
 
 
-@pytest.fixture
-def root():
-    path = rf"Software\statside-test-{uuid.uuid4().hex}"
-    for v in ("27.0", "27.0 1234"):  # The latter is the running instance. Leave it untouched.
-        w.CreateKey(w.HKEY_CURRENT_USER, rf"{path}\{v}")
-    yield path
+class Registry:
+    HKEY_CURRENT_USER, REG_SZ, KEY_READ, KEY_WRITE = object(), 1, 2, 4
 
-    def wipe(p):
-        with w.OpenKey(w.HKEY_CURRENT_USER, p) as k:
-            subs = [w.EnumKey(k, i) for i in range(w.QueryInfoKey(k)[0])]
-        for s in subs:
-            wipe(rf"{p}\{s}")
-        w.DeleteKey(w.HKEY_CURRENT_USER, p)
-    wipe(path)
+    def __init__(self):
+        self.keys = {}
+
+    def CreateKeyEx(self, hive, path, reserved, access):
+        assert hive is self.HKEY_CURRENT_USER and access == self.KEY_READ | self.KEY_WRITE
+        self.keys.setdefault(path, {})
+        return nullcontext(path)
+
+    def OpenKey(self, hive, path, *args):
+        assert hive is self.HKEY_CURRENT_USER
+        if path not in self.keys:
+            raise FileNotFoundError
+        return nullcontext(path)
+
+    def children(self, key):
+        return [p.rsplit("\\", 1)[1] for p in self.keys if p.rpartition("\\")[0] == key]
+
+    def QueryInfoKey(self, key):
+        return len(self.children(key)), len(self.keys[key]), 0
+
+    def EnumKey(self, key, index):
+        return self.children(key)[index]
+
+    def QueryValueEx(self, key, name):
+        if name not in self.keys[key]:
+            raise FileNotFoundError
+        return self.keys[key][name], self.REG_SZ
+
+    def SetValueEx(self, key, name, reserved, kind, value):
+        assert kind == self.REG_SZ and isinstance(value, str)
+        self.keys[key][name] = value
+
+    def DeleteValue(self, key, name):
+        del self.keys[key][name]
+
+
+@pytest.fixture(autouse=True)
+def registry(monkeypatch):
+    monkeypatch.setattr(look, "w", Registry())
+
+
+@pytest.fixture
+def root(registry):
+    path = r"Software\statside-test"
+    look.w.keys.update({path: {}, path + r"\27.0": {}, path + r"\27.0 1234": {}})
+    return path
 
 
 def values(root, v="27.0"):
-    try:
-        with w.OpenKey(w.HKEY_CURRENT_USER, root + rf"\{v}" + look.NODE) as k:
-            return {n: x for n, x, _ in (w.EnumValue(k, i) for i in range(w.QueryInfoKey(k)[1]))}
-    except OSError:
-        return {}
+    return look.w.keys.get(root + rf"\{v}" + look.NODE, {})
 
 
 def test_tidy_then_undo(root):
@@ -43,9 +73,7 @@ def test_tidy_then_undo(root):
 
 
 def test_keeps_what_the_user_chose(root):
-    with w.CreateKey(w.HKEY_CURRENT_USER, root + r"\27.0" + look.NODE) as k:
-        w.SetValueEx(k, NAV, 0, w.REG_SZ, "true")
-        w.SetValueEx(k, LINES, 0, w.REG_SZ, "false")
+    look.w.keys[root + r"\27.0" + look.NODE] = {NAV: "true", LINES: "false"}
     look.tidy(root)
     assert values(root)[NAV] == "true" and not look.is_tidy(root)
     look.undo(root)
@@ -60,11 +88,9 @@ def test_no_spss_no_error():
 
 def test_explicit_style_migrates_only_our_own_unchanged_colours(root):
     old = str(0x1A56B8)
-    with w.CreateKey(w.HKEY_CURRENT_USER, root + r"\27.0" + look.NODE) as k:
-        w.SetValueEx(k, "syntax_comments_color", 0, w.REG_SZ, old)
-        w.SetValueEx(k, "syntax_quote_color", 0, w.REG_SZ, "5279")
-        w.SetValueEx(k, "syntax_keyword_color", 0, w.REG_SZ, str(0xB45309))
-        w.SetValueEx(k, look.MARK, 0, w.REG_SZ, "syntax_comments_color,syntax_quote_color")
+    look.w.keys[root + r"\27.0" + look.NODE] = {
+        "syntax_comments_color": old, "syntax_quote_color": "5279",
+        "syntax_keyword_color": str(0xB45309), look.MARK: "syntax_comments_color,syntax_quote_color"}
     look.tidy(root)
     assert values(root)["syntax_comments_color"] == look.WANT["syntax_comments_color"] != old
     assert values(root)["syntax_quote_color"] == "5279"
@@ -74,8 +100,7 @@ def test_explicit_style_migrates_only_our_own_unchanged_colours(root):
 
 
 def test_undo_recognises_original_palette(root):
-    with w.CreateKey(w.HKEY_CURRENT_USER, root + r"\27.0" + look.NODE) as k:
-        w.SetValueEx(k, "syntax_comments_color", 0, w.REG_SZ, str(0x1A56B8))
-        w.SetValueEx(k, look.MARK, 0, w.REG_SZ, "syntax_comments_color")
+    look.w.keys[root + r"\27.0" + look.NODE] = {
+        "syntax_comments_color": str(0x1A56B8), look.MARK: "syntax_comments_color"}
     look.undo(root)
     assert values(root) == {}

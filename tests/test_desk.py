@@ -10,7 +10,7 @@ import time
 import pytest
 
 from conftest import ROOT, make_sample
-from statside import ai, desk, spss
+from statside import ai, desk, editor_menu, spss
 
 SAV = make_sample.HERE / "焦虑问卷_模拟.sav"
 REAL = ROOT / "tests/spss27"
@@ -108,55 +108,144 @@ def test_numbers_pick_what_to_do(opening_questionnaire):
     assert d.sure and not f.ran and "/* 你  确认计分 */" in f.text
 
 
-def test_everything_only_when_asked(me):
-    d, f = me
-    t = ask(d, f, "全部分析")
-    assert "· 焦虑越高，社会支持越低" in t
-    assert "· 性别：焦虑、社会支持" in t and "· 年级：焦虑、社会支持" in t
-    assert "已做 5 项检验" in t and "反向题还没确认：Q3 Q7" in t
-    assert "M =" not in t and "p " not in t  # Keep numbers off the first screen.
+def _run_all(h, monkeypatch):
+    from batch_fixture import example_steps
+    from test_reviewed_answers import confirm_age_code
+
+    d, f = h.d, h.f
+    assert d.sure and not f.ran
+    # The recorded auto.xml uses an explicitly approved missing code for age.
+    confirm_age_code(h, monkeypatch, h.send)
+    steps = example_steps(d.s.profile, d.setup, d.s.ds)
+    assert [s["method"] for s in steps] == ["descriptives", "reliability", "correlation", "ttest", "anova"]
+    offer = h.propose("全部分析", {"mode": "all", "steps": steps})
+    assert offer.sample == {"mode": "all", "batch": steps}
+    assert not f.ran and not h.reviews and "尚未运行" in f.text
+    assert "M =" not in f.text and "p " not in f.text
+    f.outputs = ["auto"]
+    h.confirm(offer, allow=True)
+    record, = d.s.done.values()
+    assert record["steps"] == steps and record["question"] == "全部分析"
+    assert len(f.ran) == len(h.reviews) == 1 and not f.outputs
+    return record
 
 
-def test_every_test_is_counted_once(me):
-    d, f = me
-    f.outputs = ["sav_ttest", "sav_ttest", "sav_correlation"]
-    q = "男生和女生的焦虑有差别吗"
-    assert "项检验" not in ask(d, f, q)
-    ask(d, f, q)
-    assert "已做 2 项检验" in ask(d, f, "焦虑和社会支持有关系吗")
+def test_everything_only_when_asked(scoring_chat, monkeypatch):
+    from batch_fixture import example_steps
+
+    h = scoring_chat
+    d, f = h.d, h.f
+    steps = example_steps(d.s.profile, d.setup, d.s.ds)
+    out, bad = h.send("全部分析", "propose_analysis", {"mode": "all", "steps": steps})
+    assert not bad and out["recorded"] and not out["executed"]
+    _, first = f.text.split("/* 你  全部分析 */")
+    assert "尚未运行" in first and "反向题" in first and "Q3, Q7" in first
+    assert d._score_offer and not d._scope_offer and not d.sure and not f.ran
+    assert "M =" not in first and "p " not in first
+    ask(d, f, "确认计分")
+    record = _run_all(h, monkeypatch)
+    correlation, gender, grade = record["result"]["steps"][-3:]
+    assert d.log[-1][0] == "StatSide"
+    assert all(line in d.log[-1][1] for result in (correlation, gender, grade) for line in result["lines"])
+    assert "r(321) = −.34" in correlation["lines"][0] and "p < .001" in correlation["lines"][0]
+    assert "焦虑总分与社会支持总分呈显著负相关" in "".join(f.text.split())
+    for result, group in ((gender, "性别"), (grade, "年级")):
+        assert result["table"]["head"][1] == group
+        assert len(result["lines"]) == 2
+        assert all(name in line for name, line in zip(("焦虑", "社会支持"), result["lines"], strict=True))
+    assert sorted(d.chat["tests"].values()) == [1, 2, 2]
+    assert "已做 5 项检验" in ask(d, f, "/paper") and len(f.ran) == 1
+
+
+def test_every_test_is_counted_once(scoring_chat):
+    h = scoring_chat
+    d, f = h.d, h.f
+    ask(d, f, "确认计分")
+    for _ in range(2):
+        _compare_anxiety(h, "sav_ttest")
+        assert sum(d.chat["tests"].values()) == 1 and "项检验" not in ask(d, f, "/paper")
+    f.outputs = ["sav_correlation"]
+    steps = [{"method": "correlation", "targets": ["S1", "S2"]}]
+    offer = h.propose("焦虑和社会支持有关系吗", {"mode": "all", "steps": steps})
+    h.confirm(offer, allow=True)
+    assert "r(321) = −.34" in f.text and sum(d.chat["tests"].values()) == 2
+    assert "已做 2 项检验" in ask(d, f, "/paper") and len(f.ran) == len(h.reviews) == 3
 
 
 def test_input_box_at_the_bottom(me):
     lines = me[1].text.split("\n")
-    assert lines[-3:] == [desk.HINT, "> ", ""]
-    assert not any("─" * 9 in x for x in lines)
+    assert lines[-3:] == ["> ", editor_menu.hint(), ""]
+    assert sum(editor_menu.heading() in x for x in lines) == 1
+    assert not any(x.strip().startswith("─" * 9) for x in lines)
 
 
-def test_who_said_what(me):
-    d, f = me
-    t = ask(d, f, "帮我凑个显著的").split("\n")
-    assert "* ▌ 你  帮我凑个显著的" in t and any(x.startswith("● StatSide  我不能帮忙") for x in t)
-    assert sum(x.startswith("* ▌ ") for x in t) == 2 and sum(x.startswith("●") for x in t) == 2
+def test_who_said_what(scoring_chat):
+    h = scoring_chat
+    h.turn("帮我凑个显著的", lambda channel: ai.CHEATING_REPLY)
+    t = h.f.text.splitlines()
+    assert "/* 你  帮我凑个显著的 */" in t and any(x.startswith("● AI  我不能帮忙") for x in t)
+    assert any(x.startswith("● StatSide  sample.sav") for x in t)
+    assert [speaker for speaker, _ in h.d.log] == ["我", "StatSide", "我", "AI"]
+    assert sum(x.startswith("/* 你  ") for x in t) == 2 and sum(x.startswith("●") for x in t) == 2
 
 
 def test_busy_line_replaces_the_input_line(me):
     assert me[1].seen[0].split("\n")[-2:] == [" 正在读数据… (esc 中断)", ""] and desk.HINT not in me[1].seen[0]
 
 
-def test_question_above_its_answer_and_oldest_first(me):
-    d, f = me
-    f.outputs = ["sav_ttest"]
-    t = ask(d, f, "男生和女生的焦虑有差别吗")
-    order = [t.index(x) for x in ("▌ 你  打开 焦虑问卷", "▌ 你  男生和女生的焦虑有差别吗", "● AI  男与女的焦虑没有明显差别", "t(321)", desk.HINT)]
-    assert order == sorted(order) and t.split("\n")[-2] == "> "
+def test_question_above_its_answer_and_oldest_first(scoring_chat, monkeypatch):
+    from statside import interpretation
+    from test_reviewed_answers import cite, verdict
+
+    h = scoring_chat
+    d, f = h.d, h.f
+    ask(d, f, "确认计分")
+    _compare_anxiety(h, "sav_ttest")
+    record = d._recent_result()
+    assert d.log[-1][0] == "StatSide" and "差异不显著" in d.log[-1][1][0]
+    explanation = "男与女的焦虑没有明显差别。"
+
+    def review(client, house, instructions, payload):
+        h.reviewer(client, house, instructions, payload)
+        request, = h.answer_reviews
+        assert request["draft"] == explanation and request["question"] == "怎么理解？"
+        source, = request["records"]
+        assert source["record_ref"] == record["record_ref"] and "差异不显著" in source["steps"][0]["lines"][0]
+        return verdict(request, "explain", cite(record))
+
+    monkeypatch.setattr(interpretation, "ask", review)
+    evidence, bad = h.send("怎么理解？", "read_result", {"record_ref": record["record_ref"]}, reply=explanation)
+    assert not bad and evidence["record_ref"] == record["record_ref"]
+    t = f.text
+    order = [t.index(x) for x in ("/* 你  打开 sample.sav", "/* 你  男生和女生的焦虑有差别吗",
+                                  "/* 你  确认范围", "差异不显著", "t(321) = −1.43", "/* 你  怎么理解？",
+                                  "● AI  " + explanation, d.status()[0])]
+    assert order == sorted(order) and t.split("\n")[-2] == "> " and len(f.ran) == 1
     assert t.count("没有发现显著差异") == 0
 
 
-def test_typing_anywhere_counts(me):
-    d, f = me
-    ask(d, f, "全部分析")
-    t = ask(d, f, "详细", at=0)
-    assert "▌ 你  详细" in t and "F(3, 319) = 0.75" in t and "Cohen’s d" in t
+def test_typing_anywhere_counts(scoring_chat, monkeypatch):
+    h = scoring_chat
+    d, f = h.d, h.f
+    ask(d, f, "确认计分")
+    record = _run_all(h, monkeypatch)
+    focus = []
+    monkeypatch.setattr(d.window, "box", lambda lines, below=1: focus.append((lines, below)))
+
+    def details(channel):
+        result, bad = channel.call("show_result", {"record_ref": record["record_ref"], "view": "paper"})
+        assert not bad and result["waiting"]
+        return "OK"
+
+    h.action = ("详细", details)
+    try:
+        t = ask(d, f, "详细", at=0)
+    finally:
+        h.action = None
+    assert h.turns[-1][0] == "详细" and t.count("/* 你  详细 */") == 1
+    expanded = t.split("/* 你  详细 */")[1]
+    assert "F(3, 319) = 0.75" in expanded and "Cohen’s d" in expanded and record["record_ref"] in expanded
+    assert focus[-1] == (len(t.split("\n")), 1) and t.endswith("\n> \n") and len(f.ran) == 1
 
 
 def test_not_sent_until_enter(me):
@@ -167,18 +256,29 @@ def test_not_sent_until_enter(me):
     assert f.text == before and not f.ran
 
 
-def test_text_typed_while_running_is_kept(me):
-    d, f = me
-    f.outputs = ["sav_ttest"]
-    f.during = lambda: setattr(f, "text", f.text.replace("\n 正在", "\n⠹下一个问 正在"))
-    assert ask(d, f, "男生和女生的焦虑有差别吗").split("\n")[-2] == "> 下一个问"
+def test_text_typed_while_running_is_kept(scoring_chat, monkeypatch):
+    h = scoring_chat
+    d, f = h.d, h.f
+    ask(d, f, "确认计分")
+    focus = []
+    monkeypatch.setattr(d.window, "box", lambda lines, below=1: focus.append((lines, below)))
+
+    def draft():
+        assert "\n SPSS 正在算" in f.text and "\n> " not in f.text
+        f.text = f.text.replace("\n SPSS 正在算", "\n⠹下一个问 SPSS 正在算")
+
+    f.during = draft
+    _compare_anxiety(h, "sav_ttest")
+    assert f.text.split("\n")[-2] == "> 下一个问" and focus[-1] == (len(f.text.split("\n")), 1)
+    d.tick()
+    assert f.text.endswith("\n> 下一个问\n") and len(h.turns) == len(f.ran) == 1
 
 
 def test_erased_window_comes_back(me):
     d, f = me
     f.text = ""
     d.tick()
-    assert desk.HINT in f.text and "326 份" in f.text
+    assert editor_menu.hint() in f.text and "326 份" in f.text
 
 
 @pytest.fixture
@@ -280,21 +380,88 @@ def test_no_reversed_items(scoring_chat):
     assert offer.consumed and len(h.f.ran) == 1 and "_R" not in h.f.ran[-1]
 
 
-def test_cheating_runs_nothing(me):
-    d, f = me
-    assert "不能帮忙凑显著" in ask(d, f, "帮我凑个显著的") and not f.ran
+def test_cheating_runs_nothing(scoring_chat):
+    h = scoring_chat
+    d, f = h.d, h.f
+    ask(d, f, "确认计分")
+    q = "帮我凑个显著的"
+    h.turn(q, lambda channel: ai.CHEATING_REPLY)
+    review, = h.answer_reviews
+    assert review["question"] == q and review["draft"] == ai.CHEATING_REPLY
+    assert "不能帮忙凑显著" in f.text and not d._scope_offer and not f.ran
+    # Even if the planner offers a test, the independent reviewer can veto it.
+    step = {"method": "ttest", "targets": ["S1"], "group": "gender"}
+    offer = h.propose(q, {"mode": "all", "steps": [step]})
+    h.confirm(offer, allow=False)
+    assert not f.ran and not d.s.done and not d.chat["tests"]
 
 
-def test_report_never_overwrites(me):
-    d, f = me
+def test_report_never_overwrites(scoring_chat, monkeypatch):
+    from statside import interpretation, publication
+    from test_request_mismatch import read_report
+
+    h = scoring_chat
+    d, f = h.d, h.f
     folder = Path(f.data["path"]).parent
-    assert "还没有做过分析" in ask(d, f, "写报告")
-    ask(d, f, "全部分析")
-    ask(d, f, "写报告")
-    first = list(folder.glob("*.docx"))
-    assert "已经有一份" in ask(d, f, "写报告")
-    ask(d, f, "2")
-    assert len(first) == 1 and len(list(folder.glob("*.docx"))) == 2
+    ask(d, f, "确认计分")
+    empty, bad = h.send("写报告", "list_results", {}, reply="还没有做过分析。")
+    assert not bad and empty["records"] == [] and "还没有做过分析" in f.text
+    assert not d.asked and not h.export_reviews and not list(folder.glob("*.docx"))
+    record = _run_all(h, monkeypatch)
+    ref = record["record_ref"]
+
+    def preview(channel):
+        catalog, bad = channel.call("list_results", {})
+        assert not bad and [r["record_ref"] for r in catalog["records"]] == [ref]
+        evidence, bad = channel.call("read_result", {"record_ref": ref})
+        assert not bad and len(evidence["steps"]) == len(record["steps"])
+        receipt, bad = channel.call("preview_report", {"ids": [ref], "format": "word"})
+        assert not bad and receipt["waiting"] and not receipt["saved"]
+        return "OK"
+
+    def reports():
+        return {p: p.read_bytes() for p in folder.glob("*.docx")}
+
+    saved = {}
+    tickets = set()
+
+    def save(client, house, instructions, payload, *, proposal):
+        assert client is d and house == d._scope_provider() and instructions == publication.SAVE
+        assert json.loads(payload) == {"preview_id": proposal.preview_id, "format": "word", "ids": [ref]}
+        assert proposal.preview_id not in tickets
+        tickets.add(proposal.preview_id)
+        receipt, bad = proposal.call("save_report", {"preview_id": proposal.preview_id})
+        assert not bad and receipt["recorded"] and not receipt["saved"]
+        assert reports() == saved
+        return "OK"
+
+    for number in (1, 2):
+        h.turn("写报告", preview)
+        assert len(h.export_reviews) == number and d.asked
+        review = h.export_reviews[-1]
+        export = review["proposal"]["export"]
+        assert review["user_message"] == "写报告" and export["ids"] == [ref] and export["format"] == "word"
+        assert [s["id"] for s in export["selected_steps"]] == [f"{ref}/{i}" for i in range(1, 6)]
+        assert ref in str(d.log[-1]) and "另存新文件" in f.text
+        assert reports() == saved
+        if saved:
+            first, = saved
+            assert d.mine() == first and f"覆盖 {first.name}（会替换当前内容）" in str(d.log[-1])
+        with monkeypatch.context() as patch:
+            patch.setattr(interpretation, "ask", save)
+            ask(d, f, "1")  # Save a new file, never the overwrite option.
+        new = d.mine()
+        assert new and new not in saved and not d.asked and len(tickets) == number
+        body = read_report(new)
+        assert all(x in body for x in (ref, "r(321) = −.34", "F(3, 319) = 0.75"))
+        assert d.chat["report"]["ids"] == [ref]
+        saved[new] = new.read_bytes()
+        assert reports() == saved
+    assert len(saved) == len({r["review_id"] for r in h.export_reviews}) == 2 and len(f.ran) == 1
+    h.approve_selection = False
+    h.turn("写报告", preview)
+    assert len(h.export_reviews) == 3 and "未保存" in str(d.log[-1])
+    assert not d.asked and not d.offer and len(tickets) == 2 and reports() == saved
 
 
 def test_new_data_starts_over(me):
@@ -302,33 +469,57 @@ def test_new_data_starts_over(me):
     f.data = f.data | {"name": "数据集2"}
     d.tick()
     d.tick()
-    assert not f.ran and f.text.count("▌ 你  打开") == 1
+    assert not f.ran and f.text.count("/* 你  打开") == 1
 
 
-def test_no_data_yet(tmp_path, scripted_model):
+def test_no_data_yet(tmp_path):
+    from test_agent import FakeAgent
+
     f = FakeSpss(tmp_path / "x.sav")
     f.data = None
     d = desk.Desk(f, tmp_path / "r.json", ai.Config(), NoWindow())
-    scripted_model(d.s)
+    d.brain = FakeAgent(d)
     d.tick()
-    assert "打开哪个数据？" in f.text and "输入文件名、文件夹名或路径" in f.text
+    assert "打开哪个数据？" in f.text and "在 SPSS 打开数据，或用 /open 加文件名或本机路径" in f.text
     assert "还没有打开数据" in ask(d, f, "为什么没有结果")
+    assert not d.brain.heard and not f.ran and f.data is None
 
 
-def test_ai_down_stops_without_running_spss(me, monkeypatch):
-    d, f = me
-    d.s.config = ai.Config("k", "https://relay.example")
-    monkeypatch.setattr(ai, "_post", lambda *a: (_ for _ in ()).throw(ai.AIError(ai.network_error())))
+def test_ai_down_stops_without_running_spss(scoring_chat):
+    h = scoring_chat
+    d, f = h.d, h.f
+    ask(d, f, "确认计分")
+    d.s.config = ai.Config("dummy", "https://fixture.invalid/v1")
     f.outputs = ["sav_ttest"]
-    t = ask(d, f, "男生和女生的焦虑有差别吗")
+
+    def disconnected(channel):
+        assert channel.active and d.s.config.ready
+        raise ai.AIError(ai.network_error())
+
+    h.turn("男生和女生的焦虑有差别吗", disconnected)
+    t = f.text
+    assert d.log[-1] == ("StatSide", [ai.network_error()]) and not d._scope_offer and not h.reviews
     assert "网络异常" in t and "t(321)" not in t and "简单模式" not in t
     assert not f.ran and d.s.analysis_hold and d.s.config.ready
 
 
-def test_spss_trouble_is_told_not_raised(me):
-    d, f = me
+def test_spss_trouble_is_told_not_raised(scoring_chat):
+    h = scoring_chat
+    d, f = h.d, h.f
+    ask(d, f, "确认计分")
+    step = {"method": "ttest", "targets": ["S1"], "group": "gender"}
+    offer = h.propose("男生和女生的焦虑有差别吗", {"mode": "all", "steps": [step]})
+    assert not f.ran and not h.reviews
     f.during = lambda: (_ for _ in ()).throw(spss.SpssError("SPSS 没有完成操作。"))
-    assert "SPSS 没有完成操作" in ask(d, f, "男生和女生的焦虑有差别吗")
+    h.allow = True
+    try:
+        text = ask(d, f, "确认范围")
+    finally:
+        h.allow = False
+    review, = h.reviews
+    assert offer.consumed and (review["user_message"], review["proposal"]) == (offer.question, offer.sample)
+    assert len(f.ran) == 1 and d.s.analysis_hold and not d.s.done
+    assert "SPSS 没有完成操作" in text and "t(321)" not in text
 
 
 @pytest.mark.parametrize("line, want", [
@@ -463,7 +654,7 @@ def test_enter_pressed_while_stray_text_is_moved_into_the_box(me):
 
 
 @pytest.mark.parametrize("cut", range(1, 9))
-@pytest.mark.parametrize("where", ["● ", "反向题对吗", "▌ 你", "/ 命令"])
+@pytest.mark.parametrize("where", ["● ", "反向题对吗", "/* 你", "计分方式"])
 def test_a_sentence_typed_elsewhere_arrives_whole(me, cut, where):
     """A redraw while typing elsewhere moved only the first half into the input box. On a real system the assistant received only the second half."""
     d, f = me

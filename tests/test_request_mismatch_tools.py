@@ -144,6 +144,10 @@ def test_a_tool_id_or_old_review_is_not_independent_approval(desktop, receipt, m
         data = json.loads(payload)
         if data.get("purpose") == "answer":
             return result
+        if "plan_preview" in data["proposal"]:
+            assert entry == "answer" and result == data["review_id"]
+            assert result != old_id and data["user_message"] == QUESTIONS["R5"]
+            return result
         assert data["user_message"] == QUESTIONS["R5"] and result == "REJECT"
         stale_id = old_id if receipt == "prior_review" else h.turns[-1][1]
         assert stale_id != data["review_id"]

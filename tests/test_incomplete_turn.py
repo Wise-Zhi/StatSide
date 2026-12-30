@@ -1,6 +1,7 @@
 """Mix interrupted Harness turns with real desk actions, persisted chats and recorded SPSS output."""
 from copy import deepcopy
 from io import BytesIO
+import json
 from urllib.error import HTTPError
 from urllib.request import Request
 from zipfile import ZipFile
@@ -8,7 +9,7 @@ from zipfile import ZipFile
 import pytest
 import test_desk
 
-from statside import agent, ai, chats, connect, desk, server, word
+from statside import agent, ai, chats, connect, desk, interpretation, server, word
 from test_connection_policy import Q, PLAN, NETWORK
 from test_desk import FakeSpss, NoWindow, ask, my_files  # noqa: F401
 from test_record_tools import approve, preview
@@ -141,24 +142,37 @@ def test_terminal_waits_for_the_final_answer_before_showing_statistics(typed, mo
     h = typed
     propose_plan(h)
     d, f = h.d, h.f
-    d.term = FakeTerminal()
     pending = []
+
+    class Capture(FakeTerminal):
+        def show(self, *args, **kwargs):
+            super().show(*args, **kwargs)
+            if d._turn_active and d._submitted:
+                pending.append((self.text, self.status, self.busy[-1]))
+
+    d.term = Capture()
+
     def model(channel):
         d.hearing("先告诉你结果。还在继续")
         d.draw(busy="正在回答")
-        pending.append((d.term.text, d.term.status))
         if interrupted:
             fail()
     approve_plan(h, monkeypatch, model, terminal=True)
     text = d.term.text
     assert len(f.ran) == 1 and pending
-    for before, status in pending:
-        assert ".155" not in before and "t(321)" not in before and "先告诉你结果" not in before
-        assert "分析中" in status and "/paper" not in status
+    # Progress and file/model identity now have separate terminal fields.
+    assert {"正在想", "正在回答"} <= {busy for _, _, busy in pending}
+    for before, status, busy in pending:
+        assert busy and d.file.name in status and d._scope_provider().model in status
+        assert all(token not in before + status + busy for token in (
+            ".155", "t(321)", "先告诉你结果", "/paper", "private provider diagnostics"))
+    assert not d.term.busy[-1] and "先告诉你结果" not in text and "private provider diagnostics" not in text
     if interrupted:
         assert NETWORK in text and ".155" not in text and d.s.analysis_hold
+        assert "t(321)" not in text and not d.s.done and not d.chat["plans"]
     else:
-        assert ".155" in text and not d.s.analysis_hold
+        assert ".155" in text and "t(321)" in text and not d.s.analysis_hold
+        assert len(d.s.done) == len(d.chat["plans"]) == 1
 
 
 def test_changed_dataset_recovers_the_same_result_in_review_and_word(typed, monkeypatch, tmp_path):
@@ -350,7 +364,7 @@ def test_late_filter_blocks_the_entire_tool_chain(typed, monkeypatch, outage):
     only_correlation_after_retry(h, monkeypatch, "用全样本，" + CORR_Q)
 
 
-@pytest.mark.parametrize("finish", ["interrupted", "cancelled", "approved"])
+@pytest.mark.parametrize("finish", ["interrupted", "cancelled", "approved", "vetoed"])
 def test_interrupted_tool_chain_leaves_the_existing_docx_unchanged(typed, monkeypatch, finish):
     h = typed
     d, f = h.d, h.f
@@ -359,7 +373,23 @@ def test_interrupted_tool_chain_leaves_the_existing_docx_unchanged(typed, monkey
     before = word.sha(file)
     changed = "此处请对照原始资料。"
     fabricated = "文档已修改，p = .155。"
-    staged = []
+    question = "给报告增加一条核对原始资料的提示"
+    staged, reviews = [], []
+
+    def review_note(owner, house, instructions, payload):
+        # Only an independent review of the approved note can authorize the write.
+        request = json.loads(payload)
+        assert owner is d and d.listening is None and house == d._scope_provider()
+        assert request["purpose"] == "report_edit" and request["user_message"] == question
+        assert request["review_id"] and request["review_id"] not in {token for _, token in h.turns}
+        assert request["review_id"] not in {prior["review_id"] for prior in h.reviews}
+        assert request["edits"] == {"author_notes": {"before": [], "after": [[1, changed]]}}
+        assert ".155" not in payload and fabricated not in payload and word.sha(file) == before
+        reviews.append(request)
+        return request["review_id"] if finish == "approved" else "REJECT"
+
+    monkeypatch.setattr(interpretation, "ask", review_note)
+
     def edit(channel):
         evidence, bad = channel.call("read_result", {"record_ref": record["record_ref"]})
         assert not bad and "r(321)" in str(evidence)
@@ -374,7 +404,8 @@ def test_interrupted_tool_chain_leaves_the_existing_docx_unchanged(typed, monkey
         if finish == "interrupted":
             fail()
         return fabricated
-    h.turn("给报告增加一条核对原始资料的提示", edit)
+    h.turn(question, edit)
+    assert not reviews
     assert staged and not staged[0][1] and staged[0][0]["staged"], staged
     assert word.sha(file) == before and ".155" not in str(word.read(file))
     assert len(d.s.done) == len(d.chat["plans"]) == 1 and len(f.ran) == 1
@@ -383,11 +414,18 @@ def test_interrupted_tool_chain_leaves_the_existing_docx_unchanged(typed, monkey
         assert NETWORK in str(d.log[-1]) and d.s.analysis_hold and not d.offer
         assert not d.brain.live.box.edited and d.brain.live.box._draft is None
         return
-    assert d.offer and changed in str(d.log[-1]) and "改好了" not in str(d.log[-1])
-    ask(d, f, "1" if finish == "approved" else "2")
+    assert d.offer and d.asked and changed in str(d.log[-1]) and "改好了" not in str(d.log[-1])
+    ask(d, f, "2" if finish == "cancelled" else "1")
+    assert len(reviews) == int(finish != "cancelled") and not d.asked and not d.offer
+    final_doc = str(word.read(file))
+    assert len(f.ran) == 1 and "r(321)" in final_doc and ".155" not in final_doc
+    assert not any(fabricated in screen for screen in f.seen)
     if finish == "approved":
-        assert word.sha(file) != before and changed in str(word.read(file))
+        assert word.sha(file) != before and changed in final_doc
+        assert word.sha(file) == d.chat["report"]["sha"]
         assert d.log[-1][0] == "StatSide" and "改好了" in str(d.log[-1])
     else:
-        assert word.sha(file) == before and changed not in str(word.read(file))
+        assert word.sha(file) == before and changed not in final_doc
         assert "改好了" not in str(d.log[-1])
+        if finish == "vetoed":
+            assert "报告未修改" in str(d.log[-1])

@@ -6,6 +6,9 @@ import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+# Isolated Python omits the script directory. Resolve the bundled checks locally.
+if sys.flags.safe_path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fixtures import ROOT, SAMPLES, load_inputs, require
 

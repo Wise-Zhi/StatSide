@@ -25,11 +25,11 @@ def test_arrows_enter_and_escape_on_active_prompt(unconfirmed):
     assert "其他" in f.text and f.text.count("Q3, Q7") == 1
     initial = d.log.copy()
     arrow(d, f, 1)
-    assert "●  确认计分" in f.text and not d.sure and initial == d.log
+    assert "▶  确认计分" in f.text and not d.sure and initial == d.log
     arrow(d, f, 1)
-    assert "●  修改计分规则" in f.text and not d.sure
+    assert "▶  修改计分规则" in f.text and not d.sure
     arrow(d, f, 0)
-    assert "●  确认计分" not in f.text and "●  修改计分规则" not in f.text and not d.sure
+    assert "▶  确认计分" not in f.text and "▶  修改计分规则" not in f.text and not d.sure
     arrow(d, f, 1)
     ask(d, f, "")
     assert d.sure and not f.ran and not d._picker
@@ -41,7 +41,7 @@ def test_arrows_enter_and_escape_on_active_prompt(unconfirmed):
 def test_custom_row_consumes_stale_options(me):
     d, f = me
     arrow(d, f, -1)
-    assert "●  其他要求…" in f.text
+    assert "▶  其他要求…" in f.text
     ask(d, f, "")
     assert not d._picker and not d.sure and not d.choices and not d._score_offer
     assert not f.ran and f.text.endswith("> \n")
@@ -105,7 +105,7 @@ def test_scoped_summary_is_not_a_command_or_a_result(typed):
     h.allow = True
     h.f.outputs = ["sav_correlation"]
     arrow(h.d, h.f, 1)
-    assert "●  确认范围，复核后运行" in h.f.text and "1  确认范围" not in h.f.text and not h.f.ran
+    assert "▶  确认方案，复核后运行" in h.f.text and "1  确认范围" not in h.f.text and not h.f.ran
     ask(h.d, h.f, "")
     assert len(h.f.ran) == 1 and len(h.d.s.done) == 1
     assert "尚未运行" not in h.f.text and "复核后运行" not in h.f.text
@@ -152,7 +152,7 @@ def test_menu_uses_hint_as_a_boundary_not_the_final_blank(me):
     d.draw()
     arrow(d, f, 1)
     assert d._picked == 0
-    assert d.spot[-1] == 2 and f.text.endswith("> \n" + editor_menu.hint() + "\n")
+    assert d.spot[-1] == 2 and f.text.endswith("> \n" + editor_menu.hint(0) + "\n")
     # In SPSS 27 passing over the last row can append a newline at EOF.
     # It is not pressing Enter inside the prompt and cannot activate a choice.
     f.text += "\n"
@@ -160,7 +160,7 @@ def test_menu_uses_hint_as_a_boundary_not_the_final_blank(me):
     assert not hit and d._picked == -1 and f.text == d.shown
     arrow(d, f, 1)
     # Pressing Enter on the hint, even just one row below the input, is inert.
-    at = f.text.rindex(editor_menu.hint()) + 1
+    at = f.text.rindex(editor_menu.hint(0)) + 1
     f.text = f.text[:at] + "\n" + f.text[at:]
     d.tick()
     assert not hit and not f.ran
@@ -205,13 +205,13 @@ def test_navigation_scopes_short_taps_to_one_editor(monkeypatch):
 def test_resume_editor_never_leaves_a_stale_choice_mark(unconfirmed):
     d, f = unconfirmed.d, unconfirmed.f
     arrow(d, f, 1)
-    assert "●  确认计分" in f.text
+    assert "▶  确认计分" in f.text
     d.window.front = lambda: False
     d.tick()
     assert d._picked == -1
     d.window.front = lambda: True
     d.tick()
-    assert "○  确认计分" in f.text and "●  确认计分" not in f.text
+    assert "○  确认计分" in f.text and "▶  确认计分" not in f.text
     ask(d, f, "")
     assert not d.sure and not f.ran
     arrow(d, f, 1)

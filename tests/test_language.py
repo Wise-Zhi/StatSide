@@ -9,7 +9,9 @@ import zipfile
 import pytest
 
 from statside import ai, clean, desk, lang, plan
-from test_desk import FakeSpss, NoWindow, SAV, ask, me, my_files  # noqa: F401
+from test_desk import FakeSpss, NoWindow, ask, my_files  # noqa: F401
+from export_fixture import approve_export, preview_tool
+from typed_fixture import typed  # noqa: F401
 
 
 @pytest.fixture(autouse=True)
@@ -66,71 +68,121 @@ def test_user_language_and_mixed_variable_names(q, expected):
     assert lang.guess(q) == expected
 
 
-def test_one_chat_can_change_language_without_repeating_an_analysis(me):
-    d, f = me
-    f.outputs = ["sav_ttest"]
-    ask(d, f, "对")
-    ask(d, f, "男生和女生的焦虑有差别吗")
+@pytest.fixture
+def language_session(typed, monkeypatch):
+    # The settings dialog switches the UI. A normal question goes to the Harness.
+    monkeypatch.setattr(desk.connect, "ask_models", lambda house: [house.model])
+    return typed
+
+
+def switch(h, request):
+    before = len(h.turns), len(h.f.ran), h.d.chat["id"]
+    ask(h.d, h.f, "/model")
+    assert h.d.guide
+    ask(h.d, h.f, request)
+    ask(h.d, h.f, "cancel")
+    assert not h.d.guide and (len(h.turns), len(h.f.ran), h.d.chat["id"]) == before
+
+
+def compare(h, question):
+    before = len(h.f.ran)
+    h.f.outputs = ["sav_ttest"]
+    offer = h.propose(question, {"mode": "all", "steps": [{"method": "ttest", "group": "gender", "targets": ["S1"]}]})
+    h.confirm(offer, allow=True)
+    assert len(h.f.ran) == before + 1 and "T-TEST" in h.f.ran[-1]
+    return h.f.text
+
+
+def test_one_chat_can_change_language_without_repeating_an_analysis(language_session):
+    h = language_session
+    d, f = h.d, h.f
+    compare(h, "男生和女生的焦虑有差别吗")
     plans = list(d.chat["plans"])
-    ask(d, f, "用英文回答")
+    ref = d._recent_result()["record_ref"]
+    switch(h, "用英文回答")
     assert lang.now == "en" and d.chat["plans"] == plans
     ask(d, f, "/check")
     assert "Check the last output" in d.log[-1][1] and "独立样本检验" in " ".join(d.log[-1][1])
+    assert ref in str(d.log[-1]) and ".155" in str(d.log[-1])
     ask(d, f, "/paper")
     assert "did not differ significantly" in " ".join(d.log[-1][1])
-    ask(d, f, "请用中文回复")
+    switch(h, "请用中文回复")
     ask(d, f, "/paper")
     assert "差异不显著" in " ".join(d.log[-1][1]) and len(f.ran) == 1
+    assert d._recent_result()["record_ref"] == ref
 
 
-def test_no_translation_of_user_labels_or_technical_commands(me):
-    d, f = me
+def test_no_translation_of_user_labels_or_technical_commands(language_session):
+    h = language_session
+    d, f = h.d, h.f
     names = [x["name"] for x in d.setup["scales"]]
-    ask(d, f, "English please")
+    switch(h, "English please")
     ask(d, f, "/help")
     assert "Esc to interrupt" in f.text and [x["name"] for x in d.setup["scales"]] == names
     assert not f.ran
 
 
-def test_switches_both_ways(me):  # noqa: F811
-    d, f = me
-    f.outputs = ["sav_ttest", "sav_ttest"]
-    out = ask(d, f, "Do 男 and 女 differ in 焦虑?")
-    assert "t(321)" in out and desk.HINT == "  / commands" and "no clear difference" in " ".join(out.split()).lower()
+def test_switches_both_ways(language_session):
+    h = language_session
+    d, f = h.d, h.f
+    switch(h, "English please")
+    out = compare(h, "Do 男 and 女 differ in 焦虑?")
+    assert "t(321)" in out and desk.HINT == "  / commands" and "did not differ significantly" in " ".join(out.split())
+    sentence = d._recent_result()["result"]["steps"][0]["lines"][0]
+    assert "no clear difference" in desk.plain(sentence).lower()
     assert "did not differ significantly" in " ".join(ask(d, f, "/paper").split())
     assert plan.METHODS["ttest"].startswith("Independent") and ai.METHODS is plan.METHODS and clean.TITLES["dup"] == "Submitted twice"
     assert (d.home / "language").read_text() == "en"
-    ask(d, f, "ok")
-    assert lang.now == "en"  # Keep the current language if detection is inconclusive.
-    out = ask(d, f, "男生和女生的焦虑有没有差别")
-    assert lang.now == "zh" and "没有明显差别" in out and "  / 命令" in out
+    h.turn("ok", lambda _: "OK")
+    assert lang.now == "en"
+    switch(h, "请用中文回复")
+    out = compare(h, "男生和女生的焦虑有没有差别")
+    assert lang.now == "zh" and "差异不显著" in out and desk.HINT == "  / 命令"
+    assert "没有明显差别" in desk.plain(d._recent_result()["result"]["steps"][0]["lines"][0])
+    assert "/resume" in ask(d, f, "/help")
+    assert len(f.ran) == 2
 
 
-def test_report_is_in_one_language(me):  # noqa: F811
-    d, f = me
-    f.outputs = ["sav_ttest", "sav_ttest"]
-    ask(d, f, "男生和女生的焦虑有差别吗")
-    ask(d, f, "write the report")
+def test_report_is_in_one_language(language_session, monkeypatch):
+    h = language_session
+    d, f = h.d, h.f
+    compare(h, "男生和女生的焦虑有差别吗")
+    switch(h, "English please")
+    h.turn("write the report", preview_tool("word"))
+    assert d.asked and not d.mine() and len(f.ran) == 1
+    approve_export(monkeypatch)
+    ask(d, f, "1")
     assert len(f.ran) == 1  # Switching the report language must not rerun SPSS.
-    file = next(iter(__import__("pathlib").Path(f.data["path"]).parent.glob("*analysis report.docx")))
+    file, = d.folder().glob("*analysis report.docx")
     text = re.sub(r"<[^>]+>", "", zipfile.ZipFile(io.BytesIO(file.read_bytes())).read("word/document.xml").decode())
     assert "did not differ significantly" in text and "差异不显著" not in text
 
 
-def test_temporary_names_follow(me):  # noqa: F811
-    d, f = me
+def test_temporary_names_follow(language_session):
+    h = language_session
+    d, f = h.d, h.f
     for i, x in enumerate(d.setup["scales"], 1):
         x["name"] = f"量表{i}"
-    ask(d, f, "show me the details")
-    assert [x["name"] for x in d.setup["scales"]] == ["Scale 1", "Scale 2"]
+    switch(h, "English please")
+    h.turn("show me the details", lambda _: "Which scale would you like to inspect?")
+    assert [x["name"] for x in d.setup["scales"]] == ["量表1", "量表2"] and not d._score_offer
+    question = "Use Scale 1 and Scale 2 as the labels and show me the details."
+    labels = [{"id": x["id"], "name": f"Scale {i}", "reverse": x["reverse"]}
+              for i, x in enumerate(d.setup["scales"], 1)]
+    _, bad = h.send(question, "set_scales", {"scales": labels, "evidence": question})
+    assert not bad and d._score_offer and [x["name"] for x in d.setup["scales"]] == ["量表1", "量表2"]
+    ask(d, f, "Confirm scoring")
+    assert [x["name"] for x in d.setup["scales"]] == ["Scale 1", "Scale 2"] and not f.ran
 
 
-def test_a_chat_comes_back_in_its_language(me, tmp_path):  # noqa: F811
-    d, f = me
-    f.outputs = ["sav_ttest"]
-    ask(d, f, "Do 男 and 女 differ in 焦虑?")
+def test_a_chat_comes_back_in_its_language(language_session):
+    h = language_session
+    d, f = h.d, h.f
+    switch(h, "English please")
+    compare(h, "Do 男 and 女 differ in 焦虑?")
     lang.use("zh")
     f2 = FakeSpss(f.data["path"])
-    d2 = desk.Desk(f2, tmp_path / "r.json", ai.Config(), NoWindow())
+    d2 = desk.Desk(f2, d.home / "settings.json", ai.Config(), NoWindow())
     d2.tick(), d2.tick()
     assert "Continuing the last chat" in f2.text and lang.now == "en"
+    assert d2.chat["id"] == d.chat["id"] and not f2.ran and not d2.s.done

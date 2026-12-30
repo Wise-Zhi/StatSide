@@ -319,7 +319,7 @@ def _rewrite(file, body: bytes) -> None:
     os.fsync(file.fileno())
 
 
-def _save_checked(f: Path, body: bytes, backup: Path, expected: Source) -> None:
+def _save_checked(f: Path, body: bytes, backup: Path, expected: Source, guard=None) -> None:
     current, original = snapshot(f)
     if current != expected:
         raise changed()
@@ -334,6 +334,8 @@ def _save_checked(f: Path, body: bytes, backup: Path, expected: Source) -> None:
             tmp.write(original)
             tmp.flush()
             os.fsync(tmp.fileno())
+        if guard:
+            guard()
         # Validate and write through one handle. A path-based replace could
         # overwrite another save between the last check and the rename.
         with open(f, "r+b", buffering=0, opener=_exclusive) as file:
@@ -342,6 +344,8 @@ def _save_checked(f: Path, body: bytes, backup: Path, expected: Source) -> None:
                 raise changed()
             try:
                 _rewrite(file, body)
+                if guard:
+                    guard()  # A cancellation during the write restores the previous bytes.
                 recovery.replace(old)
             except BaseException:
                 # Ctrl+C may arrive between the write and the backup rename.
@@ -359,11 +363,11 @@ def _save_checked(f: Path, body: bytes, backup: Path, expected: Source) -> None:
             recovery.unlink(missing_ok=True)
 
 
-def save(f: Path, body: bytes, backup: Path, *, expected: Source | None = None) -> None:
+def save(f: Path, body: bytes, backup: Path, *, expected: Source | None = None, guard=None) -> None:
     """Back up the original first. Preserve the previous undo state if writing fails, including when the file is in use."""
     try:
         if expected is not None:
-            return _save_checked(f, body, backup, expected)
+            return _save_checked(f, body, backup, expected, guard)
         if not f.exists():
             return _replace(f, body)
         backup.mkdir(parents=True, exist_ok=True)

@@ -23,6 +23,10 @@ class TypedSession:
     def __init__(self, d, f):
         self.d, self.f = d, f
         self.turns, self.inputs, self.reviews, self.answer_reviews = [], [], [], []
+        self.export_reviews = []
+        self.approve_selection = True
+        self.preview_reviews = []
+        self.approve_plan = True
         self.action = None
         self.allow = False
 
@@ -89,6 +93,14 @@ class TypedSession:
             self.answer_reviews.append(request)
             kind = "clarify" if request["clarification"] else "answer"
             return json.dumps({"review_id": request["review_id"], "kind": kind, "citations": []})
+        if "export" in request["proposal"]:
+            from statside import tool_review
+            assert instructions == tool_review._EXPORT_REVIEW
+            self.export_reviews.append(request)
+            return request["review_id"] if self.approve_selection else "REJECT"
+        if "plan_preview" in request["proposal"]:
+            self.preview_reviews.append(request)
+            return request["review_id"] if self.approve_plan else "REJECT"
         self.reviews.append(request)
         return request["review_id"] if self.allow else "REJECT"
 

@@ -31,8 +31,8 @@ def _schema():
 
 
 def _invalid():
-    return L("分析提案不完整或与本次问题不符。尚未运行，请重新提问。",
-             "The proposal is incomplete or does not match the request. Nothing ran. Please ask again.")
+    return L("分析提案不完整或与本次问题不符。未提交给 SPSS，尚未运行。请核对变量名称和分析范围后重新提问。",
+             "The proposal is incomplete or does not match the request. Nothing was submitted to SPSS. Check variable names and scope, then ask again.")
 
 
 def _correction(name, args):
@@ -83,6 +83,10 @@ def _review_args(name, args, question, desk):
     return name, clean
 
 
+class _Duplicate(DataError):
+    """Only canonical method names can enter this diagnostic."""
+
+
 def _steps(desk, question, args):
     if (not question.strip() or not isinstance(args, dict) or set(args) != {"request_id", "mode", "steps"}
             or args["mode"] != "all"
@@ -112,6 +116,16 @@ def _steps(desk, question, args):
         resolved.append(item)
     if issue := intent.schema_issue(resolved):
         raise DataError(issue)
+    # Distinct variants, controls, or test rows are separate requests.
+    groups = {}
+    for item in resolved:
+        fields = {k: v for k, v in item.items() if k != "targets"}
+        groups.setdefault(json.dumps(fields, sort_keys=True), []).append(item)
+    for group in groups.values():
+        if len(group) > 1 and intent.overlaps(group, desk.s.profile, desk.setup):
+            method = group[0]["method"]
+            raise _Duplicate(L(f"方案中 {method} 有重复项目，未提交给 SPSS。",
+                               f"The proposal repeats a {method} analysis. Nothing was submitted to SPSS."))
     return resolved
 
 
@@ -172,6 +186,7 @@ class PlanningChannel:
         # Put the ID in the turn message, and check it locally on every proposal.
         self.request_id = tools.new_request_id()
         self.correction = None
+        self.duplicate = ""
         self.active, self.failed, self.sealed = True, False, False
         self.pending = self.review = None
         self.question = self.box.q
@@ -180,6 +195,8 @@ class PlanningChannel:
         self.setup = deepcopy(d.setup)
 
     def call(self, name, args):
+        if self.active and getattr(self, "duplicate", ""):
+            return {"error": self.duplicate, "executed": False}, True
         if (not self.active or self.sealed or self.failed or self.off or self.pending is not None or self.review is not None
                 or name == "analyse" or self.box.explanation_only and name != "ask_user"):
             self.failed = True
@@ -230,6 +247,10 @@ class PlanningChannel:
                 self._pending_topic = topic
                 return {"waiting": "Recorded for local review. Stop now.", "executed": False}, False
             self.pending = _steps(self.box.desk, self.question, deepcopy(args))
+        except _Duplicate as error:
+            self.failed = True
+            self.duplicate = str(error)
+            return {"error": self.duplicate, "executed": False}, True
         except (ValueError, KeyError, TypeError, ai.AIError):
             self.failed = True
             return {"error": _invalid(), "executed": False}, True
@@ -245,7 +266,7 @@ class PlanningChannel:
         pending, self.pending = self.pending, None
         review, self.review = self.review, None
         if self.failed or self.correction and pending is None and review is None:
-            raise ai.AIError(_invalid())
+            raise ai.AIError(self.duplicate or _invalid())
         if pending is None and review is None:
             return False
         d = self.box.desk

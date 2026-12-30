@@ -1,14 +1,17 @@
 """Test interruptions, lost connections and unintended disclosures during normal use."""
 
+import json
+import os
 import queue
 import time
 import types
 
 import pytest
 
-from statside import agent, ai, chats, desk, lang, plan
+from statside import agent, ai, chats, desk, editor_menu, interpretation, lang, plan
 from test_agent import FakeAgent
 from test_desk import FakeSpss, NoWindow, SAV, ask, me, my_files  # noqa: F401
+from typed_fixture import typed  # noqa: F401
 
 
 @pytest.fixture(autouse=True)
@@ -23,8 +26,41 @@ def test_questions_that_only_look_like_opening_a_file(me, q):  # noqa: F811
 
 
 @pytest.mark.parametrize("q", ["打开焦虑问卷", "找一下毕业论文文件夹", "open my survey", "import the thesis data", "帮我找找问卷"])
-def test_still_opens_files(me, q):  # noqa: F811
-    assert me[0].wants_file(q)
+def test_still_opens_files(typed, my_files, monkeypatch, q):  # noqa: F811
+    d, f = typed.d, typed.f
+    target = my_files["文档"] / "毕业论文文件夹" / "焦虑问卷.sav"
+    target.parent.mkdir()
+    target.write_bytes(SAV.read_bytes())
+    current = d.file
+    opened = []
+
+    def bridge(op, **kwargs):
+        if op == "open":
+            opened.append(kwargs["file"])
+        return f(op, **kwargs)
+
+    def local_only(folder):
+        # Do not list unrelated directories while traversing an absolute Windows path.
+        if not folder.is_relative_to(my_files["文档"]):
+            raise PermissionError
+        return os.listdir(folder)
+
+    monkeypatch.setattr(d, "bridge", bridge)
+    monkeypatch.setattr(desk.find, "os", types.SimpleNamespace(path=os.path, listdir=local_only))
+    assert d.wants_file(q) is None and d.wants_file(str(target)) is None
+    with monkeypatch.context() as guard:
+        for name in ("by_name", "by_path"):
+            guard.setattr(desk.find, name, lambda *_: pytest.fail("Unrequested local file search"))
+        typed.turn(q, lambda channel: "请提供具体路径。")
+    assert typed.turns[0][0] == q and typed.answer_reviews[0]["question"] == q
+    assert not opened and not d.pending and not d.offer and d.file == current and not f.ran
+
+    ask(d, f, f'/open "{target}"')
+    assert opened == [target.as_posix()] and f.data["path"] == target.as_posix()
+    d.tick()
+    d.tick()
+    assert d.file == target and d.s.profile["rows"] == 326 and target.name in f.text
+    assert len(typed.turns) == 1 and len(opened) == 1 and not f.ran and not d.s.done
 
 
 def test_in_other_words_is_not_a_report(me):  # noqa: F811
@@ -44,10 +80,14 @@ def test_undoing_correct_forgets_it(me, tmp_path):  # noqa: F811
 
 def test_a_surprise_does_not_close_the_assistant(me, monkeypatch):  # noqa: F811
     d, f = me
-    monkeypatch.setattr(d, "detail", lambda: 1 / 0)
+    def unexpected(question, **kwargs):
+        assert question == "详细"
+        return 1 / 0
+    monkeypatch.setattr(d, "answer", unexpected)
     ask(d, f, "详细")
     assert "出了点问题" in f.text and "ZeroDivisionError" in (d.home / "errors.txt").read_text(encoding="utf-8")
-    assert "▌ 你  /help" in ask(d, f, "/help")
+    out = ask(d, f, "/help")
+    assert "/* 你  /help */" in out and "/resume" in out and not f.ran
 
 
 def test_without_the_harness_it_stops(me, monkeypatch):  # noqa: F811
@@ -84,30 +124,34 @@ def test_waits_while_a_dialog_is_open(monkeypatch):
         b(op="state")
 
 
-def test_a_question_sent_while_busy_is_answered_next(me):  # noqa: F811
-    d, f = me
+def _submit_while_running(h, line):
+    f = h.f
     f.outputs = ["sav_ttest"]
+    step = {"method": "ttest", "targets": ["S1"], "group": "gender"}
+    proposal = h.propose("男生和女生的焦虑有没有差别", {"mode": "all", "steps": [step]})
 
     def type_more():
         f.during = None
-        f.text += "详细\n"
+        f.text += line + "\n"
     f.during = type_more
-    ask(d, f, "男生和女生的焦虑有没有差别")
-    d.tick()
-    assert "▌ 你  详细" in f.text
+    h.confirm(proposal, allow=True)
+    assert f.during is None and len(f.ran) == 1
 
 
-def test_a_number_sent_while_busy_waits_for_the_user(me):  # noqa: F811
-    d, f = me
-    f.outputs = ["sav_ttest"]
+def test_a_question_sent_while_busy_is_answered_next(typed):  # noqa: F811
+    _submit_while_running(typed, "详细")
+    assert typed.d.next == "详细"
+    typed.action = ("详细", lambda channel: "已收到")
+    typed.d.tick()
+    assert "/* 你  详细 */" in typed.f.text and not typed.d.next
+    assert len(typed.f.ran) == 1
 
-    def type_more():
-        f.during = None
-        f.text += "1\n"
-    f.during = type_more
-    ask(d, f, "男生和女生的焦虑有没有差别")
-    d.tick()
-    assert "\n> 1\n" in f.text  # The choices may have changed. Let the user choose.
+
+def test_a_number_sent_while_busy_waits_for_the_user(typed):  # noqa: F811
+    _submit_while_running(typed, "1")
+    typed.d.tick()
+    assert "\n> 1\n" in typed.f.text  # A changed menu needs a fresh Enter.
+    assert not typed.d.next and len(typed.f.ran) == 1
 
 
 def test_long_chats_are_kept_whole(me):  # noqa: F811
@@ -140,16 +184,48 @@ def test_says_how_to_add_a_key(me):  # noqa: F811
     assert "/model" in ask(d, f, "男生和女生的焦虑有没有差别") and not f.ran
 
 
-def test_plan_shows_progress_before_releasing_the_answers(me):  # noqa: F811
-    d, f = me
-    t = {"method": "ttest", "group": "gender", "targets": [d.setup["scales"][0]["id"]]}
-    d.show_plan([{"question": q, "why": "", "steps": [t], "titles": ["独立样本 t 检验"]}
-                 for q in ("假设一", "假设二")], [])
-    f.outputs = ["sav_ttest", "sav_ttest"]
-    ask(d, f, desk.GO[0])
-    progress = [x for x in f.seen if "2/2" in x]
-    assert progress and all("t(321)" not in x and ".155" not in x for x in progress)
-    assert "● StatSide  假设一" in f.text and "● StatSide  假设二" in f.text and f.text.count("t(321)") == 2
+T_TEST = {"method": "ttest", "group": "gender", "targets": ["S1"]}
+
+
+def run_approved_plan(h, question, items):
+    d, f = h.d, h.f
+    receipt, bad = h.send(question, "propose_plan", {"items": items})
+    assert not bad and receipt["waiting"] and not receipt["executed"]
+    approved = d.agreed
+    assert [item["steps"] for item in approved] == [item["steps"] for item in items]
+    for item in approved:
+        assert item["request"] == question
+        assert "".join(item["question"].split()) in "".join(f.text.split()), (item["question"], f.text)
+    assert not f.ran and not d.s.done and not h.reviews and not d.s.plans
+    f.outputs = ["sav_ttest"] * len(items)
+    h.allow = True
+    try:
+        ask(d, f, desk.GO[0])
+    finally:
+        h.allow = False
+    review, = h.reviews
+    assert review["user_message"] == question and review["proposal"]["approved_plan"] == approved
+    assert len(f.ran) == len(items) and not d.agreed
+    return approved
+
+
+def test_plan_shows_progress_before_releasing_the_answers(typed):
+    d, f = typed.d, typed.f
+    question = "男女焦虑总分做等方差独立样本 t 检验，假设一男减女，假设二女减男。"
+    items = [{"question": title, "steps": [dict(T_TEST, row="pooled", order=order)]}
+             for title, order in (("假设一", [1, 2]), ("假设二", [2, 1]))]
+    approved = run_approved_plan(typed, question, items)
+    for stage in ("1/2", "2/2"):
+        progress = [x for x in f.seen if "SPSS 正在算 " + stage in x]
+        assert progress and all("t(321)" not in x and ".155" not in x for x in progress)
+    assert len(d.s.done) == 2 and f.text.count("t(321)") == f.text.count("p = .155") == 2
+    # Only host-compiled headings may identify the results.
+    for item, record, direction, value in zip(approved, d.s.done.values(), ("男 − 女", "女 − 男"),
+                                               ("−1.426", "1.426"), strict=True):
+        assert direction in item["question"]
+        assert "●StatSide" + "".join(item["question"].split()) in "".join(f.text.split()), f.text
+        assert record["record_ref"] in f.text and record["steps"] == item["steps"]
+        assert f"t(321) = {value}" in record["result"]["steps"][0]["lines"][0]
 
 
 def test_paste_with_several_paragraphs(me):  # noqa: F811
@@ -163,39 +239,71 @@ def test_paste_with_several_paragraphs(me):  # noqa: F811
     assert "以往研究" not in chats.recap(d.log) and "假设三" not in str(d.chat)
 
 
-def test_numbers_wait_for_the_complete_explanation(me):  # noqa: F811
-    d, f = me
-    d.brain = FakeAgent(d)
-    f.outputs = ["sav_ttest"]
+def test_numbers_wait_for_the_complete_explanation(typed, monkeypatch):
+    d, f = typed.d, typed.f
+    question = "男生和女生的焦虑有没有差别"
+    wrong = "男生和女生有显著差别。写的时候照抄就行。"
+    run, review = typed.run, interpretation.ask
     seen = []
 
-    def script(box):
-        box.call("analyse", {"question": "q", "steps": [{"method": "ttest", "group": "gender", "targets": [d.setup["scales"][0]["id"]]}]})
+    def summary(text):
+        response = run(text)
+        if typed.action is None:
+            assert len(f.ran) == 1 and "completed_this_turn" in text
+            seen.append(f.text)
+            response.final_response = wrong
+        return response
+
+    def reject(owner, house, instructions, payload):
+        request = json.loads(payload)
+        if request.get("purpose") != "answer":
+            return review(owner, house, instructions, payload)
+        assert owner is d and request["draft"] == wrong
+        record, = request["records"]
+        line = record["steps"][0]["lines"][0]
+        assert "差异不显著" in line and "t(321) = −1.43" in line and "p = .155" in line
         seen.append(f.text)
-        return "男生和女生有显著差别。写的时候照抄就行。"
-    d.brain.script = [script]
-    out = ask(d, f, "男生和女生的焦虑有没有差别")
-    assert "t(321)" not in seen[0] and "正在整理结果" in seen[0]
-    assert "有显著差别" not in out and "说反了" in out and "照抄就行" not in out and out.count("t(321)") == 1
+        return json.dumps({"review_id": request["review_id"], "kind": "reject", "citations": []})
+
+    with monkeypatch.context() as mp:
+        mp.setattr(typed, "run", summary)
+        mp.setattr(interpretation, "ask", reject)
+        run_approved_plan(typed, question, [{"question": question, "steps": [T_TEST]}])
+    assert len(seen) == 2 and "正在想" in seen[0]
+    assert all("t(321)" not in x and ".155" not in x for x in f.seen)
+    assert "无法核实" in f.text and "请勿作为完整结果引用" in f.text
+    assert d.s.analysis_hold and not d.s.done and not d._recent_result()
+    ask(d, f, "/check")
+    assert "t(321)" not in f.text and len(f.ran) == 1
+
+    # Rejected turns cannot publish even their provisional SPSS numbers.
+    # A newly approved request may publish the verified result exactly once.
+    offer = typed.propose(question, {"mode": "all", "steps": [T_TEST]})
+    f.outputs = ["sav_ttest"]
+    typed.confirm(offer, allow=True)
+    assert len(f.ran) == 2 and len(d.s.done) == 1 and f.text.count("t(321)") == 1
+    assert "差异不显著" in f.text and "p = .155" in f.text
+    assert all("有显著差别" not in x and "照抄就行" not in x for x in f.seen)
 
 
 def test_typing_on_the_line_goes_back_into_the_box(me):  # noqa: F811
     d, f = me
-    for spot in ("▌ 你  打开", desk.HINT.strip(), "● StatSide  焦虑问卷.sav"):  # Click the question, instructions or an earlier answer.
+    for spot in ("/* 你  打开", editor_menu.hint().strip(), "● StatSide  焦虑问卷.sav"):  # Click the question, instructions or an earlier answer.
         clean, i = f.text, f.text.rindex(spot) + 4
         f.text = f.text[:i] + "详细" + f.text[i:]
         d.tick(), d.tick()
-        assert "\n> 详细\n" in f.text and f.text.replace("> 详细", "> ") == clean.replace("> 详细", "> ")
+        assert "\n> 详细\n" in f.text
+        assert f.text == clean.replace("\n> \n", "\n> 详细\n").replace(editor_menu.hint(), editor_menu.hint(drafting=True))
         f.text = clean.replace("> 详细", "> ")
         d.draw()
 
 
 def test_enter_on_the_line_still_sends(me):  # noqa: F811
     d, f = me
-    i = f.text.rindex(desk.HINT) + 4
+    i = f.text.rindex(editor_menu.hint()) + 4
     f.text = f.text[:i] + "/help\n" + f.text[i:]
     d.tick()
-    assert "▌ 你  /help" in f.text and "/resume" in f.text
+    assert "/* 你  /help */" in f.text and "/resume" in f.text
 
 
 def test_half_a_question_in_the_box_is_left_alone(me):  # noqa: F811
@@ -231,7 +339,7 @@ def test_fast_typing_is_never_redrawn(me):  # noqa: F811
         assert len(f.seen) == n
     f.text = f.text.replace("\n> /new", "\n> /new\n")
     d.tick()
-    assert "▌ 你  /new" in f.seen[n] and "● StatSide  新聊天。" in f.text
+    assert "/* 你  /new */" in f.seen[n] and "● StatSide  新聊天。" in f.text
 
 
 def test_our_own_columns_do_not_count_as_a_change(me, monkeypatch, tmp_path):  # noqa: F811

@@ -4,8 +4,14 @@ from copy import deepcopy
 
 import pytest
 
-from test_agent import me  # noqa: F401
-from test_desk import ask, my_files  # noqa: F401
+from statside import publication
+from test_desk import my_files  # noqa: F401
+from typed_fixture import typed_session
+
+
+@pytest.fixture
+def me(tmp_path, my_files, preserve_ui_language, monkeypatch):
+    yield from typed_session(tmp_path, monkeypatch, confirm=False)
 
 
 @pytest.mark.parametrize("q", [
@@ -20,53 +26,51 @@ from test_desk import ask, my_files  # noqa: F401
     "show the syntax", "show details", "what if I don't want a report?",
 ])
 def test_free_message_reaches_harness_without_local_actions(me, q, monkeypatch):
-    d, f, _ = me
+    d, f = me.d, me.f
     for i, scale in enumerate(d.setup["scales"], 1):
         scale["name"] = f"量表{i}"
     before = deepcopy(d.setup), d.sure
     actions = []
     def intercept(*args, **kwargs):
         actions.append("unexpected local action")
-    for operation in ("report", "pack", "get_process", "put_back", "syntax", "detail", "paper"):
+    for operation in ("write", "zip", "get_process", "put_back", "syntax", "detail", "paper"):
         monkeypatch.setattr(d, operation, intercept)
-    d.brain.script = [lambda box: "请澄清你的问题。"]
-    ask(d, f, q)
+    monkeypatch.setattr(d.s, "report", intercept)
+    monkeypatch.setattr(publication, "offer", intercept)
+    me.turn(q, lambda channel: "请澄清你的问题。")
     assert not actions and not f.ran
     assert (d.setup, d.sure) == before
-    assert len(d.brain.heard) == 1
-    assert q in d.brain.heard[0][1]
+    assert len(me.turns) == 1 and q in me.inputs[0]
+    review, = me.answer_reviews
+    assert review["question"] == q and review["draft"] == "请澄清你的问题。"
+    assert not d._score_offer and not d.pending and not d.asked and not d.agreed
+    assert not me.reviews and not d._scope_offer and not d.s.plans and not d.s.done
     assert not (d.home / "errors.txt").exists()
 
 
 def test_question_is_not_permission_for_the_tool_to_change_scoring(me):
-    d, f, _ = me
+    d, f = me.d, me.f
     before = deepcopy(d.setup), d.sure
     q = "Q3是反向题吗？"
-    def rogue(box):
-        box.call("set_scales", {"evidence": q, "scales": [
-            {"id": d.setup["scales"][0]["id"], "name": "变化", "reverse": ["Q3"]}]})
-        return "已经设置。"
-    d.brain.script = [rogue]
-    ask(d, f, q)
-    assert len(d.brain.heard) == 1
+    result, bad = me.send(q, "set_scales", {"evidence": q, "scales": [
+        {"id": d.setup["scales"][0]["id"], "name": "变化", "reverse": ["Q3"]}]}, reply="已经设置。")
+    assert len(me.turns) == 1 and not bad and result["waiting"] and d._score_offer
     assert (d.setup, d.sure) == before and not f.ran
     assert "已经设置" not in "".join(d.log[-1][1])
 
 
 def test_followup_to_disputed_scoring_is_a_message_not_an_item_list(me):
-    d, f, _ = me
+    d, f = me.d, me.f
     before = deepcopy(d.setup), d.sure
-    d.brain.script = [lambda box: "哪一题？", lambda box: "不做修改。", lambda box: "请核对。"]
-    ask(d, f, "反向题不对")
-    ask(d, f, "不要")
-    ask(d, f, "Q3 Q7")
-    assert len(d.brain.heard) == 3 and "反向题不对" in d.brain.heard[0][1]
+    me.turn("反向题不对", lambda channel: "哪一题？")
+    me.turn("不要", lambda channel: "不做修改。")
+    me.turn("Q3 Q7", lambda channel: "请核对。")
+    assert [q for q, _ in me.turns] == ["反向题不对", "不要", "Q3 Q7"]
     assert (d.setup, d.sure) == before and not f.ran
 
 
 def test_no_stale_correct_after_an_unrelated_turn(me):
-    d, f, _ = me
-    d.brain.script = [lambda box: "这是其他问题。", lambda box: "请说得更具体一点。"]
-    ask(d, f, "什么是标准差？")
-    ask(d, f, "对")
+    d, f = me.d, me.f
+    me.turn("什么是标准差？", lambda channel: "这是其他问题。")
+    me.turn("对", lambda channel: "请说得更具体一点。")
     assert not d.sure and not f.ran

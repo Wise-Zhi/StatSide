@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import secrets
 
-from . import ai, records, sample_audit, word
+from . import ai, plan, records, sample_audit, word
 from .data import DataError
 from .lang import L
 
@@ -47,14 +47,18 @@ def offer(desk, selection, kind):
             table = step.get("table") or {}
             heading = table.get("title") or title
             details = [str(spec[k]) for k in ("kind", "row", "test", "posthoc") if spec.get(k)]
+            if spec["method"] == "correlation" and not spec.get("kind"):
+                details.append(plan.correlation_kind(spec))
             if spec.get("order"):
                 details.append(" − ".join(map(str, spec["order"])))
+            if reference := spec.get("reference"):
+                details.append(L("参照 ", "Reference ") + f"{reference['field']} = {reference['level']}")
             fields = [r["record_ref"], *details, heading, sample_audit.summary(step)]
             shown.append("  " + " · ".join(x for x in fields if x))
     old = desk.mine() if kind == "word" else None
     if old and (old.resolve() != old or old.parent != folder):
         old = None
-    before = word.sha(old) if old else None
+    before = word.snapshot(old)[0] if old else None
     if kind != "word":
         shown.extend([L("包含完整原始数据，即使只选了部分结果。分享前请检查隐私。",
                         "Includes the full original dataset even for a subset of results. Check privacy before sharing."),
@@ -67,7 +71,7 @@ def offer(desk, selection, kind):
     def current(target):
         if (source != desk._publication_source() or house != desk._scope_provider()
                 or folder != desk.folder().resolve() or desk.halt
-                or target and (desk.mine() != target or target.resolve() != target or word.sha(target) != before)):
+                or target and (desk.mine() != target or target.resolve() != target or word.snapshot(target)[0] != before)):
             raise records.unavailable()
         if issue := desk._history_issue():
             raise DataError(issue)

@@ -41,6 +41,109 @@ def watch(d, f, callback=None):
     return events
 
 
+def test_history_displays_the_saved_model_topic_without_mutating_saved_text(me):
+    d, f, folder = me
+    old = other(d, folder)
+    old["title"] = "确认计分"
+    old["outline"] = {"0": ["大一焦虑的性别差异"]}
+    old["log"].append(["AI", ["一段要换行的结果" * 18 + "*/ 后半段 /*"]])
+    chats.save(d.home, old)
+    out = ask(d, f, "/history 性别差异")
+    assert "○  1  大一焦虑的性别差异" in out and "确认计分" not in out
+    out = ask(d, f, "1")
+    assert out.splitlines()[0] == "大一焦虑的性别差异"
+    comments = [row.strip() for row in out.splitlines() if row.strip().startswith("/*")]
+    assert all(row.endswith("*/") and row.count("/*") == row.count("*/") == 1 for row in comments)
+    joined = "".join(row[2:-2].strip() for row in comments)
+    assert "大一焦虑的性别差异" in out and "后半段" in joined and "*/ 后半段 /*" not in out
+    assert not any(not line for line in out.splitlines()[:-1])
+    assert all(len(line) <= 69 for line in out.splitlines() if "一段" in line)
+    assert chats.latest(d.home, old["data"])["title"] == "确认计分"
+    assert not f.ran and not d.brain.heard
+
+
+def test_two_distinct_keyboard_selections_are_required_to_activate_other_data(me):
+    from test_editor_keyboard import arrow
+
+    d, f, folder = me
+    original = d.key, d.chat["id"]
+    target = other(d, folder)
+    events = watch(d, f)
+    ask(d, f, "/resume")
+    assert d._picker and d._picked == -1
+    ask(d, f, "")
+    assert d.archive and not d.archive.selected
+    arrow(d, f, 1)
+    assert "▶  1  实验乙" in f.text
+    ask(d, f, "")
+    assert d.archive.selected and "只读预览" in f.text and "/switch" in f.text
+    assert "▶" not in f.text and d._picked == -1
+    ask(d, f, "")
+    assert original == (d.key, d.chat["id"])
+    arrow(d, f, -1)
+    assert "▶  0  返回原聊天" in f.text
+    ask(d, f, "")
+    assert not d.archive and original == (d.key, d.chat["id"])
+    ask(d, f, "/resume")
+    arrow(d, f, 1)
+    ask(d, f, "")
+    arrow(d, f, 1)
+    assert "▶  切换到" in f.text and not any(op == "open" for op, _ in events)
+    ask(d, f, "")
+    assert d.chat["id"] == target["id"] and not d.archive
+    assert [args["file"] for op, args in events if op == "open"] == [Path(target["data"]).as_posix()]
+    assert not f.ran and not d.brain.heard
+
+
+def test_no_switch_choice_for_a_missing_preview_target(me):
+    from test_editor_keyboard import arrow
+
+    d, f, folder = me
+    archived(d, folder / "missing.sav")
+    ask(d, f, "/history")
+    ask(d, f, "1")
+    assert "文件不见了" in f.text and "/switch" not in f.text
+    arrow(d, f, 1)
+    assert "▶  回到目录" in f.text
+    ask(d, f, "")
+    assert d.archive and not d.archive.selected and not f.ran and not d.brain.heard
+
+
+def test_in_place_replacement_cannot_be_hidden_by_restoring_the_file_timestamp(me):
+    import os
+    d, f, folder = me
+    old = other(d, folder)
+    path = Path(old["data"])
+    ask(d, f, "/history")
+    assert "/switch" in ask(d, f, "1")
+    st = path.stat()
+    with path.open("r+b") as stream:
+        stream.write(b"X")
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+    events = watch(d, f)
+    ask(d, f, "/switch")
+    assert not any(op == "open" for op, _ in events)
+    assert d.chat["id"] != old["id"] and not f.ran and not d.brain.heard
+
+
+def test_late_number_cannot_resume_the_next_chat_after_an_entry_disappears(me):
+    d, f, _ = me
+    one, two = archived(d, f.data["path"]), archived(d, f.data["path"])
+    initial = d.chat["id"]
+    ask(d, f, "/history 实验乙")
+    first = d.archive.rows[0]
+    removed = next(c for c in (one, two) if c["id"] == first["id"])
+    removed["title"] = "另一个窗口已经修改"
+    chats.save(d.home, removed)
+    f.just = "1\n"
+    ask(d, f, "1")
+    d.tick()
+    d.tick()
+    assert d.archive and not d.archive.selected and d.chat["id"] == initial
+    assert len(d.archive.rows) == 1 and d.archive.rows[0]["id"] != first["id"]
+    assert not d.next and not f.ran and not d.brain.heard
+
+
 def test_preview_is_local_neither_a_turn_nor_an_open(me):
     d, f, folder = me
     other(d, folder)
@@ -50,7 +153,7 @@ def test_preview_is_local_neither_a_turn_nor_an_open(me):
     events = watch(d, f)
     out = ask(d, f, "/history")
     assert "实验乙" in out and "第二份" in out and "只读" in out
-    assert any(row.startswith("*") and "实验乙" in row for row in out.splitlines())
+    assert any(row.strip().startswith("○  1  实验乙") for row in out.splitlines())
     out = ask(d, f, "1")
     assert "切换到" in out and "并继续" in out and "/switch" in out and "仅供回看的乙回答" in out
     for unrelated in ("1", "可以", "/check", "写报告", "/paper", "算一下"):

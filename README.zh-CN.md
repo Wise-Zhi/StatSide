@@ -1,5 +1,7 @@
 # StatSide · SPSS 统计助手
 
+> **Windows 源码预览版**　要试用方向键和历史切换，请[下载本分支](https://github.com/Wise-Zhi/StatSide/archive/refs/heads/preview/spss27-editor-focus.zip)，按[从源码运行](#从源码运行)准备环境并自检。已有日常安装时，可以跳过注册，打开 SPSS 后在解压目录运行 `uv run --locked statside --editor`。下方的 SPSS 在线安装语法仍安装 v0.2.1。
+
 > **请复核旧版报告。** 旧版部分分析可能漏掉筛选、分组等条件。请核对保存的语法和各组实际纳入的个案，范围不明时重新分析。
 
 [English](README.md) · [在 SPSS 中安装](#第一次使用) · [下载 v0.2.1 源码](https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.2.1.zip) · [使用指南](docs/usage.md) · [示例报告](sample/示例报告.docx) · [验证方法](validation/README.md)
@@ -15,6 +17,8 @@
 对照这道题的 [中文 Word](sample/welch-zh.docx) 与 [英文 Word](sample/welch-en.docx)。[双语回放测试](tests/test_walkthrough.py)旨在用保存的 SPSS 27 输出核对问句、组序、检验行、语法和导出正文。详见[功能与验证范围](docs/evidence.md)。
 
 ## 第一次使用
+
+下面的安装语法适用于已发布的 v0.2.1。预览版请按[源码说明](#从源码运行)操作。
 
 **在 SPSS 里安装一次。** 已注册过 StatSide 的用户请先看[升级与撤销说明](docs/installation.md#升级与撤销)。安装程序遇到冲突会停止，不会自动覆盖已有注册。
 
@@ -61,13 +65,15 @@ END PROGRAM.
 打开[模拟数据](sample/焦虑问卷_模拟.sav)，对照[练习问卷](src/statside/sample/zh/练习问卷.docx)确认焦虑量表的反向题是 Q3、Q7。以下是语法编辑器中的一段示例。不要把聊天记录当成 SPSS 命令执行。
 
 ```text
-* ▌ 你  焦虑和社会支持有关系吗
+/* 你  焦虑和社会支持有关系吗 */
 
     ● AI  焦虑越高，社会支持越低
             └ r(321) = −.34  ·  p < .001
 ```
 
-**开发版语法编辑器**把状态和菜单放在输入行上方。在最下面的 `>` 后输入，按 Enter 发送。竖条标记提问，圆点标记回答。已发出的提问随 SPSS 注释颜色显示。觉得太浅可输入 `/view plain` 切换到正文色，用 `/view color` 恢复注释色。切换仅影响这次 StatSide 会话，其他语法窗口的配色保持不变。
+**语法编辑器预览版**　在 `>` 后输入，按 Enter 发送。新菜单默认不选中任何项。按 ↑ 或 ↓ 移动，按 Enter 确认，按 Esc 取消选中。已发出的问题使用 SPSS 注释色，`● AI` 和 `● StatSide` 分别表示模型回答和程序提示。若问题颜色太浅，可输入 `/view plain` 切换到正文色，用 `/view color` 恢复。其他语法窗口的配色保持不变。
+
+**切换聊天**　左栏可跳到当前文档的不同标题。输入 `/resume` 打开历史，或用 `/resume 焦虑` 搜索。按 ↑ 或 ↓ 选聊天，再按 Enter。另一份数据的历史会先打开只读预览。核对当前文件和目标文件后，选中“切换到…并继续”并按 Enter，或输入 `/switch`。选“返回原聊天”或输入 `0` 不会切换数据。恢复旧聊天不会自动重跑分析或授权导出。
 
 这里有 326 份模拟答卷，3 份在 Q5 缺答。参加这次相关分析的是 323 对有效分数。可在[练习步骤](docs/usage.md)中核对样本量和组别顺序。
 
@@ -86,7 +92,7 @@ END PROGRAM.
 | `做个复现包` | 选择是否带上报告，导出含数据、语法和结果的 ZIP |
 | `/model`、`/resume`、`/new`、`/undo` | 选模型、续聊、新建会话或退回一步 |
 
-Word 报告汇总当前会话中设置相同的可用结果。只需要单题报告时，请先输入 `/new`，再提问和导出。
+预览版导出 Word 前会列出拟采用的记录和样本数。核对清单再确认保存。报告只使用当前会话中选定且能复核的结果。需要另开聊天时输入 `/new`。
 
 支持 `.sav`、`.zsav`、`.xlsx` 和 `.csv`。常用模板覆盖描述统计、信度、相关、独立样本和配对样本 t 检验、单因素方差分析、卡方与线性回归。常规模板由程序读取 SPSS 输出并填写统计量。在线模型可帮助理解问题、解释结果或拟写其他语法。运行自拟语法前请审阅，模型的解释也需核对。
 
@@ -114,7 +120,7 @@ SPSS 继续使用原数据。分析清洗结果时，请自行打开 `cleaned.sa
 
 ## 从源码运行
 
-需要自行管理 Python 环境时可选此方式。若从未启动过 SPSS，请先打开一次再退出。安装 [uv](https://docs.astral.sh/uv/)，将 [v0.2.1 源码](https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.2.1.zip)解压到准备长期保留的文件夹，在项目根目录打开 PowerShell。源码使用 Python 3.12。
+若从未启动过 SPSS，请先打开一次再退出。安装 [uv](https://docs.astral.sh/uv/)，将[预览版源码](https://github.com/Wise-Zhi/StatSide/archive/refs/heads/preview/spss27-editor-focus.zip)解压到准备长期保留的文件夹，在项目根目录打开 PowerShell。源码使用 Python 3.12。前两行准备环境并自检，第三行按需注册。
 
 ```powershell
 uv sync --locked --python 3.12
@@ -127,6 +133,10 @@ uv run --locked statside --register
 保留源码和虚拟环境。移动、升级或移除源码前，在原目录执行 `uv run --locked statside --unregister` 撤销注册。仅临时体验时可省略第三行，打开 SPSS 后执行 `uv run --locked statside`。
 
 [开发与打包](docs/development.md)包含自动化测试、安装包构建、旧侧边栏和扩展菜单的说明。反馈问题时请用模拟数据复现，避免在公开 Issue 中上传 API Key、真实答卷、聊天记录或未经处理的日志。
+
+## 如何核验
+
+[Windows 自动测试](.github/workflows/tests.yml)使用模拟问卷和留存的 SPSS 原表，并用 [R 独立复算](validation/r_reference.R)大一学生的 Welch 检验（女生减男生）和所有年级女生的 Spearman 相关。日常使用 StatSide 无需安装 R。语法编辑器、中文输入法和数据集切换仍需在真实 SPSS 中检验。详见[核验说明](validation/README.md)。
 
 ## 版本与许可 · Release and license
 

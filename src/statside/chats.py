@@ -8,6 +8,7 @@ import os
 import re
 import secrets
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from .lang import L
@@ -26,7 +27,67 @@ def new(data: str) -> dict:
             "why": "", "full": [], "read": [], "plans": [], "tests": {}, "stamp": "", "choices": [], "agreed": [], "background": "", "lang": "", "session": "", "time": time.time()}
 
 
-def save(home: Path, chat: dict) -> None:
+class Conflict(Exception):
+    """Another window has replaced or withdrawn this conversation."""
+
+
+def _file(home, chat):
+    name = chat["id"] + ".json"
+    if Path(name).name != name:
+        raise Conflict
+    return _shelf(home, chat["data"]) / name
+
+
+def _identity(path, revision):
+    st = path.stat()
+    return revision, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns
+
+
+def check(home, chat, cached=None):
+    """A passive resume can replace the file without advancing the turn."""
+    f = _file(home, chat)
+    try:
+        # A pending withdrawal outranks the old JSON. Only its writer may retry.
+        pending = f.with_suffix(".tmp")
+        if pending.exists() and chat.get("_pending_file") != _identity(pending, None):
+            raise Conflict
+        if "revision" not in chat:
+            return
+        if cached == _identity(f, chat["revision"]):
+            return
+        saved = json.loads(f.read_bytes())
+        if (saved["id"] == chat["id"] and saved.get("revision", saved.get("time")) == chat["revision"]
+                and os.path.normcase(saved["data"]) == os.path.normcase(chat["data"])):
+            return
+    except (FileNotFoundError, ValueError, TypeError, KeyError):
+        pass
+    raise Conflict
+
+
+@contextmanager
+def _writer(folder):
+    # A stable lock survives replacement of both the JSON and its temporary file.
+    # Closing the handle releases it, even if the writing process exits early.
+    with (folder / ".writer.lock").open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            for index, delay in enumerate(_RETRY_DELAYS):
+                if delay:
+                    time.sleep(delay)
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except PermissionError:
+                    if index == len(_RETRY_DELAYS) - 1:
+                        raise
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def save(home: Path, chat: dict, cached=None, resumed=False):
     """Skip empty chats. Write to a sibling file before replacing the original to protect against power loss."""
     if not chat["title"]:
         if not chat.get("analysis_hold"):
@@ -34,11 +95,29 @@ def save(home: Path, chat: dict) -> None:
         # A very short or locally withheld first question has no title.
         # Persist the hold so restarting cannot silently reopen a prior result.
         chat["title"] = L("未完成的请求", "Unfinished request")
-    chat["log"], chat["time"] = chat["log"][-KEEP:], time.time()
-    f = _shelf(home, chat["data"]) / f"{chat['id']}.json"
+    f = _file(home, chat)
     f.parent.mkdir(parents=True, exist_ok=True)
+    with _writer(f.parent):
+        if "revision" not in chat and f.exists():
+            raise Conflict
+        check(home, chat, cached)
+        revision = chat["revision"] if resumed and "revision" in chat else secrets.token_hex(16)
+        chat["log"], chat["time"] = chat["log"][-KEEP:], time.time()
+        chat.pop("_pending_file", None)
+        try:
+            identity = _publish(f, chat, revision)
+        except OSError:
+            pending = f.with_suffix(".tmp")
+            if pending.exists():
+                chat["_pending_file"] = _identity(pending, None)
+            raise
+        chat["revision"] = revision
+        return identity
+
+
+def _publish(f, chat, revision):
     tmp = f.with_suffix(".tmp")
-    body = json.dumps(chat, ensure_ascii=False)
+    body = json.dumps(chat | {"revision": revision}, ensure_ascii=False)
     written = False
     for index, delay in enumerate(_RETRY_DELAYS):
         if delay:
@@ -47,8 +126,9 @@ def save(home: Path, chat: dict) -> None:
             if not written:
                 tmp.write_text(body, encoding="utf-8")
                 written = True
+            identity = _identity(tmp, revision)
             tmp.replace(f)
-            return
+            return identity
         except PermissionError:
             # A Windows reader can briefly deny replacement. Retry only the file
             # operation, never a model call, SPSS command or report export.
@@ -76,6 +156,14 @@ def everything(home: Path) -> list[dict]:
     return _read((home / "chats").glob("*/*.json"))
 
 
+def unchanged(home: Path, item: dict) -> bool:
+    """A selection is a snapshot. Another editor may have withdrawn a turn since."""
+    folder = _shelf(home, item["data"])
+    # Only read an existing history file. Never interpret an in-file id as a path.
+    saved = _read(f for f in folder.glob("*.json") if f.stem == item["id"])
+    return saved == [item]
+
+
 def _read(files) -> list[dict]:
     out = []
     for f in files:
@@ -85,6 +173,8 @@ def _read(files) -> list[dict]:
             if pending.exists():
                 out.append(_placeholder(c["data"], max(c.get("time", 0), pending.stat().st_mtime)))
             else:
+                if "revision" not in c and "time" in c:
+                    c["revision"] = c["time"]
                 out.append(new("") | c)
         except (OSError, ValueError, TypeError, KeyError):
             pass
@@ -125,12 +215,13 @@ class Question(list):
     def __init__(self, lines, original: str, clarification: str = ""):
         super().__init__(lines)
         self.original, self.clarification = original, clarification
+        self.excluded = False
 
 
 def dialog(log: list) -> dict:
     """Index the transcript. Store additional text only for folded questions."""
     return {str(i): [text.original if text != [text.original] else "", text.clarification]
-            for i, (who, text) in enumerate(log) if who == "我" and isinstance(text, Question)}
+            for i, (who, text) in enumerate(log) if who == "我" and isinstance(text, Question) and not text.excluded}
 
 
 def restore_dialog(log: list, chat: dict) -> None:
@@ -163,10 +254,17 @@ def restore_dialog(log: list, chat: dict) -> None:
             log[i] = who, Question(lines, original or "\n".join(lines), clarification)
 
 
+def exclude_turn(turn) -> None:
+    """Keep the visible transcript, excluding just this rejected turn from future model sessions."""
+    if turn and turn[0] == "我" and isinstance(turn[1], Question):
+        # The pending turn and its rollback snapshot share the original message.
+        turn[1].excluded = True
+
+
 def recap(log: list) -> str:
     """Reseed a new Harness session from the same chat, never from its output."""
     turns = [{"user": text.original, **({"clarification": text.clarification} if text.clarification else {})}
-             for who, text in log[-KEEP:] if who == "我" and isinstance(text, Question)]
+             for who, text in log[-KEEP:] if who == "我" and isinstance(text, Question) and not text.excluded]
     if not turns:
         return ""
     history = json.dumps(turns, ensure_ascii=False)

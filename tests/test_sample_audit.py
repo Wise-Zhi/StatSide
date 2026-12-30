@@ -9,6 +9,7 @@ import pytest
 from statside import package, server, tools
 from statside.data import DataError
 from test_desk import ask, my_files  # noqa: F401
+from test_pooled_guard import blocked_access
 from test_results import REAL, STEPS
 from typed_fixture import typed  # noqa: F401
 
@@ -49,17 +50,15 @@ def reject_wrong_subset(h):
 
 def check_blocked_views(h, questions):
     d, f = h.d, h.f
-    requests = {"看语法": ("show_result", {"view": "syntax"}),
-                "写报告": ("write_report", {}), "做个复现包": ("make_package", {})}
+    previous, = d.s.done.values()
+    ref = previous["record_ref"]
     for q in questions:
         if q.startswith("/"):
             ask(d, f, q)
         else:
-            out, bad = h.send(q, *requests[q])
-            if q == "看语法":
-                assert not bad and out["waiting"] and "CORRELATIONS" not in last(d)
-            else:
-                assert bad and "error" in out
+            # Try the actual earlier record, including both evidence and preview tools.
+            text = blocked_access(h, q, ref, view="syntax" if q == "看语法" else None)
+            assert "CORRELATIONS" not in text and "r(321)" not in text
         assert "没有可用" in last(d) and "r(321)" not in last(d), (q, last(d))
         assert not d.mine() and not d.asked and len(f.ran) == 1
 

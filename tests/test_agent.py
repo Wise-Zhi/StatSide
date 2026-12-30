@@ -691,7 +691,8 @@ def test_cursor_goes_back_when_the_window_comes_forward(me):
     assert len(put) == 2 and put[0] == put[1]  # Correct the caret only once so the user stays in control.
     f.text = "/" + f.text  # Text was entered at the top.
     d.tick(), d.tick()
-    assert "/resume" in f.text and f.text.startswith("* ▌ 你  打开") and f.text.endswith("\n> /\n")
+    assert "/resume" in f.text and f.text.startswith("数据与对话\n")
+    assert "/* 你  打开 焦虑问卷.sav */" in f.text and f.text.endswith("\n> /\n")
 
 
 # ---------- Choices and analysis plans ----------
@@ -701,7 +702,8 @@ def test_a_number_is_as_good_as_typing(me):
     d.brain.script = [lambda box: box.call("read_document", {"name": "调查问卷.txt"})[0]["text"][2:6] + "。"]
     ask(d, f, "2")
     assert d.pending and not d.brain.heard
-    assert "▌ 你  可以" in ask(d, f, "1") and "焦虑量表。" in f.text
+    assert "/* 你  可以 */" in ask(d, f, "1") and "焦虑量表。" in f.text
+    assert len(d.brain.heard) == 1 and not d.pending and not d._read_access
 
 
 def test_ai_asks_with_options(me):
@@ -712,7 +714,8 @@ def test_ai_asks_with_options(me):
         return ""
     d.brain.script = [unsure, lambda box: "好，看社会支持。"]
     out = ask(d, f, "帮我看看分数")
-    assert "想看哪个分数？" in out and "2  看社会支持" in out
+    assert "想看哪个分数？" in out and "○  看社会支持" in out and "▶" not in out
+    assert d.choices == ["看焦虑", "看社会支持"]
     assert "只有 1 到 2" in ask(d, f, "7")
     ask(d, f, "2")
     assert "<user_message>\n看社会支持\n</user_message>" in d.brain.heard[1][1]

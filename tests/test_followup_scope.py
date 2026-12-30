@@ -6,7 +6,7 @@ import pytest
 from statside import ai, package
 from statside.data import DataError
 from test_desk import ask, my_files  # noqa: F401
-from test_pooled_guard import pooled_plan, survey_window  # noqa: F401
+from test_pooled_guard import blocked_access, pooled_plan, survey_window  # noqa: F401
 from typed_fixture import typed  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures("preserve_ui_language")
@@ -128,18 +128,15 @@ def test_editor_does_not_inherit_the_full_sample(survey_window, tmp_path, previo
         assert d.s.adjustment_pending
     if previous == SPLIT:
         assert d.s.sample_pending
+    ref = next(reversed(d.s.done.values()))["record_ref"] if ran else "SS-00000000"
     for command in ("/check", "/paper", "看语法", "写报告"):
         if command.startswith("/"):
             ask(d, f, command)
-        elif command == "看语法":
-            out, bad = h.send(command, "show_result", {"view": "syntax"})
-            assert not bad and out["waiting"]
+            text = " ".join(d.log[-1][1])
         else:
-            out, bad = h.send(command, "write_report", {})
-            assert bad and out["error"] and not d.asked
-        text = " ".join(d.log[-1][1])
+            text = blocked_access(h, command, ref, view="syntax" if command == "看语法" else None)
         assert "没有可用" in text
-        assert not any(s in text for s in ("r(321)", "CORRELATIONS", "323"))
+        assert not any(s in text for s in ("r(321)", "CORRELATIONS", "323", ref))
     assert d.mine() is None and f.ran == ran and len(h.reviews) == reviews
     with pytest.raises(DataError):
         d.s.report({"setup": d.setup})

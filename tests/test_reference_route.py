@@ -10,7 +10,7 @@ import pyreadstat
 import pytest
 
 import test_desk
-from statside import ai, answers, intent, interpretation, package, plan, scope_review
+from statside import ai, answers, chats, intent, interpretation, package, plan, scope_review
 from statside.data import DataError, Variable, to_sav_bytes
 from test_desk import ask, me, my_files  # noqa: F401
 from test_proposal import pilot  # noqa: F401
@@ -36,7 +36,9 @@ def answer_turn(script, question):
     def review_answer(client, house, instructions, payload):
         data = json.loads(payload)
         assert client is script.d and house == client._scope_provider() and instructions == answers.REVIEW
-        assert set(data) == {"purpose", "review_id", "question", "draft", "records", "inspections", "clarification"}
+        assert set(data) == {"purpose", "review_id", "question", "draft", "records", "inspections",
+                             "clarification", "prior_clarification"}
+        assert data["prior_clarification"] is None  # A reference picker is not a prior AI question.
         assert data["purpose"] == "answer" and data["question"] == question
         assert data["draft"] == "This text must never authorize execution."
         assert not data["records"] and not data["inspections"] and data["clarification"] is None
@@ -339,6 +341,18 @@ def test_mismatches_fail_before_compilation(pilot, change, monkeypatch):
     offer = confirm_roles(pilot)
     prepare = d.s._prepare_tool
     attempted = []
+    original = d.chat
+    if change == "chat":
+        # A save conflict retires this conversation. Check its hold before
+        # new_chat clears session state for the replacement conversation.
+        fresh = d.fresh
+
+        def check_before_reset():
+            assert d.chat is original and d.s.analysis_hold and d.chat["analysis_hold"]
+            assert not d.s.plans and not d.s.done and not d.s._tool_tickets
+            fresh()
+
+        monkeypatch.setattr(d, "fresh", check_before_reset)
 
     def tamper(q, setup, steps, **flags):
         # Corrupt one value between the reviewed handoff and the real compiler.
@@ -397,7 +411,15 @@ def test_mismatches_fail_before_compilation(pilot, change, monkeypatch):
     monkeypatch.setattr(d.s, "_prepare_tool", tamper)
     select_level(pilot, "参照组 大一", chosen())
     assert attempted == [QUESTION] and not d.s._tool_tickets and not d.s.done
-    assert not f.ran and not d.s.plans and d.s.analysis_hold
+    assert not f.ran and not d.s.plans
+    if change == "chat":
+        assert d.chat is not original and d.chat["id"] not in {offer.chat, original["id"]}
+        assert not d.chat["session"] and not d.chat["plans"] and not d.sure
+        saved, = chats.every(d.home, f.data["path"])
+        assert saved["id"] == offer.chat and saved["analysis_hold"] and saved["adjustment_pending"]
+        assert not saved["plans"] and not saved["session"]
+    else:
+        assert d.s.analysis_hold
 
 
 def capture_prepared(pilot, monkeypatch, choice, steps, question=QUESTION):

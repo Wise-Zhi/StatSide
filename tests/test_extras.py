@@ -10,14 +10,19 @@ import pytest
 
 from statside import agent, desk, free, package, plan, process, report, word
 from statside.data import DataError
+from statside.process import ready as local_process
 from test_agent import me  # noqa: F401
 from test_desk import ask, my_files  # noqa: F401
-from test_free import FACTOR, OK, go, live, propose_factor, spss_says, step  # noqa: F401
+from test_free import FACTOR, OK, approve_syntax, go, live, spss_says, step, syntax_preview  # noqa: F401
+from export_fixture import approve_export, preview_tool
+from typed_fixture import typed  # noqa: F401
 
 
 @pytest.fixture(autouse=True)
 def no_process(tmp_path, monkeypatch):
     monkeypatch.setattr(process, "HOME", tmp_path / "mine")
+    monkeypatch.setattr(desk.spss, "home", lambda: None)
+    monkeypatch.setattr(free, "_apa", lambda: None)
 
 
 # ---------- Code blocks ----------
@@ -49,39 +54,51 @@ def test_input_box_is_still_found_below_a_code_block(me):  # noqa: F811
     assert "SPSS 语法" in f.text and d.box(f.text) == "半句"
 
 
-def test_only_real_syntax_goes_in_unchecked(me):  # noqa: F811
-    d, f, _ = me
-    d.brain.script = [lambda box: "可以这样写：\n```spss\nFREQUENCIES VARIABLES=age\n  /NTILES=17.\n```\n这样就行。",
-                      lambda box: "结果是\n```\n相关 r = .876\n```\n就这些。", lambda box: "```\nHOST COMMAND=['del 99'].\n```"]
-    out = ask(d, f, "频率的语法怎么写")
-    assert "/NTILES=17." in out and "SPSS 语法" in out and "```" not in out
-    assert ".876" not in ask(d, f, "相关多少") and "del 99" not in ask(d, f, "怎么删文件")
+def test_only_real_syntax_goes_in_unchecked(typed):
+    d, f = typed.d, typed.f
+    valid = step("FREQUENCIES VARIABLES=age\n  /NTILES=17.", "频率")
+    result, bad = typed.send("频率的语法怎么写", "propose_syntax", {"steps": [valid]})
+    assert not bad and result["waiting"] and d.asked
+    assert "/NTILES=17." in f.text and "SPSS 语法" in f.text and "```" not in f.text
+    ask(d, f, "不用")
+    typed.turn("相关多少", lambda _: "结果是\n```\n相关 r = .876\n```\n就这些。")
+    assert ".876" not in f.text and "无法核实" in str(d.log[-1])
+    typed.turn("怎么删文件", lambda _: "```\nHOST COMMAND=['del 99'].\n```")
+    assert "del 99" not in f.text and not d.asked
+    result, bad = typed.send("怎么删文件", "propose_syntax", {"steps": [step("HOST COMMAND=['del 99'].")]})
+    # Recording the envelope precedes compilation when the SDK turn closes.
+    assert not bad and result["waiting"] and not result["executed"]
+    assert all("del 99" not in frame and ".876" not in frame for frame in f.seen)
+    assert d.s.analysis_hold and not d.asked
+    assert not f.ran and not d.s.done and not typed.reviews
 
 
 def test_half_written_code_is_not_shown():
     assert agent.split_code("先这样：\n```spss\nFREQ") == [(False, "先这样：\n")]
 
 
-def test_ai_written_syntax_is_shown_and_full_syntax_on_request(me):  # noqa: F811
-    d, f, _ = me
-    d.bridge = spss_says(f)
-    preview, response = did(d, f)
+def test_ai_written_syntax_is_shown_and_full_syntax_on_request(typed):
+    d, f = typed.d, typed.f
+    preview, response = did(typed)
     assert "SPSS 语法" in preview and "DATASET COPY" in preview and "/EXTRACTION PC." in preview
     # The result shows the model's block. Review and "show syntax" include the wrapper.
     assert "SPSS 语法" in response and "/EXTRACTION PC." in response and "DATASET COPY" not in response
-    ask(d, f, "看语法")
+    record, = d.s.done.values()
+    _, bad = typed.send("看语法", "show_result", {"view": "syntax", "record_ref": record["record_ref"]})
     out = "\n".join(d.log[-1][1])
+    assert not bad and record["record_ref"] in out
     assert "COMPUTE Q3_R" in out and "DATASET ACTIVATE 数据集1." in out and f.hidden == [True, False]
 
 
 # ---------- Ask before creating extra files ----------
 
-def did(d, f):
-    d.brain.script = [propose_factor, lambda _: "好了。"]
-    preview = ask(d, f, "帮我做因子分析")
+def did(h):
+    d, f = h.d, h.f
+    d.bridge = spss_says(f)
+    preview = syntax_preview(h)
     assert "静默试跑" in preview and not f.hidden and not d.s.done
     before = len(d.log)
-    ask(d, f, "同意")
+    approve_syntax(h)
     assert f.hidden == [True, False] and len(d.s.done) == 1
     return preview, "\n".join(line for _, lines in d.log[before:] for line in desk.paint(lines, d.cols))
 
@@ -90,48 +107,67 @@ def words(f):
     return [p["text"] for p in word.read(f)]
 
 
-def test_ai_cannot_make_files_on_its_own(me):  # noqa: F811
-    d, f, folder = me
-    d.bridge = spss_says(f)
-    did(d, f)
-    d.brain.script = [lambda box: str(box.call("write_report", {}))[:0]]
-    assert "生成 Word 报告？" in ask(d, f, "结果说明什么") and not list(folder.glob("*.docx"))
-    assert "好，不做" in ask(d, f, "不用") and not list(folder.glob("*.docx"))
-    d.brain.script = [lambda box: str(box.call("make_package", {}))[:0], lambda box: "嗯。"]
-    ask(d, f, "我要投稿了")
-    ask(d, f, "先说说结论")  # An unrelated reply cancels the pending question.
-    assert not d.offer and not list(folder.glob("*.zip"))
+def test_ai_cannot_make_files_on_its_own(typed):
+    d, f, folder = typed.d, typed.f, typed.d.folder()
+    did(typed)
+    typed.turn("结果说明什么", preview_tool("word"))
+    assert "仅导出以下结果到 Word" in f.text and d.asked and not list(folder.glob("*.docx"))
+    cancelled = d.asked[0]
+    assert "好，不做" in ask(d, f, "不用")
+    cancelled()
+    assert not list(folder.glob("*.docx"))
+    typed.turn("我要投稿了", preview_tool("zip"))
+    stale = d.asked[0]
+    typed.turn("先说说结论", lambda _: "嗯。")
+    stale()
+    assert not d.offer and not list(folder.glob("*.zip")) and f.hidden == [True, False]
 
 
-def test_second_report_asks_update_or_new(me):  # noqa: F811
-    d, f, folder = me
-    d.bridge = spss_says(f)
-    did(d, f)
-    ask(d, f, "写报告")
-    assert len(list(folder.glob("*.docx"))) == 1
-    assert "已经有一份" in ask(d, f, "写报告")
-    assert "更新好了" in ask(d, f, "1") and len(list(folder.glob("*.docx"))) == 1
-    one = d.mine()
+def test_second_report_asks_update_or_new(typed, monkeypatch):
+    d, f, folder = typed.d, typed.f, typed.d.folder()
+    did(typed)
+
+    def save(choice):
+        with monkeypatch.context() as approval:
+            approve_export(approval)
+            return ask(d, f, choice)
+
+    typed.turn("写报告", preview_tool("word"))
+    assert not d.mine() and not list(folder.glob("*.docx"))
+    save("1")
+    one, = folder.glob("*.docx")
+    assert one == d.mine()
+    typed.turn("写报告", preview_tool("word"))
+    assert "另存新文件" in f.text and "覆盖 " + one.name in f.text and len(d.asked) == 3
+    assert "更新好了" in save("2") and list(folder.glob("*.docx")) == [one]
     word.edit(one, [{"n": 1, "text": "我的标题"}], set(), d.home / "word")
-    assert "又改过" in ask(d, f, "写报告")
-    ask(d, f, "1")  # Save edits to a separate file by default.
+    edited = one.read_bytes()
+    typed.turn("写报告", preview_tool("word"))
+    assert len(d.asked) == 3 and "覆盖 " + one.name in f.text and "会替换当前内容" in f.text
+    assert one.read_bytes() == edited
+    save("1")
     assert len(list(folder.glob("*.docx"))) == 2 and words(one)[0] == "我的标题"
+    assert d.mine() != one and one.read_bytes() == edited and f.hidden == [True, False]
 
 
 @pytest.mark.parametrize("pick,has", [("1", False), ("2", True)])
-def test_package_holds_a_report_only_if_wanted(me, pick, has, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(desk.connect, "house", lambda *_: None)
-    d, f, folder = me
-    d.bridge = spss_says(f)
-    did(d, f)
-    ask(d, f, "做个复现包")
-    preview = ask(d, f, pick)
+def test_package_holds_a_report_only_if_wanted(typed, pick, has, monkeypatch):
+    d, f, folder = typed.d, typed.f, typed.d.folder()
+    did(typed)
+    mode = {"1": "zip", "2": "zip_with_word"}[pick]
+    typed.turn("做个含报告的复现包" if has else "只做复现包，不带报告", preview_tool(mode))
+    assert d.asked and "data.sav" in str(d.log[-1]) and ("report.docx" in str(d.log[-1])) is has
+    with monkeypatch.context() as approval:
+        approve_export(approval)
+        preview = ask(d, f, "1")
     assert "静默重跑" in preview and "FACTOR" in preview and not list(folder.glob("*.zip"))
     assert f.hidden == [True, False]
     ask(d, f, "同意")
     assert f.hidden == [True, False, True]
-    with zipfile.ZipFile(next(folder.glob("*.zip"))) as z:
+    archive, = folder.glob("*.zip")
+    with zipfile.ZipFile(archive) as z:
         assert ("report.docx" in z.namelist()) is has and ("report.docx" in z.read("README.txt").decode("utf-8-sig")) is has
+        assert z.read("data.sav") == d.s.content and "FACTOR" in z.read("analysis.sps").decode("utf-8-sig")
 
 
 # ---------- Word edits ----------
@@ -188,26 +224,20 @@ def test_keeps_the_look_of_a_document_made_in_word(tmp_path):
     assert not re.search(r"<w:rPr>(?:(?!</w:rPr>).)*<w:rFonts(?:(?!</w:rPr>).)*<w:rFonts", out)
 
 
-def test_ai_edits_the_report_and_it_can_go_back(me):  # noqa: F811
-    d, f, folder = me
-    d.bridge = spss_says(f)
-    ask(d, f, "对")
-    did(d, f)
-    d.write()
-    d.draw()
-    before = d.mine().read_bytes()
-
-    def script(box):
-        got = box.call("read_word", {})[0]["paragraphs"]
-        assert box.call("edit_word", {"changes": [{"n": got[0]["n"], "text": "大学生焦虑研究"}]})[1] is False
-        assert box.call("edit_word", {"changes": [{"n": 1, "text": "x"}], "name": "../a.docx"})[1]
-        return "标题改了。"
-    d.brain.script = [script]
-    out = ask(d, f, "把标题改成大学生焦虑研究")
-    assert "大学生焦虑研究" in out and d.asked and d.mine().read_bytes() == before
-    assert "标题改了。" not in out
+def test_ai_edits_the_report_and_it_can_go_back(typed, monkeypatch):
+    from test_report_edit_guard import preview_title, publish_report
+    d, f = typed.d, typed.f
+    path = publish_report(typed, monkeypatch)
+    before = path.read_bytes()
+    preview_title(typed, path, "大学生焦虑研究", "把标题改成大学生焦虑研究")
+    assert "大学生焦虑研究" in f.text and d.asked and d.mine().read_bytes() == before
+    assert "已经修改。" not in f.text
     assert "改好了" in ask(d, f, "1") and words(d.mine())[0] == "大学生焦虑研究"
     assert "改回去了" in ask(d, f, "/undo word") and d.mine().read_bytes() == before
+    _, bad = typed.send("改另一个文件", "edit_word",
+                        {"changes": [{"n": 1, "text": "x"}], "name": "../a.docx"}, reply="")
+    assert bad and not d.asked and path.read_bytes() == before
+    assert len(f.ran) == 1
 
 
 def test_someone_elses_word_file_only_when_named(me):  # noqa: F811
@@ -287,22 +317,52 @@ def test_nothing_is_downloaded_until_the_user_agrees(me, site):  # noqa: F811
     assert not site.seen and not process.ready()
 
 
-def test_downloads_after_yes_and_goes_on_with_the_question(me, site):  # noqa: F811
-    d, f, _ = me
+@pytest.fixture
+def download(typed, site, monkeypatch):
+    # Resolve only the fake macro in the isolated HOME set by no_process.
+    monkeypatch.setattr(process, "ready", local_process)
+    assert not process.ready() and not site.seen
+
+    def offer(question):
+        result, bad = typed.send(question, "get_process", {}, reply="")
+        assert not bad and result["waiting"] and len(typed.d.asked) == 2 and not site.seen
+
+    def consent(answer, question, then):
+        followup = f"PROCESS 装好了。接着做用户刚才要的：{question}"
+        typed.action = (followup, then)
+        try:
+            out = ask(typed.d, typed.f, answer)
+        finally:
+            typed.action = None
+        assert typed.turns[-1][0] == followup
+        return out
+
+    return offer, consent
+
+
+def test_downloads_after_yes_and_goes_on_with_the_question(typed, site, download):
+    d, f = typed.d, typed.f
     d.bridge = spss_says(f)
+    assert d.sure and not site.seen and not f.hidden
+    offer, consent = download
+    question = "社会支持是不是中介，要 bootstrap"
 
     def after(box):
-        got, bad = box.call("analyse", {"question": "中介", "steps": [MED]})
-        assert not bad and "waiting" in got, got
+        assert process.ready().read_bytes() == SPS
+        got, bad = box.call("propose_syntax", {"request_id": box.request_id, "steps": [MED]})
+        assert not bad and got["waiting"] and not got["executed"], got
         return ""
-    d.brain.script = [lambda box: str(box.call("get_process", {}))[:0], after, lambda _: "做好了。"]
-    ask(d, f, "社会支持是不是中介，要 bootstrap")
-    out = ask(d, f, "1")
+    offer(question)
+    out = consent("1", question, after)
     assert site.seen == [process.PAGE, "https://www.afhayes.com/public/processv51.zip"]
     assert process.ready().read_bytes() == SPS and "PROCESS 5.1 装好了" in out
     assert "INSERT FILE" in "\n".join(d.log[-1][1]) and "/boot=5000" in out and not f.hidden, out
-    assert "做好了" in ask(d, f, "同意") and f.hidden == [True, False]
-    assert "社会支持是不是中介" in d.brain.heard[-1][1] and "已经装好了" in ask(d, f, "安装 PROCESS")
+    assert d.asked and not typed.reviews and not d.s.done
+    assert "做好了" in approve_syntax(typed, lambda _: "做好了。") and f.hidden == [True, False]
+    assert question in typed.inputs[-1] and len(d.s.done) == 1
+    result, bad = typed.send("安装 PROCESS", "get_process", {}, reply="已经装好了。")
+    assert not bad and result["installed"] and result["version"] == "5.1"
+    assert "已经装好了" in f.text and len(site.seen) == 2
 
 
 def test_odd_downloads_are_refused(site, monkeypatch):
@@ -345,12 +405,24 @@ def test_text_output_is_read_and_compared():
 
 
 @pytest.mark.parametrize("yes", ["是", "可以", "同意", "下载", "yes"])
-def test_plain_yes_also_counts_as_agreeing(me, site, yes):  # noqa: F811
-    d, f, _ = me
-    ask(d, f, "下载 PROCESS")
-    assert "只有 1 到 2" in ask(d, f, "5") and not site.seen
-    ask(d, f, yes)
-    assert process.ready()
+def test_plain_yes_also_counts_as_agreeing(typed, site, yes, download):
+    d, f = typed.d, typed.f
+    offer, consent = download
+    question = "下载 PROCESS"
+    offer(question)
+    assert len(d.asked) == 2 and "只有 1 到 2" in ask(d, f, "5") and not site.seen
+    delayed = d.asked[0]
+    if yes in {"是", "下载"}:
+        typed.turn(yes, lambda _: "收到。")
+        delayed()
+        assert not site.seen and not process.ready() and not d.asked
+        assert f"<user_message>\n{yes}\n</user_message>" in typed.inputs[-1]
+        offer(question)
+        consent("1", question, lambda _: "收到。")
+    else:
+        consent(yes, question, lambda _: "收到。")
+    assert process.ready().read_bytes() == SPS
+    assert site.seen == [process.PAGE, "https://www.afhayes.com/public/processv51.zip"] and not f.ran
 
 
 def test_only_one_place_in_the_program_downloads_files():

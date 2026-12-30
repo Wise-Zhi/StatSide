@@ -194,7 +194,8 @@ def test_new_chat_cancels_unconfirmed_edits(me):
     ask(d, f, "/new")
     delayed()
     assert not d.asked and not d.offer and not d.agreed and not d.pending
-    assert d._score_offer and d.choices == ["对", "不对"] and not d._read_access
+    assert d._score_offer and d.choices == ["确认计分", "不对"] and not d._read_access
+    assert "确认计分" in f.text and not d.sure and not f.ran
     assert doc.read_bytes() == before
 
 

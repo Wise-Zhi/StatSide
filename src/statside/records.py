@@ -16,7 +16,13 @@ def unavailable():
 
 
 def _source(desk):
+    was_held = desk.s.analysis_hold
     if issue := desk.s.hold_message() or desk._history_issue() or desk._stale_request():
+        # A live-data or history mismatch changes the answer binding. Preserve
+        # the host's original reason before the model can submit any more text.
+        box = getattr(desk, "_turn_box", None)
+        if box is not None and not was_held and desk.s.analysis_hold and not box.scope_block:
+            box.scope_block = issue
         raise DataError(issue)
     if not desk.key:
         raise unavailable()
@@ -53,6 +59,11 @@ def _describe(run, i, *, evidence=False):
     summary = {"id": f"{run['record_ref']}/{i + 1}", "step": i + 1, "method": step["method"],
                "title": run["titles"][i], "sample": sample_audit.summary(item),
                "arguments": {k: v for k, v in step.items() if k not in {"method", "syntax", "reason", "title", "reference"}}}
+    if step["method"] == "correlation":
+        from .plan import correlation_kind
+        summary["arguments"]["kind"] = correlation_kind(step)
+    if reference := step.get("reference"):
+        summary["arguments"]["reference"] = {k: reference[k] for k in ("field", "level")}
     if evidence:
         # Custom syntax can print arbitrary case-level data. Never send raw logs, rows or paths.
         summary.update(sources=item.get("sources", []), viewer_only=bool(item.get("free")))
@@ -131,6 +142,24 @@ class Selection:
             if not selected:
                 raise unavailable()
             return selected
+
+    def review_selection(self, desk, kind):
+        """Describe the sealed selection without rows, tables, custom code, paths or past messages."""
+        session = _source(desk)
+        with session.lock:
+            index = _index(session, desk.setup)
+            available = {(key, i): _describe(r, i) for key, r in index.items() for i in range(len(r["steps"]))}
+            steps = []
+            for ref, seal in zip(self.ids, self.seals, strict=True):
+                run, n = _get(index, ref)
+                if run["_record_id"] != seal:
+                    raise unavailable()
+                steps.extend(available[run["record_ref"], i] for i in _positions(run, n))
+            if not steps:
+                raise unavailable()
+            return {"format": kind, "ids": list(self.ids), "selected_steps": steps,
+                    "available_step_ids": [s["id"] for s in available.values()],
+                    "available_steps": list(available.values())}
 
 
 def evidence(desk, ref, step, seen):

@@ -61,18 +61,24 @@ class Request:
         binding = desk._publication_source(), desk.brain, desk._scope_provider()
         return cls(kind, path, question, binding, _identity(desk, path))
 
-    def check(self, desk):
+    def _check_binding(self, desk):
         source, brain, provider = self.binding
         if (brain is not desk.brain or source != desk._publication_source() or provider != desk._scope_provider()
                 or self.identity != _identity(desk, self.path)):
             raise expired()
 
+    def check(self, desk):
+        # The active values can change without changing the SPSS name or path.
+        self._check_binding(desk)
+        desk.s.require_live(desk.setup)
+        self._check_binding(desk)
+
     def document(self, desk):
-        self.check(desk)
         if self.kind != "read":
             raise expired()
-        source, body = word.snapshot(self.path)
         self.check(desk)
+        source, body = word.snapshot(self.path)
+        self._check_binding(desk)
         if source.identity != self.identity:
             raise expired()
         return source, body

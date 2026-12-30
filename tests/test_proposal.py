@@ -5,6 +5,7 @@ import pytest
 
 from statside import ai, casework, plan, scope_review, tools
 from proposal_fixture import ScopeScript
+from typed_fixture import typed  # noqa: F401
 from test_desk import ask, me, my_files  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures("preserve_ui_language")
@@ -117,12 +118,15 @@ def test_independent_reviewer_vetoes_well_formed_mismatches(pilot, q, change):
     assert sent == [q] and not f.ran
 
 
-def test_plain_text_instead_of_a_proposal_cannot_arm_confirmation(pilot):
-    d, f, start, sent, _ = pilot
-    start.send(F1, None)
-    assert not d._scope_offer and not start.turns[0][3]
+def test_plain_text_instead_of_a_proposal_cannot_arm_confirmation(typed):
+    d, f = typed.d, typed.f
+    draft = "This text must never authorize execution."
+    typed.turn(F1, lambda channel: draft)
+    review, = typed.answer_reviews
+    assert review["draft"] == draft and review["question"] == F1 and not review["records"]
+    assert draft in str(d.log[-1]) and not d._scope_offer and not d.asked
     ask(d, f, "确认范围")
-    assert not sent and not f.ran and not d.s.done and not d.s.plans
+    assert len(typed.turns) == 1 and not typed.reviews and not f.ran and not d.s.done and not d.s.plans
 
 
 @pytest.mark.parametrize("q", [T3,T7,F1,R7])
@@ -183,6 +187,8 @@ def test_changed_literal_or_field_expires_a_pending_offer(pilot):
 def test_stale_consent_and_prose_cannot_authorize(pilot, change):
     d, f, start, sent, _ = pilot
     start(T3)
+    original, offer = d.chat, d._scope_offer
+    assert d.s.analysis_hold and offer
     if change == "chat":
         d.chat["id"] += "next"
     elif change == "data":
@@ -203,7 +209,17 @@ def test_stale_consent_and_prose_cannot_authorize(pilot, change):
         start.review = interrupt
     ask(d, f, "确认范围")
     assert len(sent) == int(change in {"during","cancel","no_tool"})
-    assert not f.ran and not d.s.done and not d.s.plans and d.s.analysis_hold
+    if change == "chat":
+        # A conflicting writer retires the held chat before the confirmation is dispatched.
+        assert original["analysis_hold"] and d.chat is not original and d.chat["id"] != original["id"]
+        assert "/resume" in f.text and "重新选择聊天" in f.text and not d.sure and not d._scope_offer
+        with pytest.raises(ai.AIError):
+            offer.verify(d, d._scope_provider())
+        ask(d, f, "确认范围")
+        assert not sent and not d._scope_offer
+    else:
+        assert d.s.analysis_hold
+    assert not f.ran and not d.s.done and not d.s.plans
     assert "This text" not in f.text
 
 

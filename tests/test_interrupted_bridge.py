@@ -55,7 +55,10 @@ def test_closed_channel_interrupts_current_turn_and_survives_restart(typed):
     # The original SDK turn cannot ask the failed connection to rerun or publish.
     calls = [channel.call("analyse", {"question": q, "steps": steps}) for _ in range(3)]
     calls.append(channel.call("write_report", {}))
-    assert submitted == ["run"] and len(calls) == 4 and all(bad for _, bad in calls)
+    calls.append(channel.call("make_package", {}))
+    calls.append(channel.call("propose_analysis", {"request_id": channel.request_id, **args}))
+    calls.append(channel.call("preview_report", {"ids": [ref], "format": "word"}))
+    assert submitted == ["run"] and len(calls) == 7 and all(bad for _, bad in calls)
     assert all("private bridge details" not in str(response) for response, _ in calls)
     assert d.s.analysis_hold and list(d.s.done) == first and not d.s.plans and not d.s._tool_tickets
     saved = chats.latest(d.home, d.data["path"])
@@ -66,14 +69,29 @@ def test_closed_channel_interrupts_current_turn_and_survives_restart(typed):
     for command in ("确认范围", "/check", "/paper"):
         ask(d, f, command)
         assert ref not in str(d.log[-1]) and "r(321)" not in str(d.log[-1]) and not d.mine()
-    for command, tool, params in (("看语法", "show_result", {"view": "syntax"}),
-                                  ("写报告", "write_report", {}), ("复现包", "make_package", {})):
+    # A missing ID must not default to the last record. A valid old ID must
+    # also fail on a fresh channel, including every supported export format.
+    for command, tool, params in (
+        ("看语法", "show_result", {"view": "syntax"}),
+        ("看语法", "list_results", {}),
+        ("看语法", "read_result", {"record_ref": ref}),
+        ("看语法", "show_result", {"view": "syntax", "record_ref": ref}),
+        ("写报告", "preview_report", {"ids": [ref], "format": "word"}),
+        ("复现包", "preview_report", {"ids": [ref], "format": "zip"}),
+        ("复现包", "preview_report", {"ids": [ref], "format": "zip_with_word"}),
+    ):
+        start = len(d.log)
         result, bad = typed.send(command, tool, params)
-        assert bad == (tool != "show_result")
-        assert "private bridge details" not in str(result)
-        assert not any(s in str(d.log[-1]) for s in ("r(321)", ref, "CORRELATIONS"))
-        assert not d.mine() and not d.asked and not d.s.plans and d.s.analysis_hold
+        assert bad and result.get("error") and not ({"waiting", "saved", "records", "steps", "table"} & result.keys())
+        if tool != "show_result" or "record_ref" in params:
+            # A malformed invocation or missing read receipt is not evidence of the interruption guard.
+            assert result["error"] == d.s.hold_message()
+        assert all(s not in str((result, d.log[start:])) for s in (
+            "private bridge details", "r(321)", ref, "CORRELATIONS"))
+        assert not d.mine() and not d.asked and not d.offer and not d.s.plans and d.s.analysis_hold
+        assert list(d.s.done) == first and not d.s._tool_tickets and not d._scope_offer
     assert submitted == ["run"] and len(typed.reviews) == 2
+    assert all("private bridge details" not in frame for frame in [*typed.inputs, *f.seen])
     assert not list(d.folder().glob("*.zip")) and not list(d.folder().glob("*.docx"))
 
     # Open a new Desk against the persisted chat, without reusing an SDK session.

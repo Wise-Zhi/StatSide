@@ -383,13 +383,13 @@ class Session:
             return L("没能自动读懂这次的 SPSS 原表，没有可用结果。请在查看器中手动核对。不会沿用上次的数字。",
                      "I could not read the SPSS table for this request. No result is available. Check the Viewer manually. Previous results are hidden.")
         if self.adjustment_pending:
-            return L("本次控制变量尚未核实，没有可用的分析结果。请勿沿用上次的数字。",
-                     "The controls remain unverified. No result is available. Do not reuse previous numbers.")
+            return L("当前会话没有可用结果，无法核对控制变量。请重新提问并写明控制变量。",
+                     "No current result is available to verify the controls. Ask again and specify the controls.")
         if self.sample_pending:
-            return L("这次筛选请求没有可用结果。未完成筛选，请勿沿用上一题的数字。",
-                     "No result is available for this filter request. The filter was not applied. Do not reuse earlier results.")
-        return L("这次请求没有可用结果，不能沿用上次的数字。请解决前面的问题后重新提问。",
-                 "No result is available for this request. Do not reuse previous numbers. Resolve the issue above and try again.")
+            return L("当前会话没有可用结果，无法核对筛选后的样本。未沿用历史数字。请重新提问并写明筛选条件。",
+                     "No current result is available to check the sample. Earlier results were not reused. Ask again and specify the filter.")
+        return L("当前会话没有可用结果，不能沿用上次的数字。请重新提问。",
+                 "No result is available for this request. Do not reuse previous numbers. Ask again.")
 
     def review_issue(self, record: dict) -> str:
         if issue := self.hold_message():

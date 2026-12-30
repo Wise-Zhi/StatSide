@@ -2,10 +2,25 @@
 
 import xml.etree.ElementTree as ET
 
-from statside import plan, recognize, results
+from statside import plan, results
 
 import check_tables
-from fixtures import FIELDS, ROOT, SCALES, XML, hashes, require, write_json
+from fixtures import FIELDS, ITEMS, ROOT, SCALES, XML, hashes, require, write_json
+
+
+def simulation_setup(ext):
+    """Use the archived simulation's scoring key and age convention, independent of suggestions."""
+    first, second = ITEMS[ext][:10], ITEMS[ext][10:]
+    return {
+        "scales": [
+            dict(id="S1", name=SCALES[0], items=first, min=1, max=5,
+                 reverse=[first[2], first[6]], score="sum"),
+            dict(id="S2", name=SCALES[1], items=second, min=1, max=7,
+                 reverse=[], score="sum"),
+        ],
+        "missing": [{"variable": FIELDS[ext][2], "value": 999}],
+        "clean": [],
+    }
 
 
 def batches(ext):
@@ -67,15 +82,13 @@ def same_output(method, en, zh):
 
 def run(out, datasets, expected):
     files, rendered = {}, {}
+    presets = {ext: simulation_setup(ext) for ext in datasets}
     for ext, ds in datasets.items():
-        profile = recognize.recognize(ds)
-        if ext == "xlsx":  # Follow the same manual naming procedure as for the project fixtures.
-            for group, name in zip(profile["scales"], SCALES, strict=True):
-                group["name"] = name
-        setup = dict(scales=profile["scales"], missing=profile["missing_codes"])
+        require(ds.source == ext, f"{ext} 模拟问卷格式与预设不符")
         for name, cases in batches(ext):
             xml = (XML / f"{name}.xml").read_bytes()
-            built = plan.build(ds, setup, list(cases.values()))
+            # Compile fixed inputs for comparison only. Never submit a live analysis.
+            built = plan.build(ds, presets[ext], list(cases.values()), structured=True)
             root = ET.fromstring(xml)
             index = table_index(root)
             logged = normalize(node.text for node in root.findall(".//{*}line"))
@@ -96,6 +109,7 @@ def run(out, datasets, expected):
                     rendered[name] = got
                 steps[method] = step
             files[name] = {
+                "preset": ext, "analysis_steps": list(cases.values()),
                 "syntax_match": bool(syntax) and syntax == logged, "steps": steps,
                 "problems": len(parsed["problems"]), "settings": len(parsed["settings"]),
             }
@@ -107,6 +121,7 @@ def run(out, datasets, expected):
     equivalent = [v for step in steps for k, v in step.items() if k.startswith("same_")]
     sources = ["data", "recognize", "plan", "results", "sense", "lang", "clean", "free", "process"]
     write_json(out / "replay.json", {
+        "mode": "archived_oms", "presets": presets,
         "source_sha256": hashes(ROOT / "src" / "statside" / f"{m}.py" for m in sources),
         "xml_sha256": hashes(XML / f"{name}.xml" for name in files),
         "files": files, "syntax_matched": matches, "steps_with_rows": complete,

@@ -191,7 +191,9 @@ def test_desk_can_switch_and_report_with_no_live_connection(sav, monkeypatch):
         desk.speak(language)
         desk.catch_up()
         line = s.done[ready["id"]]["result"]["steps"][0]["lines"][0]
-        assert lang.L("量表1总分", "Scale 1 total score") in line
+        # The scale name supplied by the user remains in its original language.
+        assert lang.L("量表1总分", "量表1 total score") in line
+        assert setup["scales"][0]["name"] == "量表1"
         assert line in paragraphs(s.report({"setup": setup})[1])
         assert desk.chat == chat
 

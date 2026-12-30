@@ -6,7 +6,7 @@ from conftest import opened
 from statside import cohorts, scope, scope_review
 from statside.data import DataError
 from test_desk import ask, my_files  # noqa: F401
-from test_pooled_guard import survey_window  # noqa: F401
+from test_pooled_guard import blocked_access, survey_window  # noqa: F401
 from typed_fixture import typed  # noqa: F401
 
 
@@ -177,8 +177,9 @@ def assert_previous_result_blocked(h, record):
     ask(d, f, "/check")
     assert "t(321)" not in str(d.log[-1]) and "F(3," not in str(d.log[-1])
     assert record["record_ref"] not in str(d.log[-1])
-    result, bad = h.send("写报告", "write_report", {})
-    assert bad and result.get("error") and not d.asked and not d.mine()
+    denied = blocked_access(h, "写报告", record["record_ref"])
+    assert "t(321)" not in denied and "F(3," not in denied
+    assert not d.asked and not d.mine()
     assert len(f.ran) == len(d.s.done) == 1 and not d.s.plans
 
 

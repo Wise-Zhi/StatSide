@@ -6,10 +6,12 @@ Only rows handed to us by the active prompt have an action. No text is interpret
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 
 from .lang import L
 
 
+RUN_QUESTION = ("尚未运行。请确认范围和方法。", "Not run yet. Confirm scope and method.")
 SCORE_QUESTION = ("计分方式、题目范围和反向题对吗？",
                   "Are the scoring rules, items, bounds and reverse keys correct?")
 
@@ -46,26 +48,60 @@ class Menu:
         return ((pos if pos >= 0 else -1 if by > 0 else 0) + by) % n
 
     def paint(self, lines, pos):
-        """Only the active menu gets selection marks. Never modify stored text."""
-        rows = []
+        """Paint a separate chooser only for explicitly supplied controls."""
+        output = []
+        first = True
         for line in lines:
             if isinstance(line, Option):
+                if first:
+                    first = False
+                    question = output.pop() if output and output[-1] in (*SCORE_QUESTION, *RUN_QUESTION) else ""
+                    if question:
+                        output.extend([heading(), question, ""])
+                    else:
+                        if output and output[-1]:
+                            output.append("")
+                        output.extend([heading(), ""])
                 label = line[2:] if self.numbered else line.label
                 line = choice_row(label, line.number - 1 == pos)
-            rows.append(line)
+            output.append(line)
         if self.custom:
-            rows.append(choice_row(L("其他要求…", "Something else…"), pos == len(self.values)))
-        return rows
+            output.append(choice_row(L("其他要求…", "Something else…"), pos == len(self.values)))
+        return output
+
+
+def heading():
+    return L("──  请选择  ────────────", "──  Choose one  ─────────")
 
 
 def choice_row(label, chosen):
-    return ("  ●  " if chosen else "  ○  ") + label
+    return ("  ▶  " if chosen else "  ○  ") + label
+
+
+# Keep a real prompt before the hint. SPSS starts a new navigator entry
+# after a whitespace-only line and otherwise lists the keyboard instructions.
+PROMPT = "> "
+_NEUTRAL = ("  按 ↑ 或 ↓ 开始选择，也可直接输入", "  Press ↑ or ↓ to choose, or type a reply")
+_SELECTED = ("  ↑↓ 切换    Enter 确认或发送输入的文字    Esc 取消选择",
+             "  ↑↓ Move    Enter Choose or send typed text    Esc Clear")
+_DRAFT = ("  Enter 发送输入的文字", "  Enter Send typed text")
+# A language change must not make an already rendered input line disappear.
+_SUFFIX = "(?:" + "|".join(map(re.escape, (*_NEUTRAL, *_SELECTED, *_DRAFT))) + ")"
+_FIELD = re.compile("^" + re.escape(PROMPT) + r"([^\n]*)(?=\n{1,2}" + _SUFFIX + r"\n+\Z)", re.M)
+
+
+def field(text):
+    return _FIELD.search(text)
 
 
 def current(desk):
     """The terminal owns its own focus. Saved menus never re-arm on /resume."""
-    if desk.term or desk.archive or desk.menu or desk._failed_key or desk._cleaning or desk._clean_delivery:
+    if desk.term or desk.menu or desk._failed_key or desk._cleaning or desk._clean_delivery:
         return None
+    if desk.archive:
+        # Only controls belonging to the current history page. Never revive
+        # a button from the text of a stored conversation.
+        return desk.archive.keyboard()
     if desk.choosing:
         return Menu(desk, None, (), ("1", "2"), False)
     if not desk.log:
@@ -119,5 +155,5 @@ def fit(text, width, measure):
     return text
 
 
-def hint():
-    return L("  ↑↓ 选择    Enter 确认    Esc 取消选择", "  ↑↓ Select    Enter Choose    Esc Clear selection")
+def hint(index=-1, *, drafting=False):
+    return L(*(_DRAFT if drafting else _NEUTRAL if index < 0 else _SELECTED))

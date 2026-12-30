@@ -1,19 +1,21 @@
 """Verify inference with a synthetic transport. Listing a model does not prove it can answer."""
 
 import json
-import shutil
 import socket
 import traceback
 import urllib.error
 from dataclasses import replace
 from http.client import IncompleteRead
 from io import BytesIO
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
-from statside import ai, connect, desk, lang, naming
-from test_desk import SAV, FakeSpss, NoWindow, ask, my_files  # noqa: F401
+from statside import ai, connect, interpretation, lang, naming, stream
+from statside.interpretation import ask as isolated_ask
+from test_desk import REAL, ask, my_files  # noqa: F401
+from typed_fixture import typed  # noqa: F401
 
 BASE = "https://provider.invalid/v1"
 SECRET = "synthetic-secret-1234567890"
@@ -76,16 +78,70 @@ def test_direct_configuration_uses_the_selected_deepseek_endpoint_without_thinki
     assert body["model"] == MODEL and body["thinking"] == {"type": "disabled"}
 
 
-def test_desktop_rerun_requires_fresh_credit_before_submitting_syntax(tmp_path, provider):
-    source = tmp_path / "survey.sav"
-    shutil.copyfile(SAV, source)
-    home = tmp_path / "home"
-    connect.save(home, HOUSE)
-    f = FakeSpss(source)
-    f.outputs = ["auto"] * 3
-    d = desk.Desk(f, home / "r.json", ai.Config(), NoWindow(), desk.Brain(home))
-    d.suggest = lambda *args: {}
-    d.tick(), d.tick()
+BATCH = {"mode": "all", "steps": [{"method": "correlation", "kind": "pearson", "targets": ["S1", "S2"]}]}
+
+
+def test_desktop_rerun_requires_fresh_credit_before_submitting_syntax(typed, monkeypatch):
+    d, f = typed.d, typed.f
+    f.outputs = ["sav_correlation"] * 2
+    monkeypatch.setattr(connect, "house", lambda _: HOUSE)
+    reviews = []
+    for question, status, count in (("全部分析", 0, 1), ("重新分析", 402, 1), ("全部分析", 0, 2)):
+        before = len(f.ran)
+        previous = next(iter(d.s.done.values()), None)
+        offer = typed.propose(question, BATCH)
+        assert len(f.ran) == before and offer.sample == {"mode": "all", "batch": BATCH["steps"]}
+        turn = stream.Turn()
+
+        def review(payload):
+            request = json.loads(payload)
+            assert request["user_message"] == question and request["proposal"] == offer.sample
+            assert request["review_id"] not in reviews and request["review_id"] != typed.turns[-1][1]
+            assert len(f.ran) == before and not d.s._tool_tickets
+            reviews.append(request["review_id"])
+            # A provider denial must prevail even over a matching approval token.
+            turn.http_error = status
+            return SimpleNamespace(finish_reason="completed", events=[], final_response=request["review_id"])
+
+        def harness(house, instructions, root, relay, receiver=None):
+            assert house == HOUSE and receiver is None and relay == BASE
+            sdk = Mock()
+            sdk.start_session.return_value.run.side_effect = review
+            return sdk
+
+        with monkeypatch.context() as patch:
+            patch.setattr(interpretation, "ask", isolated_ask)
+            patch.setattr(interpretation, "_harness", harness)
+            patch.setattr(stream, "Tap", lambda *a, **kw: Mock(url=BASE, begin=lambda: turn))
+            ask(d, f, "确认范围")
+        assert offer.consumed and len(reviews) == len(typed.turns)
+        assert len(f.ran) == count and not d.s._tool_tickets
+        current, = d.s.done.values()
+        assert current["result"]["steps"][0]["table"]["pair_counts"][0][-1] == 323
+        assert d.s.analysis_hold is bool(status) and SECRET not in f.text
+        if status:
+            assert current is previous and d._recent_result() is None
+            assert "余额" in "".join(d.log[-1][1]) and not d.s.plans
+            ask(d, f, "确认范围")
+            assert len(f.ran) == count and len(reviews) == 2 and d.s.analysis_hold
+        elif previous:
+            assert current["record_ref"] != previous["record_ref"] and current["digest"] == previous["digest"]
+    assert len(reviews) == 3 and not f.outputs
+    assert all("CORRELATIONS" in syntax for syntax in f.ran)
+
+
+def test_manual_rerun_checks_the_selected_endpoint_on_every_submission(sav, provider):
+    # The direct inference probe is still required for manual sidebar runs.
+    s, _, setup = sav
+    s.config = ai.Config(SECRET, BASE, MODEL)
+    s.link = {"name": "Survey"}
+    ran = []
+
+    def run(syntax, link):
+        ran.append(syntax)
+        return (REAL / "sav_correlation.xml").read_bytes()
+
+    s.runner = run
     provider.assert_not_called()
 
     def respond(req, timeout):
@@ -96,13 +152,19 @@ def test_desktop_rerun_requires_fresh_credit_before_submitting_syntax(tmp_path, 
         return reply(CHAT)
 
     provider.side_effect = respond
-    ask(d, f, "全部分析")
-    assert len(f.ran) == 1 and provider.call_count == 1
-    ask(d, f, "重新分析")
-    assert len(f.ran) == 1 and d.s.analysis_hold and "余额" in "".join(d.log[-1][1])
-    assert SECRET not in f.text and not d.s.plans
-    ask(d, f, "全部分析")
-    assert len(f.ran) == 2 and not d.s.analysis_hold and provider.call_count == 3
+
+    def submit(question):
+        plan = s.prepare(question, setup, BATCH["steps"])
+        return s._sidebar_run({"id": plan["id"], "revision": s._revision, "setup": setup})
+
+    submit("全部分析")
+    assert len(ran) == provider.call_count == 1 and not s.analysis_hold
+    with pytest.raises(ai.AIError, match="余额") as denied:
+        submit("重新分析")
+    assert len(ran) == 1 and provider.call_count == 2 and s.analysis_hold and not s.plans
+    assert SECRET not in str(denied.value)
+    submit("全部分析")
+    assert len(ran) == 2 and not s.analysis_hold and provider.call_count == 3
     for call in provider.call_args_list:
         req = call.args[0]
         assert req.get_method() == "POST" and req.full_url == BASE + "/chat/completions"

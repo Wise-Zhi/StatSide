@@ -4,10 +4,10 @@ import glob
 
 import pytest
 
-from statside import desk, free, plan, results, sense
+from statside import free, lang, plan, results, sense
 from test_agent import me  # noqa: F401
 from test_desk import ask, my_files  # noqa: F401
-from test_free import FACTOR, OK, go, live, spss_says, step  # noqa: F401
+from test_free import BAD, FACTOR, OK, approve_syntax, go, live, no_local_installation, spss_says, step  # noqa: F401
 from typed_fixture import typed  # noqa: F401
 
 
@@ -81,10 +81,49 @@ def test_swapped_axes_do_not_run_and_the_program_says_which_is_which(live):  # n
     assert got["steps"][0]["roles"] == ["横轴：社会支持总分；纵轴：焦虑总分"]
 
 
-def test_ai_does_not_get_to_name_the_axes():
-    clean = lambda t: desk.AXIS.sub("", t)
-    assert clean("新图在查看器里了。横轴是焦虑，纵轴是社会支持。每个点是一个人。") == "新图在查看器里了。每个点是一个人。"
-    assert clean("The x-axis shows anxiety. Each dot is one person.").strip() == "Each dot is one person."
+CHART = '<outputTree xmlns="http://www.ibm.com/software/analytics/spss/xml/oms"><chartTitle/></outputTree>'
+
+
+def draw_scatter(h, draft):
+    """Only the syntax can identify the axes. A chart receipt contains no points."""
+    d, f = h.d, h.f
+    d.bridge = spss_says(f, CHART, CHART)
+    chart = step("GRAPH /SCATTERPLOT(BIVAR)=S2_score WITH S1_score.", "图")
+    chart.update(outcome="S1", predictors=["S2"])
+    reply, bad = h.send("画社会支持与焦虑的散点图", "propose_syntax", {"steps": [chart]})
+    assert not bad and reply["waiting"] and not reply["executed"] and not f.hidden
+    assert d.asked and chart["syntax"] in f.text and not h.reviews
+
+    def after_run(channel):
+        assert f.hidden == [True, False] and channel.box.results and not channel.box.may_code
+        d.hearing(draft)
+        assert not d.saying
+        return draft
+
+    approve_syntax(h, after_run)
+    record, = d.s.done.values()
+    result, = record["result"]["steps"]
+    assert result["charts"] == 1 and not result["tables"] and not h.answer_reviews
+    assert d.log[-1][0] == "StatSide" and f.hidden == [True, False]
+    shown = "\n".join(d.log[-1][1])
+    assert result["verdict"] in shown and record["record_ref"] in shown
+    return result, shown
+
+
+@pytest.mark.parametrize("language, draft, wrong", [
+    ("zh", "新图在查看器里了。横轴是焦虑，纵轴是社会支持。每个点是一个人。", "横轴是焦虑"),
+    ("en", "The x-axis shows anxiety. Each dot is one person.", "The x-axis shows anxiety"),
+])
+def test_ai_does_not_get_to_name_the_axes(typed, language, draft, wrong):
+    lang.use(language)
+    result, shown = draw_scatter(typed, draft)
+    axes, = result["roles"]
+    assert axes in shown and all(wrong not in screen for screen in typed.f.seen)
+    if language == "zh":
+        assert axes == "横轴：社会支持总分；纵轴：焦虑总分" and "请在 SPSS 查看器核对图形" in shown
+    else:
+        assert axes.startswith("Horizontal axis: 社会支持") and "vertical axis: 焦虑" in axes
+        assert "Check the chart in the SPSS Viewer" in shown
 
 
 @pytest.mark.parametrize("file", sorted(glob.glob("tests/spss27/*_anova.xml")))
@@ -204,10 +243,12 @@ def test_model_written_menu_command_waits_for_approval(typed):
     assert "SPSS 自带的功能" in ask(d, f, "同意") and f.hidden == [True, False]
 
 
-def test_no_guessing_what_a_chart_looks_like():
-    from statside.desk import DRIFT
+def test_no_guessing_what_a_chart_looks_like(typed):
     said = "散点图画好了。趋势线看着是在往下走，也就是社会支持越高焦虑越低。图在查看器里。"
-    assert DRIFT.sub("", said) == "散点图画好了。图在查看器里。"
+    result, shown = draw_scatter(typed, said)
+    assert "请在 SPSS 查看器核对图形" in shown and "1 张图" in result["verdict"]
+    for claim in ("趋势线看着是在往下走", "社会支持越高焦虑越低"):
+        assert claim not in shown and all(claim not in screen for screen in typed.f.seen)
 
 
 def test_broken_quotes_go_back_to_the_ai_with_the_reason(me):  # noqa: F811
@@ -225,41 +266,67 @@ def test_a_chart_is_not_counted_as_a_test(me):  # noqa: F811
     assert not d.chat["tests"] and "图" in d.full
 
 
-def test_a_fixed_version_of_approved_code_is_asked_about_again(me):  # noqa: F811
-    """Consent covers the exact syntax approved. If it fails and the AI revises it, ask again."""
-    from test_free import BAD
-    d, f, _ = me
-    d.bridge = spss_says(f, BAD)
+def test_a_fixed_version_of_approved_code_is_asked_about_again(typed):
+    """Consent covers the exact syntax approved. A revision must prompt again."""
+    d, f = typed.d, typed.f
+    d.bridge = spss_says(f, BAD, CHART, CHART)
     one = {**step(GPL % ("焦虑", "社会支持"), "自定义图"), "reason": "菜单里没有这种图，要自己画。"}
-    send = lambda x: lambda box: "" if "waiting" in box.call("analyse", {"question": "画图", "steps": [x]})[0] else "没问就跑了"
-    d.brain.script = [send(one), send({**one, "title": "改过的图"})]
-    ask(d, f, "画个特别的图")
-    out = ask(d, f, "同意")
-    assert out.count("要运行 AI 自己写的代码吗") == 2 and "没问就跑了" not in out and len(f.hidden) == 1
-    retry = d.brain.heard[-1][1]
-    assert "propose_syntax" in retry and "propose_analysis" in retry and "用 analyse" not in retry
+    revised = one | {"title": "改过的图", "syntax": one["syntax"].replace('NAME="g"', 'NAME="g2"').replace('id("g")', 'id("g2")')}
+    receipt, bad = typed.send("画个特别的图", "propose_syntax", {"steps": [one]})
+    prompt = "要运行 AI 自己写的代码吗"
+    assert not bad and receipt["waiting"] and not receipt["executed"] and not f.hidden
+    assert prompt in d.log[-1][1][0] and 'NAME="g"' in f.text
+    old = d.asked[0]
+
+    def repair(channel):
+        names = {tool["name"] for tool in channel.tools}
+        assert {"propose_syntax", "propose_analysis"} <= names and "analyse" not in names
+        assert f.hidden == [True] and not channel.box.results
+        out, bad = channel.call("propose_syntax", {"request_id": channel.request_id, "steps": [revised]})
+        assert not bad and out["waiting"] and not out["executed"]
+        return ""
+
+    out = approve_syntax(typed, repair)
+    assert sum(prompt in lines[0] for _, lines in d.log if lines) == 2 and 'NAME="g2"' in out
+    assert d.asked and f.hidden == [True] and not d.s.done and not d.chat["plans"]
+    retry = typed.inputs[-1]
+    assert "修改后再交给用户审阅" in retry and "用 analyse" not in retry and "Q99" not in retry
+    old()
+    assert f.hidden == [True] and len(typed.reviews) == 1
+    approve_syntax(typed)
+    assert f.hidden == [True, True, False] and len(d.s.done) == 1
+    assert [r["proposal"]["custom_syntax"][0]["syntax"] for r in typed.reviews] == [one["syntax"], revised["syntax"]]
 
 
-def test_outcome_made_in_the_same_step(me, monkeypatch):  # noqa: F811
-    """In a live session, SPSS computed the dependent variable in the same step. The app then looked for it in the original data and incorrectly reported it missing."""
-    d, f, _ = me
+def test_outcome_made_in_the_same_step(typed):
+    """COUNT creates n5 on the analysis copy. Only the later scale needs source-item missingness."""
+    d, f = typed.d, typed.f
     d.bridge = spss_says(f)
     one = {**step("COUNT n5 = Q1 TO Q10 (5).\nT-TEST GROUPS=gender(1 2) /VARIABLES=n5.", "选 5 的题数"), "outcome": "n5", "predictors": ["gender"]}
-    got = []
-    agreed = d.brain.box.agreed
-    def record(*args):
-        got.append(agreed(*args))
-        return got[-1]
-    monkeypatch.setattr(d.brain.box, "agreed", record)
     second = one | {"syntax": one["syntax"].replace("=n5", "=S1_score"), "outcome": "S1_score"}
+    got = []
+
+    def after_run(channel):
+        result, = channel.box.results
+        assert not channel.failed and not channel.box.may_code
+        got.append(result)
+        return "好了。"
+
     for i, (question, item) in enumerate([("男女选 5 的题数", one), ("焦虑呢", second)]):
-        d.brain.script = [lambda box: box.call("analyse", {"question":"x", "steps":[item]}) and "",
-                          lambda box: "好了。"]
-        assert "静默试跑" in ask(d, f, question) and len(got) == i and f.hidden == [True, False]*i
-        ask(d, f, "同意")
-        assert f.hidden == [True, False]*(i+1)
-    assert not got[0][1] and got[0][0]["results"][0]["roles"] == ["因变量（结果）：n5；自变量（用来解释它的）：性别"]
-    assert not got[1][1] and got[1][0]["results"][0]["not_answered"]
+        preview, bad = typed.send(question, "propose_syntax", {"steps": [item]})
+        assert not bad and preview["waiting"] and not preview["executed"] and d.asked
+        assert "静默试跑" in f.text and len(got) == i and f.hidden == [True, False] * i
+        typed.allow, typed.action = True, (question, after_run)
+        try:
+            ask(d, f, "同意")
+        finally:
+            typed.allow, typed.action = False, None
+        assert f.hidden == [True, False] * (i + 1) and len(typed.reviews) == i + 1
+        assert typed.reviews[-1]["user_message"] == question
+        assert typed.reviews[-1]["proposal"]["custom_syntax"][0]["syntax"] == item["syntax"]
+    assert got[0]["roles"] == ["因变量（结果）：n5；自变量（用来解释它的）：性别"]
+    assert "n5" not in got[0]["not_answered"]
+    assert got[1]["not_answered"]["Q5"] == 3
 
 
 def test_the_t_test_table_itself_goes_into_the_report():

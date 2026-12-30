@@ -42,7 +42,10 @@ def test_handoff_waits_for_view_and_existing_command_can_pick_it(tmp_path, monke
     d.start("choose")
     desk.hand_over(d.home, SAV)
     loaded = []
-    monkeypatch.setattr(d, "load", loaded.append)
+    def load(path, *, handoff):
+        assert handoff is True
+        loaded.append(path)
+    monkeypatch.setattr(d, "load", load)
     d.tick()
     d.tick()
     assert not loaded and d.choosing and not d.data and not f.ran

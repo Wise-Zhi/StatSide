@@ -147,8 +147,16 @@ def desktop(typed, request, monkeypatch):
     # The editor receives an all-sample batch. The other entry gets the
     # original lossy caption via the numbered plan tool, never as user text.
     def review(client, house, instructions, payload):
-        if json.loads(payload).get("purpose") != "answer":
-            assert instructions == tool_review._REVIEW and not typed.action
+        request_data = json.loads(payload)
+        if request_data.get("purpose") != "answer":
+            proposal = request_data["proposal"]
+            expected = tool_review._EXPORT_REVIEW if "export" in proposal else tool_review._REVIEW
+            assert instructions == expected and client.listening is None
+            if "export" in proposal or "plan_preview" in proposal:
+                assert typed.action and typed.action[0] == request_data["user_message"]
+                assert client.brain.live.channel.sealed and not client.brain.live.channel.active
+            else:
+                assert not typed.action
         return typed.reviewer(client, house, instructions, payload)
 
     monkeypatch.setattr(interpretation, "ask", review)
@@ -215,6 +223,8 @@ def submit(h, entry, question, title, step, *, allow):
         receipt, bad = h.send(question, "propose_plan", {"items": [item]}, entry=entry)
         assert not bad and receipt["waiting"] and receipt["executed"] is False
         selected, = deepcopy(d.agreed)
+        assert h.preview_reviews[-1]["user_message"] == question
+        assert h.preview_reviews[-1]["proposal"] == {"plan_preview": [selected]}
         assert selected["request"] == question
         assert selected["steps"] == steps
         # Only host-generated titles may survive. The lossy caption is untrusted.
@@ -304,6 +314,9 @@ def publish_word(h, ref, monkeypatch):
         return "OK"
 
     h.turn("写报告", preview)
+    review = h.export_reviews[-1]
+    assert review["user_message"] == "写报告"
+    assert review["proposal"]["export"]["ids"] == [ref]
     assert d.asked and ref in str(d.log[-1]) and not d.mine()
     assert not list(d.folder().glob("*.docx"))
     attempts = []

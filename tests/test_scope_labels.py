@@ -4,8 +4,9 @@ import json
 import pytest
 
 from statside import scope_review
-from test_confirmed_scope import client, proposal  # noqa: F401
-from test_desk import ask, me, my_files  # noqa: F401
+from test_confirmed_scope import SPLIT
+from test_desk import ask, my_files  # noqa: F401
+from typed_fixture import typed  # noqa: F401
 
 
 def model_reply(sav, token, **changes):
@@ -52,22 +53,31 @@ def test_generated_label_cannot_shadow_variables_or_other_scales(sav):
     assert model_reply(sav, "焦虑总分")["targets"] == [None]
 
 
-def test_generated_title_in_real_correlation_preview(client):
-    d, f, calls, options, start = client
-    start()
-    options["value"] = proposal() | {"targets": ["焦虑总分", "社会支持总分"]}
-    ask(d, f, "确认范围")
-    assert len(f.ran) == len(calls) == 1 and "r(146)" in " ".join(d.log[-1][1])
+def split_by_gender(title):
+    return dict(method="correlation", mode="split", field="gender", levels=["男", "女"],
+                targets=[title, "社会支持总分"], kind="pearson", controls=[])
 
 
-def test_unresolved_identifier_explains_why_the_scope_was_not_run(client):
-    d, f, calls, options, start = client
-    start()
-    options["value"] = proposal() | {"targets": ["未知名称", "社会支持总分"]}
-    ask(d, f, "确认范围")
-    assert len(calls) == 1 and not f.ran and not d.s.done and d.s.analysis_hold
+def test_generated_title_in_real_correlation_preview(typed):
+    d, f = typed.d, typed.f
+    offer = typed.propose(SPLIT, split_by_gender("焦虑总分"), "propose_scope")
+    assert offer.sample["targets"] == ["S1", "S2"] and "确认范围" in " ".join(d.log[-1][1])
+    f.outputs = ["../oms_scope/selected_both"]
+    typed.confirm(offer, allow=True)
+    assert len(f.ran) == len(typed.reviews) == 1
+    assert all(t in " ".join(d.log[-1][1]) for t in ("r(146)", "r(173)"))
+
+
+def test_unresolved_identifier_explains_why_the_scope_was_not_run(typed):
+    d, f = typed.d, typed.f
+    result, bad = typed.send(SPLIT, "propose_scope", split_by_gender("未知名称"))
+    assert bad and "error" in result and not d._scope_offer and not typed.reviews
+    assert len(typed.turns) == 1 and not f.ran and not d.s.done and d.s.analysis_hold
     explanation = " ".join(d.log[-1][1])
-    assert "名称" in explanation and "未提交" in explanation and "未知名称" not in explanation
-    for q in ("/check", "看语法", "写报告"):
-        ask(d, f, q)
-        assert not f.ran and not d.mine() and len(calls) == 1
+    ask(d, f, "/check")
+    assert "r(146)" not in str(d.log[-1])
+    for q, tool, args in (("看语法", "show_result", {"view": "syntax", "record_ref": "SS-NOTFOUND"}),
+                          ("写报告", "preview_report", {"ids": ["SS-NOTFOUND"], "format": "word"})):
+        assert typed.send(q, tool, args)[1]
+        assert not f.ran and not d.mine() and not d.offer and not typed.reviews
+    assert "名称" in explanation and "未提交" in explanation and "未知名称" not in explanation, explanation

@@ -370,7 +370,10 @@ def test_old_chat_comes_back_at_once():
     d = desk.Desk(p, None, ai.Config(), w)
     d.log = [("我", ["旧的"]), ("AI", ["旧回答"])]
     d.draw()
-    assert not w.log and "旧回答" in p.text and caret_in_box(p)
+    # Only the initial focus probe may use a character event. The transcript
+    # must still arrive in one write and the probe must not enter the chat.
+    assert w.log == [" "] and w._verified == 1
+    assert "旧回答" in p.text and p.text == d.shown and caret_in_box(p)
 
 
 @pytest.mark.parametrize("where", ["spss", "away", "box", "none"])

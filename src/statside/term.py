@@ -359,6 +359,7 @@ class Terminal:
         """A queued question belongs to the chat and dataset where it was submitted."""
         with self.lock:
             self.sent.clear()
+            self.taken.clear()
             token = self.resetting = object()
 
         def discard(ui):

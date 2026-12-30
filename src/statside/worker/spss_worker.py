@@ -85,8 +85,7 @@ def _at_path(client, path):
 
 
 def _open_history(client, req):
-    """Switch only from the confirmed source, then verify the actual active target."""
-    expected = req["expected"]
+    """Share unique-target and Active checks across ordinary and history opens."""
     path = _path_key(req["file"])
     if not path:
         return {"done": False}
@@ -94,13 +93,17 @@ def _open_history(client, req):
     if len(matches) > 1:
         return {"done": False}
 
-    source = client.GetActiveDataDoc()
-    if source is None or source.GetCaseCount() <= 0 or source.GetVariableCount() <= 0:
-        if expected is not None:
+    # Standalone opens have no previous chat. A history request must supply
+    # its source even when the confirmed state was an empty SPSS window.
+    if req.get("history") is True or "expected" in req:
+        expected = req["expected"]
+        source = client.GetActiveDataDoc()
+        if source is None or source.GetCaseCount() <= 0 or source.GetVariableCount() <= 0:
+            if expected is not None:
+                return {"done": False}
+        elif (not isinstance(expected, dict) or expected.get("name") != (source.GetDatasetName() or "")
+              or _path_key(expected["path"]) != _path_key(source.GetDocumentPath() or "")):
             return {"done": False}
-    elif (not isinstance(expected, dict) or expected.get("name") != (source.GetDatasetName() or "")
-          or _path_key(expected["path"]) != _path_key(source.GetDocumentPath() or "")):
-        return {"done": False}
 
     if matches:
         doc = matches[0]
@@ -146,20 +149,10 @@ def handle(client, req):
     out = {}
     if req["op"] == "open":
         utf8()
-        if req.get("history") is True:
-            try:
-                return _open_history(client, req)
-            except Exception:  # A disappearing document or failed activation invalidates confirmation.
-                return {"done": False}
-        plain = lambda x: os.path.normcase(os.path.normpath(x or "?"))
-        docs = client.GetDataDocuments()
-        same = [d for d in (docs.GetItemAt(i) for i in range(docs.Size())) if plain(d.GetDocumentPath()) == plain(req["file"])]
-        doc = same[0] if same else client.OpenDataDoc(req["file"])  # Reuse the open dataset or SPSS will open another, unnamed copy.
         try:
-            doc.SetAsActiveDataDoc()
-        except Exception:  # A newly opened dataset is already active.
-            pass
-        return info(doc)
+            return _open_history(client, req)
+        except Exception:  # A disappearing document or failed activation invalidates the attempt.
+            return {"done": False}
     if req["op"] == "learn":
         note = req["file"][:-4] + ".oms"  # SPSS may only warn in the Viewer about syntax errors, so retrieve and check the output.
         client.RunSyntax("OMS /SELECT ALL /DESTINATION FORMAT=OXML OUTFILE='%s' VIEWER=NO /TAG='statside'.\nEXTENSION ACTION=ADD /SPECIFICATION COMMAND='%s'.\nOMSEND TAG=['statside']."

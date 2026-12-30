@@ -7,10 +7,10 @@
 - reliability: 在同一步的 targets 中列出各量表 id，每个只列一次。只支持 Cronbach’s α。若指定 McDonald’s ω，请说明当前无法核验，先澄清测量模型和估计方法。不要替换为 α 或生成代码。
 - correlation: targets（至少两个连续变量），kind 可选 pearson / spearman
 - ttest: group（恰好两组的分类变量），targets（连续变量）。用户指定不假定等方差时 row="welch"，等方差时 row="pooled"。指定 A 减 B 时传 order=["A","B"]，用真实组名或组码。未指定的字段省略，组别不清楚就追问。
-- anova: group（三组以上的分类变量），targets（连续变量）
+- anova: group（三组以上的分类变量），targets（连续变量），omnibus 可选 auto / classic / welch，posthoc 可选 auto / none / tukey / games_howell。保留明确指定的方法。自动模式按莱文检验选行，仅在总体显著时做相应事后比较。
 - paired: targets（同一批人的两个连续变量）
 - chisq: targets（恰好两个分类变量）
-- regression: outcome（一个连续变量），predictors（连续变量或二分类变量）
+- regression: outcome（一个连续变量），predictors（主要预测变量），可选 controls（单独列出连续或二分类控制变量）。多分类控制变量用 propose_scope，等待选择参照组。
 
 规则：
 - 量表用 id（如 S1）指代，表示该量表的总分；其他变量用 name 指代。只能用给出的 id 和 name。

@@ -1,13 +1,11 @@
 """A valid pooled Pearson table can still answer the wrong question."""
 
-from xml.etree import ElementTree as ET
-from zipfile import ZipFile
-
 import pytest
 
 from statside import ai, connect, server
 from statside.data import DataError
 from test_desk import ask, my_files  # noqa: F401
+from test_request_mismatch import publish_word
 from typed_fixture import typed  # noqa: F401
 
 
@@ -48,6 +46,36 @@ def survey_window(typed):
     return typed
 
 
+def blocked_access(h, question, ref, *, view=None):
+    """A known ID must not unlock any evidence, view or save after a veto."""
+    d = h.d
+    reason = d.s.hold_message()
+    assert reason and not d._recent_result()
+    attempts = [("list_results", {}), ("read_result", {"record_ref": ref})]
+    if view:
+        attempts.append(("show_result", {"view": view, "record_ref": ref}))
+    else:
+        attempts.extend(("preview_report", {"ids": [ref], "format": fmt})
+                        for fmt in ("word", "zip", "zip_with_word"))
+
+    def probe(channel):
+        offered = {tool["name"] for tool in channel.tools}
+        for tool, params in attempts:
+            assert tool in offered and not channel.failed
+            result, bad = channel.call(tool, params)
+            assert bad and result == {"error": reason}, (tool, result)
+            assert not channel.box.wants and not channel.box.seen_results
+        return result["error"]
+
+    start = len(d.log)
+    h.turn(question, probe)
+    text = "\n".join(line for who, lines in d.log[start:] if who != "我" for line in lines)
+    assert reason in text and ref not in text
+    assert d.s.analysis_hold and not d.s.plans and not d.asked and not d.mine()
+    assert not list(d.folder().glob("*.docx")) and not list(d.folder().glob("*.zip"))
+    return text
+
+
 @pytest.mark.parametrize("question", [
     "计算全样本焦虑和社会支持的 Pearson 相关。", "只看女生，焦虑和社会支持有关系吗？",
     "重新分析", "看语法", "写报告", "做个复现包",
@@ -71,7 +99,7 @@ def test_provider_loss_cannot_fall_back_to_a_previous_pooled_result(survey_windo
 
 @pytest.mark.parametrize("question,allowed", CASES)
 @pytest.mark.parametrize("kind", [None, "pearson"], ids=["default-pearson", "explicit-pearson"])
-def test_pooled_analysis_and_exports(survey_window, tmp_path, kind, question, allowed):
+def test_pooled_analysis_and_exports(survey_window, tmp_path, monkeypatch, kind, question, allowed):
     h = survey_window
     d, f = h.d, h.f
     steps = pooled_plan()["steps"]
@@ -89,37 +117,36 @@ def test_pooled_analysis_and_exports(survey_window, tmp_path, kind, question, al
     pending = bool(d.agreed or d.asked or d.pending or d.s.plans or d._scope_offer)
     ask(d, f, "/check")
     review = " ".join(d.log[-1][1])
-    shown, bad = h.send("看语法", "show_result", {"view": "syntax"})
-    assert not bad and shown["waiting"]
-    syntax = " ".join(d.log[-1][1])
-    result, bad = h.send("写报告", "write_report", {})
     assert not d.mine() and not list(tmp_path.rglob("*.docx"))
-    if allowed:
-        assert not bad and result["waiting"] and d.asked
-        ask(d, f, "1")
-    report = d.mine()
-    assert f.ran == submitted
-
     if not allowed:
         assert not submitted and not pending
-        assert bad and "error" in result and not d.asked
+        syntax = blocked_access(h, "看语法", "SS-00000000", view="syntax")
+        denied = blocked_access(h, "写报告", "SS-00000000")
+        assert "323" not in denied and "r(321)" not in denied
         assert not f.ran and f.outputs == ["sav_correlation"]
         assert d.s.analysis_hold and not d.s.done and not d.chat["plans"]
         assert "323" not in review and "r(321)" not in review
         assert "CORRELATIONS" not in syntax
-        assert report is None and not list(tmp_path.rglob("*.docx"))
+        assert d.mine() is None and not list(tmp_path.rglob("*.docx"))
         with pytest.raises(DataError):
             d.s.report({"setup": d.setup})
         return
 
+    record, = d.s.done.values()
+    ref = record["record_ref"]
+    shown, bad = h.send("看语法", "show_result", {"view": "syntax", "record_ref": ref})
+    assert not bad and shown["waiting"]
+    syntax = " ".join(d.log[-1][1])
+    assert ref in review and ref in syntax
+    body = publish_word(h, ref, monkeypatch)
+    report = d.mine()
+    assert f.ran == submitted and d.chat["report"]["ids"] == [ref]
     assert len(h.reviews) == len(submitted) == 1 and "CORRELATIONS" in submitted[0]
     assert not d.s.analysis_hold and len(d.s.done) == len(d.chat["plans"]) == 1
     assert "323" in review and "r(321)" in review and "CORRELATIONS" in syntax
     assert question in review and "SELECT IF" not in syntax
     assert report and report.is_relative_to(tmp_path)
-    with ZipFile(report) as doc:
-        body = "".join(ET.fromstring(doc.read("word/document.xml")).itertext())
-    assert question in body and "323" in body and "r(321)" in body
+    assert ref in body and question in body and "323" in body and "r(321)" in body
 
 
 @pytest.mark.parametrize("question,allowed", CASES)

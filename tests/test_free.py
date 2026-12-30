@@ -10,6 +10,13 @@ import pytest
 from conftest import opened
 from statside import free, package, plan, results, spss
 
+
+@pytest.fixture(autouse=True)
+def no_local_installation(monkeypatch):
+    monkeypatch.setattr(spss, "home", lambda: None)
+    monkeypatch.setattr(spss, "installed", lambda: [])
+
+
 FACTOR = "FACTOR\n  /VARIABLES Q1 Q2 Q3_R\n  /PRINT INITIAL KMO EXTRACTION\n  /EXTRACTION PC."
 GGRAPH = """GGRAPH
   /GRAPHDATASET NAME="graphdataset" VARIABLES=age S1_score MISSING=LISTWISE
@@ -191,37 +198,99 @@ def propose_factor(box, code=FACTOR):
     return ""
 
 
-def test_ai_fixes_its_own_syntax(me):  # noqa: F811
-    d, f, _ = me
+def syntax_preview(h, code=FACTOR, question="帮我做因子分析"):
+    result, bad = h.send(question, "propose_syntax", {"steps": [step(code)]})
+    assert not bad and result["waiting"] and not result["executed"], result
+    assert h.d.asked and not h.f.hidden and not h.d.s.done and not h.reviews
+    return h.f.text
+
+
+def approve_syntax(h, script=lambda _: ""):
+    question = h.turns[-1][0]
+    before = len(h.reviews)
+    h.allow, h.action = True, (question, script)
+    try:
+        out = ask(h.d, h.f, "同意")
+    finally:
+        h.allow, h.action = False, None
+    assert len(h.reviews) == before + 1 and h.reviews[-1]["user_message"] == question
+    assert len({item["review_id"] for item in h.reviews}) == len(h.reviews)
+    return out
+
+
+def retry_factor(channel):
+    result, bad = channel.call("propose_syntax", {"request_id": channel.request_id, "steps": [step()]})
+    assert not bad and result["waiting"] and not result["executed"], result
+    return ""
+
+
+def test_ai_fixes_its_own_syntax(typed, monkeypatch):
+    from statside import interpretation
+    from test_reviewed_answers import verdict
+    d, f = typed.d, typed.f
     d.bridge = spss_says(f, BAD)
+    assert "Q99x" in syntax_preview(typed, FACTOR.replace("Q1", "Q99x"))
+    first = d.asked[0]
+    assert "Q1 Q2 Q3_R" in approve_syntax(typed, retry_factor)
+    assert d.asked and f.hidden == [True] and not d.chat["plans"]
+    first()
+    assert f.hidden == [True]
+    # SPSS errors may include row values. The SDK receives repair instructions only.
+    error = typed.inputs[-1]
+    assert "修改后再交给用户审阅" in error and "变量名不对" not in error and "4285" not in error
+    draft = "KMO 是 0.81，适合做因子分析。解释了 77.7% 的变化。"
 
-    def explain(box):
-        assert ".812" in box.results[0]["tables"]
-        return "KMO 是 0.81，适合做因子分析。解释了 77.7% 的变化。"
-    d.brain.script = [lambda box: propose_factor(box, FACTOR.replace("Q1", "Q99x")), propose_factor, explain]
-    assert "Q99x" in ask(d, f, "帮我做因子分析") and not f.hidden
-    assert "Q1 Q2 Q3_R" in ask(d, f, "同意") and f.hidden == [True] and not d.chat["plans"]
-    error = d.brain.heard[-1][1]
-    assert "Q99" in error and "再试" in error
-    out = ask(d, f, "同意")
-    assert "KMO 是 0.81" in out and "77.7" not in out and "SPSS 自带的功能" in out and "论文写法参考" not in out.split("因子分析")[-1]
+    def explain(channel):
+        assert ".812" in channel.box.results[0]["tables"]
+        assert ".812" not in typed.inputs[-1]
+        return "请在 SPSS 查看器核对 KMO。"
+
+    out = approve_syntax(typed, explain)
+    assert "请在 SPSS 查看器核对 KMO" in out and "未按内置模板核验" in out
+    assert "论文写法参考" not in out.split("因子分析")[-1]
+    record, = d.s.done.values()
+    assert record["result"]["steps"][0]["tables"][0]["rows"][0] == ["KMO", ".812"]
     assert f.hidden == [True, True, False] and len(d.chat["plans"]) == 1
-    assert sum(d.chat["tests"].values()) == 0 or d.chat["tests"]
+    assert sum(d.chat["tests"].values()) == record["result"]["steps"][0]["tests"] == 0
+
+    def review(client, house, instructions, payload):
+        import json
+        request = json.loads(payload)
+        if request.get("purpose") != "answer":
+            return typed.reviewer(client, house, instructions, payload)
+        assert request["draft"] == draft and len(request["records"]) == 1
+        reviewed, = request["records"]
+        assert reviewed["record_ref"] == record["record_ref"] and reviewed["steps"][0]["viewer_only"]
+        return verdict(request, "quote", {"record_ref": reviewed["record_ref"], "step": 1, "line": 1})
+
+    monkeypatch.setattr(interpretation, "ask", review)
+    result, bad = typed.send("说明这次因子分析的结果", "read_result", {"record_ref": record["record_ref"]}, reply=draft)
+    assert not bad and result["steps"][0]["viewer_only"]
+    assert "无法核实" in str(d.log[-1]) and f.hidden == [True, True, False]
+    assert all("77.7" not in frame and "KMO 是 0.81" not in frame for frame in f.seen)
 
 
-def test_after_several_failures_it_must_say_so(me):  # noqa: F811
-    d, f, _ = me
+def test_after_several_failures_it_must_say_so(typed, monkeypatch):
+    from statside import agent
+    d, f = typed.d, typed.f
     d.bridge = spss_says(f, *[BAD] * 9)
-
-    d.brain.script = [propose_factor] * 4 + [lambda _: "SPSS 没跑出来。"]
-    ask(d, f, "帮我做因子分析")
     said = []
+    original = agent.Box.stuck
+
+    def observe(box, error):
+        result = original(box, error)
+        said.append(str(result))
+        return result
+
+    monkeypatch.setattr(agent.Box, "stuck", observe)
+    syntax_preview(typed)
     for attempt in range(4):
         assert d.asked and f.hidden == [True] * attempt
-        out = ask(d, f, "同意")
-        said.append(d.brain.heard[-1][1])
+        out = approve_syntax(typed, retry_factor if attempt < 3 else lambda _: "SPSS 没跑出来。")
+        assert "变量名不对" not in typed.inputs[-1] and "4285" not in typed.inputs[-1]
     assert "不要再试了" in said[-1] and "不许自己估计" in said[-1] and "不要再试了" not in said[0]
     assert "没跑出来" in out and not d.chat["plans"] and not d.asked and f.hidden == [True] * 4
+    assert not d.s.done and len(typed.reviews) == 4
 
 
 def test_a_plan_with_ai_syntax_is_tried_only_after_review(typed):
@@ -249,25 +318,26 @@ def test_a_plan_with_ai_syntax_is_tried_only_after_review(typed):
     assert len(typed.reviews) == 2 and typed.reviews[0]["review_id"] != typed.reviews[1]["review_id"]
 
 
-def test_package_from_the_window(me, monkeypatch):  # noqa: F811
-    from statside import connect
-    monkeypatch.setattr(connect, "house", lambda *_: None)
-    d, f, folder = me
+def test_package_from_the_window(typed, monkeypatch):
+    from export_fixture import approve_export, preview_tool
+    d, f, folder = typed.d, typed.f, typed.d.folder()
     d.bridge = spss_says(f)
-    d.brain.script = [propose_factor, lambda _: "好了。"]
-    assert "FACTOR" in ask(d, f, "帮我做因子分析") and not f.hidden
-    ask(d, f, "同意")
+    assert "FACTOR" in syntax_preview(typed)
+    approve_syntax(typed)
     assert f.hidden == [True, False]
-    ask(d, f, "做个复现包")
-    review = ask(d, f, "1")
-    assert "静默重跑" in review and "GET FILE" in review and f.hidden == [True, False]
-    ask(d, f, "不用")
-    assert not list(folder.glob("*.zip")) and f.hidden == [True, False]
-    ask(d, f, "做个复现包")
-    ask(d, f, "1")
-    out = ask(d, f, "同意")
+    for consent in ("不用", "同意"):
+        typed.turn("做个复现包", preview_tool("zip"))
+        assert d.asked and "data.sav" in f.text and not list(folder.glob("*.zip"))
+        with monkeypatch.context() as approval:
+            approve_export(approval)
+            review = ask(d, f, "1")
+        assert "静默重跑" in review and "GET FILE" in review and f.hidden == [True, False]
+        assert not list(folder.glob("*.zip"))
+        out = ask(d, f, consent)
+        if consent == "不用":
+            assert not list(folder.glob("*.zip")) and f.hidden == [True, False]
     assert f.hidden == [True, False, True]
-    assert "复现包做好了" in out and "可核对的输出一致" in out and list(folder.glob("*复现包.zip"))
+    assert "复现包做好了" in out and "可核对的输出一致" in out and len(list(folder.glob("*复现包.zip"))) == 1
 
 
 # ---------- Errors recorded in Chinese SPSS 27 on 2026-12-26 ----------

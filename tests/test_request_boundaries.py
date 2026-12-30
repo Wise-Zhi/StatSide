@@ -4,57 +4,75 @@ import copy
 
 import pytest
 
-from statside import ai, plan, sample_audit
-from test_agent import me  # noqa: F401
+from conftest import ROOT
+from statside import ai, plan
 from test_desk import ask, my_files  # noqa: F401
 from test_intent_contract import A, B, C, D, L, R, T
+from typed_fixture import typed  # noqa: F401
 
 D2 = D | {"targets": ["S2"]}
 L2 = L | {"targets": ["S2"]}
 
 
-def test_execution_and_shown_syntax_keep_the_user_caption(me, monkeypatch):
-    """An agent's paraphrase is not the original research question."""
-    d, f, _ = me
-    ask(d, f, "不用")
-    ask(d, f, "对")
+def compare(h, question, topic="比较男女焦虑", *, allow=True):
+    offer = h.propose(question, {"mode": "all", "steps": [T], "navigator_topic": topic}, reply="差异显著。")
+    assert offer.navigator_topic == topic and offer.sample == {"mode": "all", "batch": [T]}
+    assert not h.f.ran and not h.d.s.done
+    assert "差异显著" not in str(h.d.log[-1])
+    h.f.outputs = ["sav_ttest"]
+    h.confirm(offer, allow=allow)
+    assert h.reviews[-1]["user_message"] == question
+    if allow:
+        record, = h.d.s.done.values()
+        assert record["question"] == question and record["commands"] == tuple(h.f.ran)
+        assert record["steps"] == [T] and not h.d.s.review_issue(record)
+        return record
+
+
+def test_unstructured_execution_keeps_the_user_caption(sav):
+    """The Session API still accepts a paraphrase as well as the original question."""
+    s, _, setup = sav
     original = "请比较男女焦虑，独立样本 t 检验。"
-    f.outputs = ["sav_ttest"]
-
-    def run(box):
-        _, bad = box.call("analyse", {"question": "比较男女焦虑", "steps": [T]})
-        assert not bad
-        return "已完成检验。"
-
-    d.brain.script = [run]
-    ask(d, f, original)
-    record, = d.s.done.values()
+    commands = []
+    s.link = {"name": "Survey"}
+    s.runner = lambda syntax, _: commands.append(syntax) or (ROOT / "tests/spss27/sav_ttest.xml").read_bytes()
+    s.run(s.prepare("比较男女焦虑", setup, [T], request=original))
+    record, = s.done.values()
     assert record["request"] == original and record["question"] != original
     assert original in record["syntax"] and record["syntax"] == record["batches"][0][0]
+    assert commands == [record["syntax"]]
+
+
+def test_execution_and_shown_syntax_keep_the_user_caption(typed, monkeypatch):
+    """The structured route binds the original question to a record, never to executable code."""
+    d, f = typed.d, typed.f
+    original = "请比较男女焦虑，独立样本 t 检验。"
+    record = compare(typed, original, "男女焦虑对比")
+    assert d.chat["plans"] == [[original, [T]]]
+    assert record["syntax"] == record["batches"][0][0] == f.ran[0]
+    assert original not in f.ran[0] and "男女焦虑对比" not in f.ran[0]
     monkeypatch.setattr(plan, "build", lambda *a, **kw: pytest.fail("rebuilt a completed analysis"))
-    ask(d, f, "看语法")
+    ref = record["record_ref"]
+    result, bad = typed.send("看语法", "show_result", {"view": "syntax", "record_ref": ref})
+    assert not bad and result["waiting"]
     text = "\n".join(d.log[-1][1])
-    assert original in text and "T-TEST" in text and len(f.ran) == 1
+    assert ref in text and "T-TEST" in text and len(f.ran) == 1
+    assert all(line in text for line in f.ran[0].strip().splitlines())
+    assert record["question"] == original and "男女焦虑对比" not in text
 
 
-def test_changed_history_cannot_supply_different_executable_syntax(me):
-    d, f, _ = me
-    ask(d, f, "不用")
-    ask(d, f, "对")
-    f.outputs = ["sav_ttest"]
-
-    def run(box):
-        _, bad = box.call("analyse", {"question": "比较男女焦虑", "steps": [T]})
-        assert not bad
-        return "已完成检验。"
-
-    d.brain.script = [run]
-    ask(d, f, "比较男女焦虑，独立样本 t 检验。")
+def test_changed_history_cannot_supply_different_executable_syntax(typed):
+    d, f = typed.d, typed.f
+    record = compare(typed, "比较男女焦虑，独立样本 t 检验。")
     d.chat["plans"][-1] = ["请做社会支持描述统计。", [D2]]
-    ask(d, f, "看语法")
+    def show(channel):
+        reply, bad = channel.call("show_result", {"view": "syntax", "record_ref": record["record_ref"]})
+        assert bad and "未补算" in reply["error"] and "重新提问" in reply["error"]
+        return reply["error"]
+    typed.turn("看语法", show)
     text = "\n".join(d.log[-1][1])
     assert "DESCRIPTIVES" not in text and "T-TEST" not in text
-    assert "重新分析" in text and len(f.ran) == 1
+    assert "未补算" in text and "重新提问" in text and len(f.ran) == 1 and d.s.analysis_hold, text
 
 
 @pytest.mark.parametrize("question,steps", [
@@ -113,37 +131,38 @@ def test_use_the_exact_requested_fields(sav, question, steps):
     assert s.prepare("分析", setup, copy.deepcopy(steps), request=question)["id"] in s.plans
 
 
-def test_original_question_takes_priority_over_a_summary(me):
-    d, f, _ = me
-    ask(d, f, "不用")
-    ask(d, f, "对")
-    def propose(box):
-        _, bad = box.call("analyse", {"question": "做一次独立样本 t 检验", "steps": [T]})
-        assert bad
-        return "差异显著。"
-    d.brain.script = [propose]
-    ask(d, f, "解释如何比较男女焦虑的独立样本 t 检验，不要运行。")
+def test_original_question_takes_priority_over_a_summary(typed):
+    d, f = typed.d, typed.f
+    compare(typed, "解释如何比较男女焦虑的独立样本 t 检验，不要运行。", "做独立样本检验", allow=False)
     assert not f.ran and not d.s.done and d.s.analysis_hold
-    for cmd in ("/check", "/paper", "看语法", "写报告"):
+    assert "差异显著" not in str(d.log[-1])
+    for cmd in ("/check", "/paper"):
         ask(d, f, cmd)
         assert not d.mine() and not d.s.done and not f.ran
+    for cmd, tool, params in (("看语法", "show_result", {"view": "syntax", "record_ref": "SS-NOTFOUND"}),
+                              ("写报告", "preview_report", {"ids": ["SS-NOTFOUND"], "format": "word"})):
+        blocked, bad = typed.send(cmd, tool, params)
+        assert bad and blocked["error"] == d.s.hold_message()
+        assert not d.mine() and not d.s.done and not f.ran and not d.offer
+        assert "差异显著" not in str(d.log[-1])
 
 
-def test_grouped_n_survives_tool_reduction(me):
-    d, f, _ = me
-    ask(d, f, "不用")
-    ask(d, f, "对")
-    f.outputs = ["sav_ttest"]
-    def run(box):
-        result, bad = box.call("analyse", {"question": "比较男女焦虑", "steps": [T]})
-        assert not bad
-        facts = sample_audit.summary(result["results"][0])
-        assert "有效 323/326" in facts and "男 148" in facts and "女 175" in facts
-        return "已完成检验。"
-    d.brain.script = [run]
-    ask(d, f, "比较男女焦虑，独立样本 t 检验。")
+def test_grouped_n_survives_tool_reduction(typed):
+    d, f = typed.d, typed.f
+    record = compare(typed, "比较男女焦虑，独立样本 t 检验。")
     assert len(f.ran) == 1 and "有效 323/326" in str(d.log[-1])
     assert "有效 148–175" not in str(d.log[-1])
+    def read(channel):
+        listed, bad = channel.call("list_results", {})
+        assert not bad and listed["records"][0]["record_ref"] == record["record_ref"]
+        result, bad = channel.call("read_result", {"record_ref": record["record_ref"]})
+        assert not bad and result["steps"][0]["statements"] == record["result"]["steps"][0]["lines"]
+        for item in (listed["records"][0], result):
+            facts = item["steps"][0]["sample"]
+            assert "有效 323/326" in facts and "男 148" in facts and "女 175" in facts
+        return "请核对原表。"
+    typed.turn("各组用了多少人？", read)
+    assert len(f.ran) == 1
 
 
 @pytest.mark.parametrize("question,word", [
@@ -158,39 +177,44 @@ def test_stops_explain_the_specific_missing_method(sav, question, word):
 
 
 @pytest.mark.parametrize("retry", ["correct", "different_target", "syntax_again", "none", "export"])
-def test_free_code_cannot_replace_a_supported_template(me, retry):
-    d, f, _ = me
-    ask(d, f, "不用")
-    ask(d, f, "对")
-    f.outputs = ["sav_ttest"]
+def test_free_code_cannot_replace_a_supported_template(typed, retry):
+    d, f = typed.d, typed.f
+    question = "比较男女的焦虑总分，做独立样本 t 检验。"
     attempts = []
     def propose(box):
-        raw = {"question": "男女焦虑", "steps": [
+        template, = [t for t in box.tools if t["name"] == "propose_analysis"]
+        methods = template["inputSchema"]["properties"]["steps"]["items"]["properties"]["method"]["enum"]
+        assert "ttest" in methods and "syntax" not in methods
+        raw = {"request_id": box.request_id, "mode": "all", "steps": [
             {"method": "syntax", "title": "Custom", "syntax": "FREQUENCIES gender."}]}
-        result, bad = box.call("analyse", raw)
+        result, bad = box.call("propose_analysis", raw)
         attempts.append((result, bad))
-        assert bad and not f.ran and not d.s.plans and d.s.analysis_hold
+        assert bad and not result["executed"] and not f.ran and not d.s.plans
         if retry == "none":
             return "检验已经完成，差异显著。"
         if retry == "syntax_again":
-            attempts.append(box.call("analyse", raw))
+            attempts.append(box.call("propose_syntax", {"request_id": box.request_id, "steps": raw["steps"]}))
         elif retry == "export":
-            attempts.append(box.call("write_report", {}))
+            attempts.append(box.call("preview_report", {"ids": ["SS-NOTFOUND"], "format": "word"}))
         else:
             step = T if retry == "correct" else T | {"targets": ["S2"]}
-            attempts.append(box.call("analyse", {"question": "男女焦虑", "steps": [step]}))
+            attempts.append(box.call("propose_analysis", raw | {"steps": [step]}))
         return "好了。"
-    d.brain.script = [propose]
-    ask(d, f, "比较男女的焦虑总分，做独立样本 t 检验。")
-    assert attempts[0][1] and "ttest" in attempts[0][0]["error"]
+    typed.turn(question, propose)
+    assert len(attempts) == (1 if retry == "none" else 2)
+    assert all(bad and result["error"] for result, bad in attempts)
+    assert not f.ran and not d.s.plans and d.s.analysis_hold and not d.s.done and not d.mine()
+    assert not d._scope_offer and not d.asked and not typed.reviews and "差异显著" not in str(d.log[-1])
     if retry == "correct":
-        assert not attempts[1][1]
+        # A failed turn is sealed. The retry needs its own human approval and independent review.
+        compare(typed, question)
+        assert typed.turns[0][1] != typed.turns[1][1]
         assert len(f.ran) == 1 and "T-TEST GROUPS" in f.ran[0] and "FREQUENCIES" not in f.ran[0]
         assert not d.s.analysis_hold and len(d.s.done) == 1
-    else:
-        assert retry == "none" or attempts[1][1]
+    elif retry == "different_target":
+        offer = typed.propose(question, {"mode": "all", "steps": [T | {"targets": ["S2"]}]})
+        typed.confirm(offer, allow=False)
         assert not f.ran and d.s.analysis_hold and not d.s.done and not d.mine()
-        assert "差异显著" not in str(d.log[-1])
 
 
 def test_retry_only_for_identifiable_supported_analyses(sav):
@@ -223,20 +247,23 @@ def test_distinct_targets_in_separate_reliability_steps_are_valid(sav):
     assert s.prepare("计算焦虑量表和社会支持量表的内部一致性信度。", setup, [L2, L])["id"] in s.plans
 
 
-def test_a_second_overlapping_proposal_is_terminal(me):
-    d, f, _ = me
-    ask(d, f, "不用")
-    ask(d, f, "对")
+def test_a_second_overlapping_proposal_is_terminal(typed):
+    d, f = typed.d, typed.f
     q = "计算焦虑量表和社会支持量表的内部一致性信度。"
     attempts = []
     def propose(box):
-        raw = {"question": q, "steps": [L | {"targets": ["S1", "S2"]}, L2]}
-        for request in (raw, raw, {"question": q, "steps": [raw["steps"][0]]}):
-            attempts.append(box.call("analyse", request))
+        raw = {"request_id": box.request_id, "mode": "all", "steps": [L | {"targets": ["S1", "S2"]}, L2]}
+        for request in (raw, raw, raw | {"steps": [raw["steps"][0]]}):
+            attempts.append(box.call("propose_analysis", request))
         return "完成。"
-    d.brain.script = [propose]
-    ask(d, f, q)
-    assert len(attempts) == 3 and all(bad for _, bad in attempts)
-    assert "reliability" in attempts[0][0]["error"]
-    assert "重复" in attempts[1][0]["error"] and attempts[-1] == attempts[1]
+    typed.turn(q, propose)
+    assert not f.ran and not d.s.done and not d.s.plans and not d._scope_offer and d.s.analysis_hold
+    assert len(attempts) == 3 and attempts[-1] == attempts[1] and attempts[1][1]
+    # A second call seals the channel even for valid input. Also check the
+    # overlapping batch on its own so a generic channel error cannot hide it.
+    result, bad = typed.send(q, "propose_analysis", {
+        "mode": "all", "steps": [L | {"targets": ["S1", "S2"]}, L2]})
     assert not f.ran and not d.s.done and not d.s.plans
+    assert bad and not d._scope_offer, (result, d.log[-1])
+    assert all(bad for _, bad in attempts), attempts
+    assert "reliability" in attempts[0][0]["error"] and "重复" in attempts[1][0]["error"]

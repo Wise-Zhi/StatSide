@@ -22,6 +22,11 @@ FREE = "syntax"  # AI-generated syntax
 SYNTAX_FIELDS = {"method", "title", "reason", "syntax", "look", "outcome", "predictors"}
 
 
+def correlation_kind(step):
+    """Return the coefficient used by the SPSS syntax compiler."""
+    return "spearman" if step.get("kind") == "spearman" else "pearson"
+
+
 class PlanError(ValueError):
     """Invalid plan. The message can be shown directly to the user or the AI."""
 
@@ -416,7 +421,7 @@ def _step(ctx: Context, step: dict, codes: dict[str, str], question: str = "") -
         used = _refs(ctx, step, "targets", 2)
         for r in used:
             _need_continuous(r, L("相关分析的变量", "a variable in a correlation analysis"))
-        kind = "spearman" if step.get("kind") == "spearman" else "pearson"
+        kind = correlation_kind(step)
         cols = _wrap([r.column for r in used])
         code = (f"NONPAR CORR\n  /VARIABLES={cols}\n  /PRINT=SPEARMAN TWOTAIL NOSIG\n  /MISSING=PAIRWISE." if kind == "spearman"
                 else f"CORRELATIONS\n  /VARIABLES={cols}\n  /PRINT=TWOTAIL NOSIG\n  /STATISTICS DESCRIPTIVES\n  /MISSING=PAIRWISE.")

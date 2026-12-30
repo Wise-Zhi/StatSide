@@ -70,7 +70,10 @@ def test_speaks_the_protocol(box):
     out = io.StringIO()
     tools.serve(box, [json.dumps(a) for a in ask], out)
     a, b, c, d = map(json.loads, out.getvalue().splitlines())
-    assert a["result"]["serverInfo"]["name"] == "spss" and len(b["result"]["tools"]) == 7
+    assert a["result"]["serverInfo"]["name"] == "spss"
+    assert sorted(t["name"] for t in b["result"]["tools"]) == [
+        "analyse", "list_project", "open_data", "read_document", "set_scales",
+    ]
     assert "问卷.sav" in c["result"]["content"][0]["text"] and d["error"]
 
 

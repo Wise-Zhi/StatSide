@@ -1,5 +1,7 @@
 # StatSide · AI assistant for SPSS
 
+> **Windows source preview** · For the keyboard and chat history changes, [download this branch](https://github.com/Wise-Zhi/StatSide/archive/refs/heads/preview/spss27-editor-focus.zip) and follow [From source](#from-source). For a trial without replacing an existing registration, open SPSS and run `uv run --locked statside --editor` from the extracted folder after setup and self-test. The in-SPSS installer below still installs v0.2.1.
+
 > **Review reports from earlier versions.** Some analyses could omit filters or grouping instructions. Check the saved syntax and the cases included in each group. Rerun the analysis if the scope is unclear.
 
 [中文说明](README.zh-CN.md) · [Install in SPSS](#quick-start) · [Download v0.2.1 source](https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.2.1.zip) · [Word example](sample/welch-en.docx) · [Evidence](docs/evidence.md)
@@ -23,6 +25,8 @@ See the [English Word report](sample/welch-en.docx) from a replay of recorded SP
 - **Review the model’s suggestions.** The model can propose methods, draft syntax and explain results. Verify the commands, numbers and interpretation. [Read about data sharing](#privacy-and-interpretation) before connecting. Provider charges may apply.
 
 ## Quick start
+
+The following installation block is for the tagged v0.2.1 release. See [From source](#from-source) for the preview.
 
 **Install once in SPSS.** If you already have a StatSide command, [check the upgrade steps](docs/installation.md#upgrade-or-remove) first. The installer stops on conflicting registrations.
 
@@ -79,13 +83,15 @@ The [English example](src/statside/sample/en/practice_data.sav) includes [a ques
 | `/model` | Configure or change the online provider and model |
 | `/help` | Available commands |
 
-Word reports combine available results from the current session that share the same settings. For a single question, run `/new` before asking it.
+In this preview, check the proposed record IDs and sample sizes before confirming a Word export. Only selected, verified results from the current session can be included. Use `/new` for a separate conversation.
 
 With the Welch request at the top of this page, expect 175 female and 148 male observations, a mean difference of 1.191, *t*(319.663) = 1.438, *p* = .151 and a 95% CI of [−0.438, 2.820]. The Viewer can show the opposite subtraction order. Check both endpoints as well as the sign. If no row is specified, the template chooses the pooled row for Levene's *p* > .05 and Welch otherwise. Follow your analysis plan.
 
 One installation supports both languages. Ask in either language, or type `Reply in English` or `用中文回答`. Fields, group labels and table names keep their original wording.
 
-**Unreleased Syntax Editor changes.** Type after the final `>` and press Enter to send. Status and menu items appear above the prompt. Submitted questions use `* ▌ You` and the SPSS comment color. Replies start with `● AI`. If comments are hard to read, use `/view plain` for the regular text color. Use `/view color` to restore the comment color. This choice applies only to your current StatSide session and leaves other syntax windows unchanged.
+**Syntax Editor preview.** Type after `>` and press Enter to send. Use ↑ or ↓ to select a row, Enter to confirm and Esc to clear the selection. A new menu starts with no selection. Submitted questions appear as `/* You … */` in the SPSS comment color. `● AI` and `● StatSide` mark replies and program messages. Use `/view plain` for the regular text color and `/view color` to go back. The setting applies only to this StatSide session.
+
+**Switching chats.** Open `/resume` or search with `/resume anxiety`. The native left pane jumps between headings in the current document. Select a chat in the editor with the arrow keys and Enter. A chat for another dataset opens as a read-only preview. Check both filenames before choosing **Switch to … and continue** or typing `/switch`. Choose **Back to chat** or type `0` to return without changing data. The history alone does not authorize a new analysis or export.
 
 The optional terminal supports Ctrl plus the mouse wheel for zoom. [See the optional terminal](docs/terminal-en.png) and [its row check](docs/check-en.png) replaying recorded SPSS output.
 
@@ -105,7 +111,7 @@ The preview supports numeric codes, values outside explicit bounds and reverse s
 
 ## From source
 
-Use this alternative if you prefer to manage the Python environment yourself. Open SPSS once to create your user profile, then exit it. Extract the [v0.2.1 source ZIP](https://github.com/Wise-Zhi/StatSide/archive/refs/tags/v0.2.1.zip), install [uv](https://docs.astral.sh/uv/) on Windows and run these commands from the project root.
+Open SPSS once to create your user profile, then exit it. Extract the [preview ZIP](https://github.com/Wise-Zhi/StatSide/archive/refs/heads/preview/spss27-editor-focus.zip), install [uv](https://docs.astral.sh/uv/) on Windows and run the first two commands from the project root. The optional third command registers `STATSIDE.` for this copy.
 
 ```powershell
 uv sync --locked --python 3.12
@@ -116,6 +122,8 @@ uv run --locked statside --register
 The first dependency download requires internet access. The self-test runs locally without a model or key. The last command registers this environment in your existing SPSS profiles. It stops if it finds a conflicting extension. Keep the project and its environment in place. Open SPSS yourself and run `STATSIDE.` whenever you need it. Before moving, updating or removing the project, run `uv run --locked statside --unregister` in the original folder. To try it without registering, omit the last line and run `uv run --locked statside` after opening SPSS.
 
 ## Verification
+
+The [Windows test job](.github/workflows/tests.yml) uses the bundled synthetic survey and archived SPSS tables. It also runs [independent calculations in R](validation/r_reference.R) for a first-year Welch test (women minus men) and a Spearman correlation among women across all years. A live SPSS session is still needed to test the editor, input methods and dataset switching. R is optional for StatSide users.
 
 The [walkthrough test](tests/test_walkthrough.py) is designed to check the English and Chinese questions and the submitted syntax, replay a saved SPSS 27 output table and compare the Word text to the published examples. It uses test data and requires no live SPSS session or model. See [how to check each claim](docs/evidence.md).
 

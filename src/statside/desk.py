@@ -302,12 +302,14 @@ class Desk:
         self._scope_offer: scope_review.Offer | None = None
         self._plan_navigation = None
         self._completed_topic, self._completed_anchor = "", None
+        self._question_anchor = None
         self._cleaning = None  # Private, single-use proposal. Never restored from a chat.
         self._clean_delivery = None  # Separate single-use invitation to open a verified copy.
         self._clean_handoff = False
         self._reference_choice: reference_choice.Choice | None = None
         self._verified_reference: scope_review.Offer | None = None
         self.archive: history_view.History | None = None  # Display-only. Never stored in log or recap.
+        self._retiring_page = None
         self._failed_key: tuple | None = None
         self.pending: file_consent.Request | None = None
         self._read_access: tuple[word.Source, bytes] | None = None
@@ -526,15 +528,16 @@ class Desk:
             visible.append(("StatSide", [L("正在接收答复，核实后显示。", "Receiving the reply. It will appear after review.")]))
         return visible
 
-    def _lay(self, busy: str) -> tuple[list[str], int, int, set[str]]:
+    def _lay(self, busy: str, *, choice=None) -> tuple[list[str], int, int, set[str]]:
         """Return the lines above the input field, the start and end of the range after the last user message, and the code line indices."""
+        choice = self._picked if choice is None else choice
         if self.choosing:
             options = [editor_menu.Option(1, L("语法编辑器", "Syntax Editor")),
                        editor_menu.Option(2, L("独立终端", "Terminal"))]
-            rows = self._picker.paint(options, self._picked) if self._picker else options
-            return ["* StatSide.", "", *rows, ""], 0, 0, set()
+            rows = self._picker.paint(options, choice) if self._picker else options
+            return ["* StatSide.", "", *editor_outline.paragraph(rows), editor_outline.SPACE], 0, 0, set()
         if self.archive and not busy:
-            return self.archive.lines(), 0, 0, set()
+            return self.archive.lines(lambda line: wrap(line, min(self.cols, 86) - 9), self._picker, choice), 0, 0, set()
         lines, start, whole = [], 0, set()
         visible = self._visible_messages(busy)
         # Keep the welcome, menu and status in a single native navigator section.
@@ -546,12 +549,12 @@ class Desk:
                 if self._scope_offer is not None:
                     from . import tool_review
                     if content[-1] == tool_review.confirmation_hint():
-                        content = [*content[:-1], "", L("尚未运行", "Not run yet")]
+                        content = [*content[:-1], "", L(*editor_menu.RUN_QUESTION)]
                     action = (L("确认范围并复核", "Confirm scope for review")
                               if self._scope_offer.reference_context else
-                              L("确认范围，复核后运行", "Confirm scope and run after review"))
+                              L("确认方案，复核后运行", "Confirm plan and run after review"))
                     content = [*content, editor_menu.Option(1, action)]
-                content = self._picker.paint(content, self._picked)
+                content = self._picker.paint(content, choice)
             elif who == "StatSide" and (busy or row is not visible[-1] or not self._prompt_visible()):
                 content = editor_menu.past_prompt(content)
             if indexed:
@@ -570,7 +573,7 @@ class Desk:
             else:
                 width = self.cols if any(t.startswith(CODE) for t in text) else min(self.cols, 80)
                 body = paint(content, width, prompt(False, editor=True), follow=2)
-            if indexed and not any(t.startswith(CODE) for t in text):
+            if (indexed or self._picker) and not any(t.startswith(CODE) for t in text):
                 lines.extend(editor_outline.paragraph(body))
             else:
                 lines += [*body, ""]
@@ -578,7 +581,7 @@ class Desk:
                 start = len(lines)
             elif any(t.startswith(CODE) for t in text):
                 whole |= {x for t in text if t.startswith(CODE) for x in code([t[1:]], self.cols)[2:]}
-        if indexed and lines and lines[-1].strip():
+        if (indexed or self._picker) and lines and lines[-1].strip():
             lines.append(editor_outline.SPACE)
         stop = len(lines)
         if busy and self.half.strip():  # Keep input typed while busy visible.
@@ -594,6 +597,8 @@ class Desk:
         Reserve blank lines for new AI text and type it character by character, falling back to a single write.
         """
         if self.term:
+            self._picker = self._direction = None
+            self._picked = self._painted_choice = -1
             self.term.sensitive = bool(self.guide and self.guide.step == self.guide.key_typed)
             self.busy = busy or self.busy
             if self.term.alive():  # Exit on the next poll if the user closed the window.
@@ -604,8 +609,8 @@ class Desk:
                                status=" ".join(self.status()).strip().replace("  |  ", " · "), typing=typing or None)
             return
         self._direction = None
-        menu = None if busy or typing else editor_menu.current(self)
-        if not menu or not menu.same(self._picker):
+        menu = None if busy else editor_menu.current(self)
+        if typing or not menu or not menu.same(self._picker):
             self._picked = -1
             if menu:
                 getattr(self.window, "reset_navigation", lambda: None)()
@@ -613,7 +618,7 @@ class Desk:
         self._painted_choice = self._picked
         lines, start, stop, whole = self._lay(busy)
         self.entered = False
-        new = {} if self.choosing or self.archive or self._picker else self._new(lines, start, stop, typing)
+        new = {} if self.choosing or self.archive or self._picker or self._retiring_page else self._new(lines, start, stop, typing)
         blank = [new.get(i, x) for i, x in enumerate(lines)] if new else lines
         typing, clean = self._put(blank, typing, busy)
         self.owed = None
@@ -633,6 +638,14 @@ class Desk:
         n = self.shown.count("\n") + 1
         self.was_front = self.window.front()
         self.late = not self.was_front
+        if self.was_front and getattr(self.window, "needs_focus_check", lambda: False)():
+            # The first foreground control in a new SPSS window can be the
+            # Active dataset selector. Never position the caret blindly there.
+            if not self._focus_choice(placing=True):
+                # An unchanged document can wait for the user's next arrow.
+                # Do not keep cycling panes in the idle loop.
+                self.missed = _lf(self.raw) != self.shown
+                return
         self.missed = (self.window.home(n) if busy else self.window.box(*self.spot)) is False
         if not self.was_front:
             getattr(self.window, "sink", lambda n: None)(n)
@@ -657,16 +670,25 @@ class Desk:
                 if self._picker:
                     # SPSS 27 adds a newline when Down reaches the final row.
                     # A fixed line below the field distinguishes that from Enter.
-                    foot = [f"> {typing}", editor_menu.hint(), ""]
+                    foot = [editor_menu.PROMPT + typing, editor_menu.hint(self._picked, drafting=bool(typing)), ""]
             out = self.bridge(op="write", text="\n".join([*lines, *foot]), was=self.raw if go < 29 else None)
             was, self.raw = self.raw, out.get("text", "")
             now, sent = _lf(self.raw), "\n".join([*lines, *foot])
             if out.get("moved"):
                 late = inserted(_bare(_lf(was)), _bare(now)).replace(_bare(old), "", 1)
+            elif self._retiring_page and now != sent and len(now) > len(sent):
+                # The write and its readback can straddle an old Enter.
+                late = inserted(sent, now)
             elif now != sent and now.endswith(sent) and sent.strip():  # Immediately after a write, the caret is at the start, so input briefly lands there.
                 late = now[:-len(sent)]
             else:
                 break
+            if self._retiring_page:
+                # A keystroke on a retiring page cannot submit a command to its replacement.
+                if (not busy and "\n" not in late and "\r" not in late
+                        and self._retiring_page == (self.key, self.chat["id"])):
+                    typing = _one(typing + late)
+                continue
             if busy:
                 self.half += late
             else:
@@ -798,6 +820,7 @@ class Desk:
     def _reply_to_prompt(self, text: str) -> bool:
         """Never let an earlier draft authorize a later prompt."""
         return bool(history_view.FRESH_REPLY.fullmatch(text)
+                    or self.archive and text in "0123456789" and len(text) == 1
                     or desk_commands.reference_level(text, getattr(self._reference_choice, "levels", ()))
                     or self._score_offer and CORRECT.fullmatch(text)
                     or self.agreed and (text in GO or desk_commands.ONLY.fullmatch(text))
@@ -834,9 +857,13 @@ class Desk:
             self.pouring = False
         self._catch()
         late = self.half.strip()
+        if self._retiring_page:
+            # Loading another data window is not a queue for its first question.
+            self.next = self.half = late = ""
         if STOP.fullmatch(late):  # The task just finished, so there is nothing to stop.
             self.half = late = ""
         if ("\n" in self.half and late and not self._reply_to_prompt(late)
+                and late != "0" and not desk_commands.NUMBER.fullmatch(late)
                 and not history_view.multiline_reply(self.half.rstrip("\n"))
                 and not re.fullmatch(r"[@／/].?", late)):
             self.next, late = late, ""  # Avoid submitting numbers or confirmations automatically because the choices may have changed.
@@ -1026,9 +1053,15 @@ class Desk:
         fields = ["explicit-v2", self.chat["id"], self.stamp, self.setup, self.sure, self.why]
         return hashlib.sha256(json.dumps(fields, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
-    def keep(self) -> bool:
-        """Save the chat without interrupting the session if saving fails."""
-        if self.key:
+    def keep(self, *, check_only: bool = False) -> bool:
+        """Check before dispatch and again under the writer lock when saving."""
+        if not self.key:
+            return True
+        cached = getattr(self, "_chat_identity", None)
+        try:
+            if check_only:
+                chats.check(self.home, self.chat, cached)
+                return True
             if not self.sure and not self.setup.get("missing") and not self.setup.get("_reviewed_scales"):
                 self.chat.pop("scoring_review", None)
             self.chat["analysis_hold"] = self.s.analysis_hold
@@ -1040,11 +1073,19 @@ class Desk:
             self.chat["dataset_name"] = self.data.get("name", "")
             self.chat["outline"] = editor_outline.saved(self.log[-chats.KEEP:])
             self.chat["dialog"] = chats.dialog(self.log[-chats.KEEP:])
-            try:
-                chats.save(self.home, self.chat)
-            except OSError:
-                return False
-        return True
+            resumed = getattr(self, "_resumed_id", None) == self.chat["id"]
+            self._chat_identity = chats.save(self.home, self.chat, cached, resumed)
+            return True
+        except chats.Conflict:
+            self.archive = None
+            self.fresh()
+            self._hold_turn()
+            self.say(L("聊天已在其他窗口更改。请用 /resume 重新选择聊天，或用 /new 开始新聊天。",
+                       "This chat changed in another window. Select it again with /resume or start a new chat with /new."))
+        except OSError:
+            if check_only:
+                self.say(L("暂时无法核对聊天记录，请稍后重试。", "Cannot verify this chat right now. Please try again."))
+        return False
 
     # ---------- Periodic polling ----------
 
@@ -1054,6 +1095,16 @@ class Desk:
             self.term.discard_pending()
         elif self.term and hasattr(self.term, "sent"):
             self.term.sent.clear()
+
+    @contextmanager
+    def _changing_page(self):
+        """Only carry an unsent draft back to the same data and conversation."""
+        previous = self._retiring_page
+        self._retiring_page = (self.key, self.chat["id"])
+        try:
+            yield
+        finally:
+            self._retiring_page = previous
 
     def _detach(self) -> None:
         """Retire even pending actions before looking at the next SPSS document."""
@@ -1105,6 +1156,69 @@ class Desk:
             time.sleep(delay)
             return
         self._direction = self.window.navigation(delay)
+        if getattr(self.window, "navigation_lost", False):
+            # Even a brief switch away and back between state polls cancels consent.
+            self._direction, self._picked, self.missed = None, -1, True
+
+    def _focus_choice(self, *, placing=False):
+        """Prove the text pane has focus before posting caret movement keys."""
+        focus = getattr(self.window, "focus_choice", None)
+        if not focus:
+            return True
+        field = self._field(self.shown)
+        if (not placing and not field) or (field and field[1]) or self._draft_length or self.next:
+            return False
+        if not self.shown or _lf(self.raw) != self.shown:
+            return False
+        padded = None
+
+        def read_back():
+            nonlocal padded
+            raw = self.bridge(op="state", data=False).get("text")
+            text = _lf(raw)
+            # The user's arrow may already have moved the insertion point.
+            if len(text) == len(self.shown) + 1 and added(self.shown, text) == " ":
+                # Only the next compare-and-write may replace this exact buffer.
+                self.raw = padded = raw
+                return True
+            # Leave a concurrent edit alone for the normal input loop.
+            return False if text == self.shown else None
+
+        focused = focus(() if placing else self.spot, read_back)
+        if (placing or not focused) and padded is not None:
+            # An acknowledgement can arrive late, after a focus switch. Remove
+            # only our exact padding, never a user's intervening edit.
+            restored = self.bridge(op="write", text=self.shown, was=padded)
+            if restored.get("moved") or _lf(restored.get("text")) != self.shown:
+                return False
+            self.raw = restored["text"]
+        return focused
+
+    def _paint_picker(self, choice, draft=""):
+        """One conditional write. An edit racing an arrow always wins."""
+        self._picked = -1
+        rows = self._lay("", choice=choice)[0]
+        base = [*rows, editor_menu.PROMPT, editor_menu.hint(choice, drafting=bool(draft)), ""]
+        clean = "\n".join(base)
+        base[-3] += draft
+        updated = "\n".join(base)
+        observed = self.bridge(op="write", text=updated, was=self.raw)
+        if observed.get("moved"):
+            self.missed = True
+            return
+        self.shown, self.raw = clean, observed.get("text")
+        self._painted_choice = choice
+        self._draft_length = len(draft)
+        self.spot = (len(base), 2)
+        self.drawn = self.cols
+        if (_lf(self.raw) != updated or not self.window.front()
+                or getattr(self.window, "composing", lambda: False)() is True):
+            self.missed = True
+            return
+        self._place("")
+        if not (self.missed or self.late) and self._picker.same(editor_menu.current(self)):
+            if choice < 0 or getattr(self.window, "arm_choice", lambda: True)():
+                self._picked = choice
 
     def _navigate_picker(self, text, previous, here):
         """An arrow changes the presentation only. Accept only a fresh Enter in the empty field."""
@@ -1112,38 +1226,53 @@ class Desk:
         by, self._direction = self._direction, None
         if not picker:
             return False
+        if self._picked >= 0 and not getattr(self.window, "choice_current", lambda: True)():
+            # A click on a Java pane may not change the top-level window.
+            self._picked = -1
         fresh = here and picker.same(editor_menu.current(self)) and not (self.missed or self.late)
-        if (not fresh or previous != self.shown or self.box(self.shown)
-                or getattr(self.window, "composing", lambda: False)() is True):
+        composing = getattr(self.window, "composing", lambda: False)() is True
+        if not fresh or previous != self.shown or self.box(self.shown) or composing:
             self._picked = -1
             return False
         if text == self.shown:
             if by is not None:
-                self._picked = picker.move(self._picked, by)
-            if by is not None or self._picked != self._painted_choice:
+                choice, self._picked = picker.move(self._picked, by), -1
+                if by:
+                    # Disarm the old row before any fallible call to SPSS.
+                    self.missed = True
+                    if not self._focus_choice():
+                        return True
+                    self.missed = False
+                self._paint_picker(choice)
+                return True
+            if self._picked != self._painted_choice or self.shown.endswith(editor_menu.hint(drafting=True) + "\n"):
                 # A lost focus invalidates the choice. Erase its stale mark on
                 # return without stealing focus or overwriting a draft.
-                self.draw()
+                self._paint_picker(-1)
                 return True
             return False
         selected, self._picked = self._picked, -1
-        field = BOX.search(self.shown)
-        if not field or self.shown[field.end(1):] != "\n" + editor_menu.hint() + "\n":
+        field = self._field(self.shown)
+        if not field or self.shown[field.end(1):] != "\n" + editor_menu.hint(self._painted_choice) + "\n":
             return False
         # An extra line at the bottom or an edit inside the hint cannot confirm.
         if text == self.shown + "\n":
             self.draw()
             return True
         pos = field.end(1)
+        if by is not None:
+            # The arrow and a typed response can land in the same poll.
+            # Preserve a single-line draft but never confirm either choice.
+            draft = self.box(text)
+            if text == self.shown[:pos] + draft + "\n" + self.shown[pos:]:
+                self._paint_picker(-1, draft)
+                return True
         if text != self.shown[:pos] + "\n" + self.shown[pos:]:
             return False
-        if selected < 0:
+        if selected < 0 or selected != self._painted_choice or not self.window.front():
             self.draw()
             return True
-        if by is not None:
-            # Enter raced an arrow. No decision until the new row is visible.
-            self.draw()
-        elif selected == len(picker.values) and picker.custom:
+        if selected == len(picker.values) and picker.custom:
             self._dismiss_prompt()
             self.say(L("请直接输入你的要求。", "Type your own instructions."))
             self.draw()
@@ -1156,7 +1285,7 @@ class Desk:
         setup_only = isinstance(self.brain, Brain) and not self.brain
         file = None if setup_only or self.guide or self.choosing else handed(self.home)
         if file:
-            return self.work(L("稍等", "One moment"), lambda: self.load(file), L(f"打开 {file.name}", f"Open {file.name}"))
+            return self.work(L("稍等", "One moment"), lambda: self.load(file, handoff=True), L(f"打开 {file.name}", f"Open {file.name}"))
         if self.term and not self.term.alive():  # Closing the terminal ends the session.
             raise Closed
         term = wanted(self.home)
@@ -1228,7 +1357,8 @@ class Desk:
                 if preview:
                     self.draw()
                 return
-            self._bind(d if key else {}, target.resolve(self.home, d["path"]) if key and target else None)
+            with self._changing_page():
+                self._bind(d if key else {}, target.resolve(self.home, d["path"]) if key and target else None)
             if not self._failed_key:
                 self._retry_target = None
             return
@@ -1258,9 +1388,38 @@ class Desk:
         if self.was_front and not here:  # The Viewer covered the window immediately after the write, so keystrokes may have been lost.
             self.missed = True
         self.was_front = here
-        if self.late and here or self.missed:
+        early = previous != self.shown and not self._draft_length and bool(self.box(previous))
+        if self._picker and text != self.shown and (draft := self.box(text)):
+            # Java may expose live IME preedit text as an ordinary draft even
+            # when the OS reports no composition. A redraw commits it twice.
+            # Leave the whole document and caret alone until Enter or deletion.
+            field = self._field(self.shown)
+            if (field and draft not in ("/", "／", "、", "@", "＠")
+                    and text == self.shown[:field.start(1)] + draft + self.shown[field.end(1):]):
+                self._picked, self._direction = -1, None
+                if not self._draft_length:
+                    getattr(self.window, "reset_navigation", lambda: None)()
+                if not early:
+                    self._draft_length = len(draft)
+                return
+        recovering = self.late or self.missed
+        if self._picker and (recovering or not here):
+            self._picked, self._direction = -1, None
+            if not here or getattr(self.window, "composing", lambda: False)() is True:
+                return
+        if (here and recovering) or (not self._picker and self.missed):
             self.late = self.late and not here
+            if (here and _lf(self.raw) == self.shown
+                    and getattr(self.window, "needs_focus_check", lambda: False)()
+                    and not self._focus_choice(placing=True)):
+                self.missed = _lf(self.raw) != self.shown
+                return
             self.missed = self.window.box(*self.spot) is False
+        if self._picker and here and self.box(self.shown) and not self.box(text):
+            field = self._field(self.shown)
+            if (text == self.shown[:field.start(1)] + self.shown[field.end(1):]
+                    and getattr(self.window, "composing", lambda: False)() is not True):
+                return self._paint_picker(-1)
         if self._navigate_picker(text, previous, here):
             return
         steady, self.width = st.get("cols") == self.width, st.get("cols")
@@ -1274,7 +1433,6 @@ class Desk:
         new = inserted(self.shown, text)
         # A write can return a draft already present in the very first frame.
         # Treat it like a restored draft, not an edit made after that frame.
-        early = previous != self.shown and not self._draft_length and bool(self.box(previous))
         if early and not entered and box and (self.archive or self._cleaning or self._clean_delivery
                                                or self._score_offer or self._scope_offer or self._failed_key):
             return self.draw(box)
@@ -1286,8 +1444,10 @@ class Desk:
             # Only a new line at the rendered prompt may confirm. In particular
             # do not turn edits above it, a restored draft or a redraw race into consent.
             if self._reply_to_prompt(reply.strip()):
-                prompt, field = BOX.search(self.shown), BOX.search(text)
+                prompt, field = self._field(self.shown), self._field(text)
                 if (not prompt or not field or stray or early or previous.count("\n") > self.shown.count("\n")
+                        or self._picker and (recovering or self.missed or not self.window.front()
+                                             or getattr(self.window, "composing", lambda: False)() is True)
                         or (prompt[1] and not (self.menu and prompt[1] == "/"))
                         or text != self.shown[:prompt.start(1)] + field[1] + "\n" + self.shown[prompt.end(1):]):
                     self.menu = []
@@ -1303,7 +1463,7 @@ class Desk:
                     return self.draw()
             return self.hear(reply)
 
-        if entered and (prompt := BOX.search(self.shown)):
+        if entered and (prompt := self._field(self.shown)):
             # Preserve line boundaries in a pasted cleaning question. Approval is single-line only.
             head, tail = self.shown[:prompt.start(1)], self.shown[prompt.end(1):]
             if text.startswith(head) and text.endswith(tail):
@@ -1432,7 +1592,7 @@ class Desk:
 
     def gather(self, text: str) -> tuple[str, str] | None:
         """Return the merged draft and the off-prompt insertion separately."""
-        a, b = BOX.search(self.shown), BOX.search(text)
+        a, b = self._field(self.shown), self._field(text)
         if a and not b and text.startswith(self.shown[:a.start()]):
             # Typing immediately before '>' temporarily removes the start-of-line anchor.
             b = DISPLACED_BOX.search(text, a.start())
@@ -1468,13 +1628,16 @@ class Desk:
 
     def astray(self, text: str) -> bool:
         """Check for edits outside the input field."""
-        a, b = BOX.search(self.shown), BOX.search(text)
+        a, b = self._field(self.shown), self._field(text)
         rest = lambda m, x: re.sub(r"\s+", "", x[:m.start(1)] + x[m.end(1):])
         return not a or not b or rest(a, self.shown) != rest(b, text)
 
+    def _field(self, text):
+        return editor_menu.field(text) if self._picker is not None else BOX.search(text)
+
     def box(self, text: str) -> str:
         """Return the current input field text."""
-        m = BOX.search(text)
+        m = self._field(text)
         return m[1] if m else ""
 
     def options(self, sign: str) -> list[str]:
@@ -1494,6 +1657,12 @@ class Desk:
         self._open(d)
         self.key = (d["path"], d["name"])
         old = selected or chats.latest(self.home, d["path"])
+        if selected and selected.get("stamp") and not chats.unchanged(self.home, selected):
+            # SPSS may take time to open a file. Do not replay an obsolete transcript.
+            self.chat = chats.new(d["path"]) | {"stamp": self.stamp}
+            self.full = []
+            self._hold_turn()
+            return self.say(L("聊天已更新，已为当前数据新建聊天。", "Chat changed. Started a new chat for the active data."))
         if old and old.get("save_interrupted"):
             self.chat = chats.new(d["path"]) | {"stamp": self.stamp}
             self.full = []
@@ -1546,6 +1715,8 @@ class Desk:
         except (*Error, KeyError, TypeError):  # The data changed, so the previous settings no longer apply.
             return False
         self.chat = copy.deepcopy(old) | {"choices": [], "agreed": [], "read": [], "session": "", "background": ""}
+        # Merely opening the same chat must not invalidate the original window's undo.
+        self._chat_identity, self._resumed_id = None, self.chat["id"]
         self.setup = self.chat["setup"]
         self.sure, self.why = old.get("sure") is True, old.get("why", "")
         # A verified partial review includes its evidence in the saved digest even when sure is false.
@@ -1624,6 +1795,12 @@ class Desk:
 
     def hear(self, q: str) -> None:
         q = q.strip()
+        if not self.choosing and not self.guide and not self._failed_key:
+            lookup = history_view.LOOKUP.fullmatch(q)
+            if (self.archive or self.command(q) != self.fresh) and not self.keep(check_only=True) and not lookup:
+                return self.draw()
+            if not self.archive and not lookup:
+                self._resumed_id = None
         n = re.fullmatch(r"\s*([1-9])\s*[.。、]?\s*", q)
         if (not self.guide and not self.archive and not self._failed_key and isinstance(self.brain, Brain)
                 and self.brain._selected is not None and self.brain._selected != connect.house(self.home)):
@@ -1643,11 +1820,13 @@ class Desk:
                 self.log = [("StatSide", [self._retry_notice()])]
             return self.draw()
         if not self.choosing and not self.guide:
-            if match := history_view.LOOKUP.fullmatch(q):
-                self.past(match[1] or "")
-                return self.draw()
-            if self.archive:
-                return self._navigate_history(q)
+            match = history_view.LOOKUP.fullmatch(q)
+            if match or self.archive:
+                with self._changing_page():
+                    if match:
+                        self.past(match[1] or "")
+                        return self.draw()
+                    return self._navigate_history(q)
         if not self.choosing and not self.term and (style := re.fullmatch(r"[/／、]\s*view\s+(plain|colou?r)", q, re.I)):
             # Keep the conversation but retire any old cleaning permission on redraw.
             if cleaning_state:
@@ -1788,6 +1967,7 @@ class Desk:
             try:
                 steps = offer.verify(self, self._scope_provider())
             except ai.AIError:
+                chats.exclude_turn(offer.navigator_question)
                 if offer.sample.get("method") == "regression" and offer.sample["mode"] == "all":
                     self._hold_turn(adjustment=True)
                 raise
@@ -1814,7 +1994,11 @@ class Desk:
                 self._reference_choice = choice
                 return self.say(L("请按列表中的完整组名输入，回归未运行。",
                                   "Enter an exact group name from the list. No regression ran."), *choice.prompt())
-            self._review_action(choice.offer.question + "\n" + text, {"steps": steps})
+            try:
+                self._review_action(choice.offer.question + "\n" + text, {"steps": steps})
+            except ai.AIError:
+                chats.exclude_turn(choice.offer.navigator_question)
+                raise
             choice.require_current(self, house)
             question = choice.offer.question
             # Expose the reviewed roles to Session only during this single local preparation.
@@ -1983,6 +2167,8 @@ class Desk:
             self.archive = None  # Expired shortcut. Never dispatch it to another chat.
         elif view.selected:
             action = view.action()
+            if not action:
+                view._digest = None
             if action and q.casefold() in ("/switch", action.casefold()):
                 return self._switch_history(view)
             view.notice = L("预览中不会执行提问或导出。", "Questions and exports are disabled in preview.")
@@ -1995,18 +2181,34 @@ class Desk:
             view.notice = L("请选择目录中的编号。", "Choose a number in the list.")
         self.draw()
 
+    def _refresh_history(self, view: history_view.History) -> None:
+        self.past(view.query)
+        self.archive.notice = L("记录或文件已变化，请重新选择。", "The chat or file changed. Select it again.")
+
     def _switch_history(self, view: history_view.History) -> None:
         """One explicit confirmation, one attempt, then check what SPSS actually activated."""
         c = view.selected
         if (self.archive is not view or not c or view.source != (self.chat["id"], self.key, self.stamp)
                 or not view.action()):
             return
+        # A queued question submitted while SPSS is opening another dataset
+        # cannot safely be assigned to either chat, even if Active stays put.
+        self._discard_input()
+        try:
+            self._activate_history(view, c)
+        finally:
+            self._discard_input()
+
+    def _activate_history(self, view: history_view.History, c: dict) -> None:
         target = history_view.RetryTarget(c["data"], c["id"], c["stamp"])
         expected = {k: self.data[k] for k in ("name", "path")} if self.key else None
         self.archive = None
         got, actual = {}, {}
         try:
             if not expected or self._matches_live(self.setup):
+                if not view.target_unchanged() or not chats.unchanged(self.home, c):
+                    self._refresh_history(view)
+                    return self.draw()
                 got = self.bridge(op="open", file=Path(c["data"]).as_posix(), history=True, expected=expected)
                 actual = self.bridge(op="state", **({"chat": False} if self.term else {})).get("data") or {}
         except (DataError, spss.SpssError, OSError):
@@ -2030,13 +2232,19 @@ class Desk:
         if not self.archive:
             self.past()
         if self.archive.unavailable(c) or not history_view.same_source(c["data"], self.archive.active):
-            self.archive.selected, self.archive.notice = c, ""
+            if not c.get("save_interrupted") and not chats.unchanged(self.home, c):
+                return self._refresh_history(self.archive)
+            self.archive.preview(c)
             return
         try:
             self.s.require_live(self.setup)
         except DataError as error:
-            self.archive.selected, self.archive.notice = c, str(error)
+            if not chats.unchanged(self.home, c):
+                return self._refresh_history(self.archive)
+            self.archive.preview(c, str(error))
             return
+        if not chats.unchanged(self.home, c):
+            return self._refresh_history(self.archive)
         self.archive = None
         self.log, kept = [], self.log
         if not self._restore(c):
@@ -2189,8 +2397,9 @@ class Desk:
                            "The plan, data or settings changed. Review a new plan before running it."))
                 return True
         if one and 1 <= int(one[1]) <= len(items):
-            if len(items) > 1:
-                navigation = None  # The model named the full plan, not this subset.
+            if len(items) > 1 and navigation:
+                # Retain the original turn for a veto. Its title was for the entire plan.
+                navigation = (items, navigation[1], "")
             items = [items[int(one[1]) - 1]]
         elif q not in GO and not YES.fullmatch(q):
             return False
@@ -2201,7 +2410,7 @@ class Desk:
                 self._hold_turn()
                 self.say(L("请单独提交自拟语法，未运行。", "Submit custom syntax separately. Nothing ran."))
                 return True
-            self.confirm_code(mine, lambda: self.run_plan(items), question=items[0]["question"],
+            self.confirm_code(mine, lambda: self.run_plan(items, navigation=navigation), question=items[0]["question"],
                               plan_request=items[0].get("request", ""))
         else:
             self.run_plan(items, navigation=navigation)
@@ -2213,7 +2422,12 @@ class Desk:
 
     def _run_plan(self, items: list[dict], *, navigation=None) -> None:
         original = items[0].get("request") or items[0]["question"]
-        self._review_action(original, {"approved_plan": items})
+        try:
+            self._review_action(original, {"approved_plan": items})
+        except ai.AIError:
+            if navigation:
+                chats.exclude_turn(navigation[1])
+            raise
         completed = []
         for i, x in enumerate(items, 1):
             self.stage(L("SPSS 正在算", "SPSS is calculating") + (f" {i}/{len(items)}" if len(items) > 1 else ""))
@@ -2249,6 +2463,11 @@ class Desk:
             if facts := sample_audit.summary(x):
                 text.append("  " + facts.removeprefix(prefix))
             audit = x.get("sample_audit")
+            if gaps := (audit or {}).get("item_missing"):
+                counts = [L(f"{name} 缺失 {n} 份", f"{name} · {n} missing") for name, n in gaps.items()]
+                if len(counts) > 3:
+                    counts[3:] = [L(f"另有 {len(counts) - 3} 题", f"{len(counts) - 3} more items")]
+                text.append("  " + " · ".join(counts))
             if step["method"] == "descriptives" and audit and not audit["settings"]:
                 # Report differences against the selected sample without guessing their cause.
                 for count in audit["counts"]:
@@ -2364,7 +2583,7 @@ class Desk:
         self.offer = []
         self.say(L(f"没有找到叫“{name}”的数据文件或文件夹。", f"I could not find a data file or folder called “{name}”.") + ("" if r.done else L("硬盘太大，我还没翻完。", " The disk is large and I did not get through all of it.")), "", *HOW)
 
-    def load(self, file: Path) -> None:
+    def load(self, file: Path, *, handoff=False) -> None:
         # An external open can target the same path and document name.
         if self._cleaning or self._clean_delivery:
             self._cleaning = self._clean_delivery = None
@@ -2374,9 +2593,52 @@ class Desk:
             file = as_sav(file)
         except OSError:
             return self.say(L(f"打不开 {file.name}。它是不是正在别的软件里开着？关掉再试一次。", f"I cannot open {file.name}. Is it open in another program? Close it there and try again."))
-        got = self.bridge(op="open", file=file.as_posix())
+        expected = {"path": self.key[0], "name": self.key[1]} if self.key else None
+        got = state = None
+        try:
+            with self._free(wait=True):
+                if handoff and expected is None:
+                    # An explicit file handoff may arrive before the first poll.
+                    # Bind the current Active document without reading its data.
+                    observation = self.bridge(op="state", chat=False)
+                    if not isinstance(observation, dict) or "data" not in observation:
+                        raise spss.SpssError("Active not available")
+                    current = observation["data"]
+                    if current is not None and not isinstance(current, dict):
+                        raise spss.SpssError("Active not available")
+                    if current and current.get("cases") and current.get("variables"):
+                        expected = {"name": current.get("name"), "path": current.get("path")}
+                        if not all(isinstance(x, str) for x in expected.values()):
+                            raise spss.SpssError("Active not available")
+                got = self.bridge(op="open", file=file.as_posix(), expected=expected)
+                state = self.bridge(op="state", chat=False)
+        except ConnectionError:
+            self._detach()
+            raise
+        except (spss.SpssError, OSError):
+            pass  # Activation may have happened. Never retry the open.
+        active = state.get("data") if isinstance(state, dict) else None
         self.offer = []
-        if (got.get("path"), got.get("name")) == self.key:
+
+        def valid(doc):
+            return (isinstance(doc, dict) and isinstance(doc.get("path"), str)
+                    and isinstance(doc.get("name"), str)
+                    and all(type(doc.get(k)) is int and doc[k] > 0 for k in ("cases", "variables")))
+
+        if not (valid(got) and got.get("done", True) is True and valid(active)
+                and history_view.same_source(str(file), active["path"]) and history_view.matches(active, got)
+                and all(active[k] == got[k] for k in ("cases", "variables"))):
+            message = L("无法确认打开的是所选文件，请核对 SPSS 的 Active。",
+                        "Could not verify the selected file. Check Active in SPSS.")
+            if (expected and valid(active) and history_view.matches(active, expected)
+                    or expected is None and isinstance(state, dict) and "data" in state and active is None):
+                return self.say(message)
+            # An unreadable state is not proof that SPSS stayed empty.
+            self._detach()
+            self._retry_target = None
+            self._failed_key = self.seen = (active["path"], active["name"]) if valid(active) else (str(file), "")
+            return self.say(message, self._retry_notice())
+        if self.key and expected and history_view.matches(active, expected):
             return self.say(L("这份数据已经开着了。", "This data is already open."))
         self.say(L(f"打开 {origin(file).name}", f"Opened {origin(file).name}"))
 
@@ -2645,8 +2907,13 @@ class Desk:
     def _question(self, q: str) -> None:
         """Index only real user questions after a successful response, never commands."""
         message = self.log[-1] if self.log else None
-        self.think(q)
-        if not message or message[0] != "我" or not self.chat["session"]:
+        anchor = ("我", chats.Question(message[1], q)) if message and message[0] == "我" else None
+        self._question_anchor = anchor
+        try:
+            self.think(q)
+        finally:
+            self._question_anchor = None
+        if not anchor or not self.chat["session"]:
             return
         wants = self._turn_box.wants if self._turn_box is not None else None
         # The displayed clarification includes the options in their original
@@ -2656,7 +2923,8 @@ class Desk:
             clarification = "\n".join(self.log[-1][1])
         for at in range(len(self.log) - 1, -1, -1):
             if self.log[at] is message:
-                self.log[at] = "我", chats.Question(message[1], q, clarification)
+                anchor[1].clarification = clarification
+                self.log[at] = anchor
                 if self._scope_offer and wants and wants[0] == "scope":
                     self._scope_offer.navigator_question = self.log[at]
                 if self.agreed and wants and wants[0] == "plan":
@@ -2874,7 +3142,10 @@ class Desk:
             return self.show_selected(*box.wants[1:])
         if box.wants and box.wants[0] == "publish":
             from . import publication
-            return publication.offer(self, *box.wants[1:])
+            _, selection, kind = box.wants
+            self._review_action(q, {"export": selection.review_selection(self, kind)})
+            self._require_context()
+            return publication.offer(self, selection, kind)
         if rules != json.dumps(self.setup, sort_keys=True):
             raise ai.AIError(L("本轮发生了未确认的计分变化，已中止。", "Unexpected scoring change. Turn cancelled."))
         text = []
@@ -2925,6 +3196,14 @@ class Desk:
             self._show_prompt(*self.pick(box.wants[1], labels), who="AI")
             self._model_choices = self.choices
         elif box.wants and box.wants[0] == "plan":
+            # The proposal channel must finish before the independent reviewer
+            # can see the exact, compiled steps. An execution still needs consent.
+            try:
+                self._review_action(q, {"plan_preview": box.wants[1]})
+                self._require_context()
+            except (ai.AIError, DataError):
+                box.wants = None
+                raise
             self.show_plan(*box.wants[1:])
         elif box.wants and box.wants[0] == "code":
             self.ask_to_code(*box.wants[1:])
@@ -3015,17 +3294,42 @@ class Desk:
     def _publication_source(self):
         return self.s, self.s._revision, self.chat["id"], self.key, self.stamp
 
-    def _verify_publication(self, source):
-        """Rendering a Word document or building an archive can outlast the active dataset."""
-        if source != self._publication_source():
-            raise DataError(L("聊天或数据已改变，未导出。", "The chat or data changed. Nothing was exported."))
-        if issue := self.s.hold_message() or self._stale_request():
-            raise DataError(issue)
-        self.s.require_live(self.setup)
+    def _publication_current(self, source):
+        if self.halt:
+            raise DataError(L("已取消，未保存文件。", "Cancelled. No file was saved."))
+        try:
+            chats.check(self.home, self.chat, getattr(self, "_chat_identity", None))
+        except (chats.Conflict, OSError):
+            raise DataError(L("聊天记录已变化或无法核实，未保存文件。", "Chat history changed or could not be verified. Nothing was saved.")) from None
         if source != self._publication_source():
             raise DataError(L("聊天或数据已改变，未导出。", "The chat or data changed. Nothing was exported."))
 
-    def write(self, target=None, *, selection, before=None) -> None:
+    def _verify_publication(self, source, selection):
+        """Rendering a Word document or building an archive can outlast the active dataset."""
+        self._publication_current(source)
+        if issue := self.s.hold_message() or self._history_issue() or self._stale_request():
+            raise DataError(issue)
+        self.s.require_live(self.setup)
+        selection.resolve(self.s, self.setup)
+        self._publication_current(source)
+
+    @contextmanager
+    def _new_export(self, target, source, selection):
+        """Publish a complete file only after the last potentially slow copy."""
+        self._publication_current(source)
+        with tempfile.TemporaryDirectory(dir=target.parent, prefix=".statside-") as scratch:
+            pending = Path(scratch) / "export.tmp"
+            with pending.open("xb") as output:
+                yield output
+                output.flush()
+                os.fsync(output.fileno())
+            self._verify_publication(source, selection)
+            if os.name == "nt":
+                pending.rename(target)  # On Windows this fails if another writer got there first.
+            else:
+                os.link(pending, target)
+
+    def write(self, target=None, *, selection, before: word.Source | None = None) -> None:
         """Save the Word report alongside the data, using only completed current-session output."""
         source = self._publication_source()
         self.stage(L("正在写 Word", "Writing the Word file"))
@@ -3037,15 +3341,15 @@ class Desk:
             new = folder / name
             while new.exists():  # Avoid overwriting unrelated files.
                 new, k = folder / f"{Path(name).stem}{k}.docx", k + 1
-        self._verify_publication(source)
-        selection.resolve(self.s, self.setup)
         if target:
-            if target != self.mine() or target.resolve() != target or word.sha(target) != before:
+            self._publication_current(source)
+            if target != self.mine() or target.resolve() != target or word.snapshot(target)[0] != before:
                 raise DataError(L("文件已改变，未覆盖。", "The file changed. Nothing was overwritten."))
-            word.save(new, body, self.home / "word")
+            word.save(new, body, self.home / "word", expected=before,
+                      guard=lambda: self._verify_publication(source, selection))
         else:
             try:
-                with new.open("xb") as output:
+                with self._new_export(new, source, selection) as output:
                     output.write(body)
             except OSError:
                 raise DataError(L(f"写不进 {folder}，请把数据放到自己的文件夹里再试。", f"I cannot write to {folder}. Move the data into a folder of your own and try again.")) from None
@@ -3057,6 +3361,7 @@ class Desk:
                      source: word.Source, *, guard=None) -> None:
         """Permission to read a document does not authorize edits. Save the previewed version only after approval."""
         changes = tuple(changes)
+        binding, brain, provider = self._publication_source(), self.brain, self._scope_provider()
 
         def apply():
             if f != source.path or f.parent != self.folder().resolve() or source.sha != before:
@@ -3065,6 +3370,12 @@ class Desk:
                 if f != self.mine() or self.chat["report"].get("sha") != before:
                     raise word.changed()
                 guard(f, body, changes)
+            else:
+                # Generated reports already check the live data during evidence review.
+                self.s.require_live(self.setup)
+            if (binding != self._publication_source() or brain is not self.brain
+                    or provider != self._scope_provider()):
+                raise word.changed()
             word.save(f, body, self.home / "word", expected=source)
             saved = word.Source(f, word._identity(f.stat()), word.digest(body))
             self._word_undo = self._publication_source(), saved, before, bool(guard)
@@ -3090,6 +3401,9 @@ class Desk:
         f, backup = saved.path, self.home / "word"
         if (self._publication_source() != binding or f.parent != self.folder().resolve()
                 or f.resolve() != f or self.chat.get("edited") != str(f)):
+            raise word.changed()
+        self.s.require_live(self.setup)
+        if binding != self._publication_source():
             raise word.changed()
         old, body = word.snapshot(word.kept(f, backup))
         if old.sha != previous:
@@ -3124,13 +3438,12 @@ class Desk:
         folder = self.folder()
         with tempfile.TemporaryDirectory(prefix="statside-export-", ignore_cleanup_errors=True) as staging:
             got = package.make(self.s, self.setup, Path(staging), h.model if h else "", report, selection=selection)
-            self._verify_publication(source)
-            selection.resolve(self.s, self.setup)
+            self._publication_current(source)
             target, k = folder / got.file.name, 2
             while target.exists():
                 target, k = folder / f"{got.file.stem}{k}.zip", k + 1
             try:
-                with got.file.open("rb") as src, target.open("xb") as dst:
+                with self._new_export(target, source, selection) as dst, got.file.open("rb") as src:
                     shutil.copyfileobj(src, dst)
             except OSError:
                 raise DataError(L(f"未能写入复现包，请检查 {folder}。", f"Could not save the replication package. Check {folder}.")) from None
@@ -3144,8 +3457,16 @@ class Desk:
             self._hold_turn()
             return self.say(L("请单独提交自拟语法，未运行。", "Submit custom syntax separately. Nothing ran."))
         approved = copy.deepcopy(steps)
-        self.confirm_code(mine, lambda: self.code(question, approved, original),
-                          question=question, request=original or question)
+        origin = self._question_anchor
+
+        def run_code():
+            try:
+                self.code(question, approved, original)
+            except ai.AIError:
+                chats.exclude_turn(origin)
+                raise
+
+        self.confirm_code(mine, run_code, question=question, request=original or question)
 
     def confirm_code(self, mine: list[dict], run, *, question="", request="", plan_request="", replay=False) -> None:
         """Review the compiled block locally, including scoring and the copy wrapper."""
@@ -3302,6 +3623,58 @@ class Window:
     unsure = False
     sent = 0.0          # Time of the last simulated keystroke
     last = 0            # Time of the last observed user input
+    _verified = 0
+
+    def needs_focus_check(self):
+        return self._find() != self._verified
+
+    @staticmethod
+    def _focused_control(hwnd):
+        """Skip native menus, toolbars, drop-downs and unknown focus owners."""
+        info = _GuiThreadInfo()
+        info.cbSize = ctypes.sizeof(info)
+        if (not dock.user32.GetGUIThreadInfo(0, ctypes.byref(info)) or info.hwndActive != hwnd
+                or info.hwndMenuOwner or info.flags & 0x1E):
+            return False
+        child = info.hwndFocus
+        name = ctypes.create_unicode_buffer(128)
+        while child and child != hwnd:
+            if not dock.user32.GetClassNameW(wintypes.HWND(child), name, len(name)):
+                return False
+            if name.value.lower().startswith(("combo", "toolbar", "button", "listbox", "syslistview")):
+                return False
+            child = dock.user32.GetAncestor(wintypes.HWND(child), 1)
+        return info.hwndFocus if child == hwnd else None
+
+    def _control_available(self, hwnd):
+        return bool(self._focused_control(hwnd))
+
+    def arm_choice(self):
+        """Bind the displayed row to the focused pane after the editor readback."""
+        self._choice_focus = None
+        h = self._verified
+        if not h or h != dock.user32.GetForegroundWindow() or dock.user32.IsIconic(h):
+            return False
+        child = self._focused_control(h)
+        # Consume the transitions that occurred before this row was painted.
+        click, pane = self._down(1), self._down(0x75)
+        if not child or (click | pane) & 0x8000:
+            return False
+        self._choice_focus = h, child
+        return True
+
+    def choice_current(self):
+        focus = getattr(self, "_choice_focus", None)
+        if not focus:
+            return False
+        h, child = focus
+        # Java can use one native control for multiple panes. A mouse click or
+        # F6 retires a selection even when no native window handle changed.
+        if (h != dock.user32.GetForegroundWindow() or dock.user32.IsIconic(h)
+                or self._focused_control(h) != child or (self._down(1) | self._down(0x75)) & 0x8001):
+            self._choice_focus = None
+            return False
+        return True
 
     def _find(self) -> int:
         targets = dock.find_windows(self.TITLE)
@@ -3316,7 +3689,7 @@ class Window:
 
     def _key(self, vk: int) -> list[tuple[int, int, int]]:
         lp = 1 | ctypes.windll.user32.MapVirtualKeyW(vk, 0) << 16
-        if vk != 8:
+        if vk not in (8, 0x75):  # Backspace and F6 are not extended keys.
             lp |= 1 << 24
         return [(0x100, vk, lp), *([(0x102, 8, lp)] if vk == 8 else []), (0x101, vk, lp | 3 << 30)]
 
@@ -3326,7 +3699,8 @@ class Window:
 
     def front(self) -> bool:
         h = self._find()
-        return bool(h and dock.user32.GetForegroundWindow() == h)
+        return bool(h and dock.user32.GetForegroundWindow() == h and not dock.user32.IsIconic(h)
+                    and self._control_available(h))
 
     # ---- Keystroke availability
 
@@ -3336,14 +3710,14 @@ class Window:
         if not h or dock.user32.IsIconic(h):
             return "none"
         if top == h:
-            return "ours"
+            return "ours" if self._control_available(h) else "control"
         if dialogs(owner(h)):
             return "box"
         return "spss" if top and owner(top) == owner(h) else "away"
 
     def ready(self) -> bool:
         """Check whether character-by-character typing is available."""
-        return self._where() == "ours"
+        return self._where() == "ours" and not self.needs_focus_check()
 
     def rest(self) -> None:
         """Wait for pending keystrokes to finish before writing to the window."""
@@ -3357,7 +3731,9 @@ class Window:
     def _send(self, keys: list[tuple[int, int, int]]) -> bool:
         """Send a sequence of keystrokes. False indicates failure and calls for a later retry."""
         if self._where() == "ours":
-            self._post(*keys)
+            if self.needs_focus_check():
+                return False
+            self._post(*keys, to=self._verified)
             return True
         if not self.BORROW or self._where() != "spss" or self._idle() < 1500:
             return False
@@ -3393,6 +3769,48 @@ class Window:
     def box(self, lines: int, below: int = 1) -> bool:
         """Menus place the navigation hint between the field and the final row."""
         return self._send([*self._last(lines), *(self._key(0x26) * below), *self._key(0x23)])
+
+    def focus_choice(self, spot, read_back):
+        """SPSS 27 shares one foreground handle between the text and outline.
+
+        A fresh arrow on an empty menu may move focus within this document.
+        Do not arm a selection until the text pane acknowledges one space.
+        Never generate Return, click a guessed position or activate a window.
+        """
+        hwnd = self._find()
+
+        def active():
+            return (hwnd and self._find() == hwnd and self._where() == "ours"
+                    and self.composing() is not True and not (self._down(1) & 0x8000))
+
+        for retry in (False, True):
+            if not active():
+                return False
+            if retry:
+                # F6 switches from the Navigator to the editor. Only use it
+                # on a user's arrow, after an entirely unchanged document.
+                if not spot:
+                    return False
+                self._post(*self._key(0x75), to=hwnd)
+                time.sleep(self.SETTLE)
+                if not active() or read_back() is not False:
+                    return False
+            if not active():
+                return False
+            # Clicking an outline entry selects its whole heading in the
+            # text pane. Collapse that selection before the space, or the
+            # acknowledgement will replace the heading instead of inserting.
+            # Never move a caret in an unverified window or on initial paint.
+            collapse = self._key(0x27) if spot and self._verified == hwnd else []
+            self._post(*collapse, (IME_CHAR, ord(" "), 1), to=hwnd)
+            self.rest()
+            result = read_back()
+            if result is not False:
+                if result is True and active():
+                    self._verified = hwnd
+                    return True
+                return False
+        return False
 
     def _busy_line(self, lines: int) -> list[tuple[int, int, int]]:
         return [*self._last(lines), *self._key(0x26), *self._key(0x24)]
@@ -3465,6 +3883,7 @@ class Window:
         return dock.user32.GetAsyncKeyState(key)
 
     def reset_navigation(self):
+        self._choice_focus = None
         self._nav_held = set()
         self._nav_hwnd = None
 
@@ -3476,8 +3895,11 @@ class Window:
         """
         end = time.monotonic() + delay
         hwnd = self._find()
+        self.navigation_lost = False
         while time.monotonic() < end:
-            if not hwnd or hwnd != dock.user32.GetForegroundWindow():
+            if (not hwnd or hwnd != dock.user32.GetForegroundWindow() or dock.user32.IsIconic(hwnd)
+                    or getattr(self, "_choice_focus", None) and not self.choice_current()):
+                self.navigation_lost = True
                 self.reset_navigation()
                 time.sleep(max(0, end - time.monotonic()))
                 return None
@@ -3550,6 +3972,7 @@ class _GuiThreadInfo(ctypes.Structure):
                 ("rcCaret", wintypes.RECT)]
 
 
+dock.user32.GetAncestor.restype = wintypes.HWND
 _imm = ctypes.WinDLL("imm32")
 _imm.ImmGetContext.argtypes, _imm.ImmGetContext.restype = [wintypes.HWND], ctypes.c_void_p
 _imm.ImmGetCompositionStringW.argtypes = [ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]

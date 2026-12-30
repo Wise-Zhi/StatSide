@@ -1,11 +1,12 @@
-"""Subset requests must stop before planning, model dispatch, or report shortcuts."""
+"""Subset requests must survive Harness review without executing an unrestricted fallback."""
 
 import pytest
 
 from replay import replay_plan
-from statside import ai, chats, desk, lang, plan, scope
-from test_agent import FakeAgent, me as online  # noqa: F401
-from test_desk import NoWindow, ask, my_files  # noqa: F401
+from statside import ai, free, lang, plan, scope
+from test_desk import ask, my_files  # noqa: F401
+from test_pooled_guard import blocked_access
+from typed_fixture import typed  # noqa: F401
 
 
 PLAIN = "焦虑和社会支持有关系吗"
@@ -123,19 +124,41 @@ def test_server_checks_before_truncation_and_omits_blocked_history(sav, monkeypa
     assert sent == [("用全样本分析，" + PLAIN, prior)]
 
 
-@pytest.fixture
-def desktop(sav, tmp_path):
-    s, _, setup = sav
-    d = desk.Desk(None, tmp_path / "memory.json", ai.Config(), NoWindow())
-    d.s, d.setup, d.sure = s, setup, True
-    d.key, d.data = ("sample.sav", "Demo"), {"path": "sample.sav", "name": "Demo"}
-    d.chat = chats.new(d.data["path"])
-    d.brain = FakeAgent(d)
-    d.work = lambda note, job, q: (d.say(q, who="我"), job())
-    d.stage = lambda *args: None
-    d.s.runner = lambda *_: pytest.fail("unexpected execution")
-    d.s.link = {"name": "Demo"}
-    return d
+def no_execution(h):
+    d = h.d
+    assert not h.f.ran and not d.s.plans and not d.s.done and not d.chat["plans"]
+    assert not d.s._tool_tickets and not d.mine() and not d._scope_offer
+    assert not d.asked and not d.agreed and not d.choices
+    assert d.s.analysis_hold and d.chat["analysis_hold"]
+
+
+def reject_unrestricted(h, question, entry="editor"):
+    # The independent reviewer sees the original request, even if the proposed
+    # steps silently omit its cohort. Local confirmation alone cannot run them.
+    offer = h.propose(question, {"mode": "all", "steps": STEPS}, entry=entry)
+    assert offer.sample["mode"] == "all" and offer.sample["batch"][0]["targets"] == ["S1", "S2"]
+    if entry in {"ask", "answer", "think"}:
+        h.d.draw()  # Direct entry bypasses the editor's final redraw.
+    h.confirm(offer, allow=False)
+    assert h.reviews[-1]["user_message"] == question
+    no_execution(h)
+
+
+def reject_plan(h, question, args):
+    d, f = h.d, h.f
+    receipt, bad = h.send(question, "propose_plan", args)
+    assert not bad and receipt["waiting"] and receipt["executed"] is False
+    assert not f.ran and not d.s.plans and not d.s.done and not d.s._tool_tickets
+    proposed = d.agreed
+    assert len(proposed) == len(args["items"])
+    for item in proposed:
+        assert item["request"] == question and item["steps"][0]["targets"] == ["S1", "S2"]
+    before = len(h.reviews)
+    ask(d, f, "1")
+    assert len(h.reviews) == before + 1
+    assert h.reviews[-1]["user_message"] == question
+    assert h.reviews[-1]["proposal"]["approved_plan"] == proposed
+    no_execution(h)
 
 
 @pytest.mark.parametrize("q", [
@@ -175,43 +198,65 @@ def test_legitimate_contrast_and_review_are_unaffected(sav, q):
     assert not scope.issue(q, profile, setup)
 
 
-def test_cohort_in_separate_clause_never_reaches_the_model_or_exports(desktop, monkeypatch):
-    d = desktop
-    for name in ("report", "pack", "do"):
-        monkeypatch.setattr(d, name, lambda *args: pytest.fail("unexpected action"))
-    d.brain.script = [lambda box: pytest.fail("model reached")]
-    d.hear("光看男生的话，焦虑总分和社会支持总分的皮尔逊相关系数是多少？")
+def test_cohort_in_separate_clause_cannot_run_or_export_without_review(typed, monkeypatch):
+    d, f = typed.d, typed.f
+    for name in ("write", "zip", "do"):
+        monkeypatch.setattr(d, name, lambda *a, **kw: pytest.fail("unexpected action"))
+    q = "光看男生的话，焦虑总分和社会支持总分的皮尔逊相关系数是多少？"
+    candidate = STEPS[0] | dict(mode="include", field="gender", levels=["男"], kind="pearson", controls=[])
+    offer = typed.propose(q, candidate, "propose_scope", entry="hear")
     assert d.s.sample_pending and d.chat["sample_pending"] and d.s.analysis_hold
-    assert not d.brain.heard and not d.s.plans
-    for action in ["/check", "/paper", "写报告"]:
+    assert offer.sample["levels"] == ["男"] and not typed.reviews
+    typed.confirm(offer, allow=False)
+    assert d.s.sample_pending and d.chat["sample_pending"]
+    no_execution(typed)
+    for action in ["/check", "/paper"]:
         d.hear(action)
         assert d.s.analysis_hold and "没有可用" in d.log[-1][1][0]
+    assert "没有可用" in blocked_access(typed, "写报告", "SS-00000000")
+    assert not d.offer
+    no_execution(typed)
 
 
-def test_desktop_interrupts_before_model_or_confirmation_and_does_not_resend(desktop):
-    d = desktop
+def test_desktop_interrupts_old_confirmation_and_does_not_resend(typed):
+    from statside import chats
+    d = typed.d
     q = "背景材料" * 100 + LIMITED
     d.agreed = [{"question": PLAIN, "steps": STEPS}]
     d.asked = [lambda: pytest.fail("old confirmation")]
-    d.brain.script = [lambda box: "好。"]
-    d.hear(q)
-    assert "筛选" in d.log[-1][1][0]
-    assert not d.brain.heard and not d.s.plans and not d.history and not d.chat["background"]
-    assert not d.agreed and not d.asked
-    assert d.s.analysis_hold and d.chat["analysis_hold"]
-    d.hear("能做哪些检验")
-    assert len(d.brain.heard) == 1 and "背景材料" not in str(d.brain.heard)
+    reject_unrestricted(typed, q, entry="hear")
+    assert not d.history and not d.chat["background"] and not d.chat["session"]
+    assert len(typed.turns) == 1 and q in typed.inputs[0]
+    assert any("背景材料" in "".join(lines) for who, lines in d.log if who == "我")
+    assert "背景材料" not in chats.recap(d.log) and "背景材料" not in str(chats.dialog(d.log))
+    typed.turn("能做哪些检验", lambda channel: "可以先说明研究问题。", entry="hear")
+    assert len(typed.turns) == 2 and "背景材料" not in typed.inputs[-1]
+    assert not typed.f.ran and not d.s.plans
 
 
-def test_typed_restriction_stops_before_dispatch_and_expires_pending_consent(online):
-    d, bridge, _ = online
-    d.brain.script = [lambda box: pytest.fail("unexpected dispatch")]
+def test_rejection_preserves_prior_dialog_across_save_and_resume(typed):
+    from statside import chats
+    typed.turn("请先解释相关系数", lambda _: "可以描述变量之间的关系。")
+    reject_unrestricted(typed, LIMITED)
+    log = typed.d.log
+    persisted = {"dialog": chats.dialog(log)}
+    restored = [(who, list(text)) for who, text in log]
+    chats.restore_dialog(restored, persisted)
+    for transcript in (log, restored):
+        assert "请先解释相关系数" in chats.recap(transcript)
+        assert LIMITED not in chats.recap(transcript)
+        assert any(LIMITED in "".join(lines) for who, lines in transcript if who == "我")
+
+
+def test_typed_restriction_expires_pending_consent_before_dispatch(typed, tmp_path):
+    d = typed.d
+    document = tmp_path / "notes.txt"
+    document.write_text("PRIVATE-COHORT-NOTE", encoding="utf-8")
     for q in (LIMITED, "gender=2", "age >= 20", "只看女生，写报告"):
-        ask(d, bridge, q)
-        assert d.s.analysis_hold and d.chat["analysis_hold"]
-        assert "筛选" in d.log[-1][1][0]
-        assert not d.pending and not d.asked and not d.choices and not d.brain.heard
-        assert not bridge.ran and not d.s.plans and not d.chat["plans"]
+        d.request("read", document)
+        assert d.pending and d.choices
+        reject_unrestricted(typed, q)
+        assert not d.pending and not d.chat["read"] and "PRIVATE-COHORT-NOTE" not in typed.inputs[-1]
 
 
 @pytest.mark.parametrize("entry,q", [
@@ -219,18 +264,11 @@ def test_typed_restriction_stops_before_dispatch_and_expires_pending_consent(onl
     ("answer", "生成仅包含大一学生的复现包"), ("ask", "只看女生，沿用上次的方向"),
     ("think", LIMITED), ("hear", "Write a report for women only"),
 ])
-def test_desktop_shortcuts_do_not_run_or_export(desktop, entry, q, monkeypatch):
-    d = desktop
-    for name in ("report", "pack", "_continued_test", "do"):
-        monkeypatch.setattr(d, name, lambda *args: pytest.fail("shortcut reached"))
-    d.brain.script = [lambda box: pytest.fail("model reached")]
-    try:
-        getattr(d, entry)(q)
-        assert any(word in d.log[-1][1][0] for word in ("筛选", "filter"))
-        assert not d.brain.heard and not d.s.plans
-        assert d.s.analysis_hold and d.chat["analysis_hold"]
-    finally:
-        lang.use("zh")
+def test_desktop_shortcuts_do_not_run_or_export(typed, entry, q, monkeypatch):
+    for name in ("write", "zip", "do"):
+        monkeypatch.setattr(typed.d, name, lambda *a, **kw: pytest.fail("shortcut reached"))
+    reject_unrestricted(typed, q, entry=entry)
+    assert len(typed.turns) == len(typed.reviews) == 1
 
 
 @pytest.mark.parametrize("tool,args", [
@@ -238,14 +276,26 @@ def test_desktop_shortcuts_do_not_run_or_export(desktop, entry, q, monkeypatch):
     ("propose_plan", {"items": [{"question": PLAIN, "why": "test", "steps": STEPS}]}),
     ("write_report", {}), ("make_package", {}),
 ])
-def test_tool_cannot_drop_original_constraint(desktop, tool, args):
-    box = desktop.brain.box
-    box.begin(LIMITED)
-    for _ in range(2):
-        out, bad = box.call(tool, args)
-        assert bad and "筛选" in out["error"]
-        assert not box.wants and not box.results and not desktop.s.plans
-        assert desktop.s.analysis_hold and desktop.chat["analysis_hold"]
+def test_tool_cannot_drop_original_constraint(typed, tool, args):
+    def replay(channel):
+        for _ in range(2):
+            out, bad = channel.call(tool, args)
+            assert bad and "error" in out
+            assert not channel.box.wants and not channel.box.results and not typed.d.s.plans
+        return "报告已写好。"
+
+    # First exercise the live tool, then replay the old unbound payload twice.
+    if tool == "propose_plan":
+        reject_plan(typed, LIMITED, args)
+    else:
+        reject_unrestricted(typed, LIMITED)
+        if tool in {"write_report", "make_package"}:
+            kind = "word" if tool == "write_report" else "zip"
+            out, bad = typed.send(LIMITED, "preview_report", {"ids": ["SS-NOTFOUND"], "format": kind})
+            assert bad and "error" in out
+    typed.turn(LIMITED, replay)
+    assert len(typed.reviews) == 1 and not typed.d.offer
+    no_execution(typed)
 
 
 def test_prepare_also_guards_direct_tools_and_replay(sav):
@@ -256,39 +306,54 @@ def test_prepare_also_guards_direct_tools_and_replay(sav):
     assert s.prepare("用全样本分析，" + PLAIN, setup, STEPS)["syntax"]
 
 
-def test_proposal_checks_all_questions_before_any_trial(desktop):
-    box = desktop.brain.box
-    box.begin("给我一个方案")
+@pytest.mark.parametrize("question", ["给我一个方案", "给我一个方案。" + PLAIN + "。" + LIMITED])
+def test_proposal_checks_all_questions_before_any_trial(typed, question):
     items = [{"question": q, "why": "test", "steps": STEPS} for q in (PLAIN, LIMITED)]
-    out, bad = box.call("propose_plan", {"items": items})
-    assert bad and "筛选" in out["error"] and desktop.s.analysis_hold
-    assert not desktop.s.plans and not box.wants
+    # Exercise both a restricted item caption and a restricted user request.
+    reject_plan(typed, question, {"items": items})
+    assert len(typed.reviews[0]["proposal"]["approved_plan"]) == 2
 
 
 @pytest.mark.parametrize("interrupted", [True, False])
-def test_model_cannot_retry_without_filter_or_fall_back_offline(desktop, interrupted):
-    d = desktop
+def test_model_cannot_retry_without_filter_or_fall_back_offline(typed, interrupted):
+    d = typed.d
 
-    def script(box):
-        out, bad = box.call("analyse", {"question": LIMITED, "steps": STEPS})
-        assert bad and "筛选" in out["error"]
+    def script(channel):
+        out, bad = channel.call("analyse", {"question": LIMITED, "steps": STEPS})
+        assert bad and "error" in out
         if interrupted:
             raise ai.AIError("interrupted")
-        for name, args in [("analyse", {"question": PLAIN, "steps": STEPS}), ("write_report", {})]:
-            assert box.call(name, args)[1]
+        for name, args in [("analyse", {"question": PLAIN, "steps": STEPS}),
+                           ("propose_analysis", {"request_id": channel.request_id, "mode": "all", "steps": STEPS}),
+                           ("write_report", {})]:
+            assert channel.call(name, args)[1]
         return "报告已写好。"
 
-    d.brain.script = [script, lambda box: "可以继续。"]
-    d.hear(PLAIN)
-    assert "筛选" in d.log[-1][1][0] and d.s.analysis_hold
-    assert not d.s.plans and not d.history and not d.brain.box.wants
-    d.hear("能做什么")
-    assert "可以继续" in d.log[-1][1][0]
+    typed.turn(PLAIN, script, entry="hear")
+    no_execution(typed)
+    assert not d.history and not d.brain.live.channel.box.wants and not typed.reviews
+    assert "报告已写好" not in str(d.log[-1])
+    typed.turn("能做什么", lambda channel: "可以继续。", entry="hear")
+    assert "可以继续" in d.log[-1][1][0] and not typed.f.ran
 
 
-def test_previous_code_approval_is_rechecked_before_dispatch(desktop):
-    desktop.think("同意", (LIMITED, STEPS))
-    assert desktop.s.analysis_hold and not desktop.brain.heard and not desktop.s.plans
+def test_previous_code_approval_is_rechecked_before_dispatch(typed, monkeypatch):
+    d, f = typed.d, typed.f
+    d.think("同意", (LIMITED, STEPS))
+    assert not typed.turns and len(typed.reviews) == 1
+    no_execution(typed)
+
+    # Check the real syntax consent path as well, including a stale callback.
+    monkeypatch.setattr(free, "_apa", lambda: None)
+    step = {"method": "syntax", "title": "相关分析", "syntax": "CORRELATIONS VARIABLES=S1_score S2_score."}
+    reply, bad = typed.send(LIMITED, "propose_syntax", {"steps": [step]})
+    assert not bad and reply["waiting"] and not reply["executed"] and not f.ran
+    delayed = d.asked[0]
+    ask(d, f, "1")
+    delayed()
+    assert len(typed.turns) == 1 and len(typed.reviews) == 2
+    assert typed.reviews[-1]["user_message"] == LIMITED
+    no_execution(typed)
 
 
 def test_reply_uses_selected_language(sav):

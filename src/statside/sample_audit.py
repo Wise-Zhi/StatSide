@@ -16,7 +16,7 @@ def _mismatch():
                        "The sample counts, groups or statistics could not be verified against the data. This result is blocked. Check filters, weights, groups, scoring and missing values, then reload the data and run again."))
 
 
-def _counts(ctx, method, spec, table, selected=None):
+def _counts(ctx, method, spec, table, selected=None, *, item_missing=None):
     """Match only fields with an explicit SPSS count. Never infer n from df."""
     refs, rows = results._tidy(spec.get("refs", [])), table.get("rows", [])
     if not refs or not rows:
@@ -26,9 +26,15 @@ def _counts(ctx, method, spec, table, selected=None):
     def cases(ref):
         if ref.key not in valid:
             names = ref.scale["items"] if ref.scale else [ref.key]
-            ids = ctx.valid(names[0]).index
-            for name in names[1:]:
-                ids = ids.intersection(ctx.valid(name).index)
+            ids = None
+            for name in names:
+                present = ctx.valid(name).index
+                if item_missing is not None and ref.scale and selected is not None:
+                    # An item count describes the selected rows only. Missing items
+                    # can overlap and must not be summed as excluded respondents.
+                    if missing := len(selected) - len(present.intersection(selected)):
+                        item_missing[name] = missing
+                ids = present if ids is None else ids.intersection(present)
             valid[ref.key] = ids if selected is None else ids.intersection(selected)
         return valid[ref.key]
 
@@ -133,13 +139,16 @@ def _audit(ctx, step, spec, item, settings):
                 return audit
             rows = casework.selected_rows(ctx, spec)
             audit["kept"] = len(rows)
-        counts = _counts(ctx, method, spec, table, rows)
+        missing = {}
+        counts = _counts(ctx, method, spec, table, rows, item_missing=missing)
         if not counts:
             raise _mismatch()
         casework.verify_procedure(ctx, step, spec, table, rows)
         if scoped and method == "correlation":
             counts[0]["label"] = audit["scope"]
         audit["counts"] = counts
+        if missing:
+            audit["item_missing"] = missing
         return audit
     except (KeyError, ValueError, IndexError, TypeError, AttributeError, ArithmeticError, StopIteration):
         raise _mismatch() from None

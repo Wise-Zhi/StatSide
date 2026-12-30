@@ -261,11 +261,14 @@ def test_past_chats_across_folders(chat, tmp_path):
         chats.save(d.home, chats.new("") | {"id": f"c{i}", "title": f"旧问题{i}", "data": str(tmp_path / f"别处{i}" / "a.sav"), "log": [["我", [f"旧问题{i}"]], ["AI", ["压力大" if i == 3 else "好"]]]})
     out = ask(d, f, "/resume")
     assert "8  旧问题" in out and "9  更早的" in out and "文件不见了" in out
-    # The read-only archive replaces the transcript and has its own pagination heading.
+    # Only the neutral heading belongs in the SPSS navigator. Verify the
+    # actual pages and search results in the editor, without shortcut titles.
     header, _, older = ask(d, f, "9").partition("\n")
-    assert "9  更早的" in header and "旧问题" in older
+    assert header == "历史聊天" and older.count("旧问题") == 3
+    assert "9  更早的" not in older and "0  返回原聊天" in older
+    assert all((f"旧问题{i}\n" in older) != (f"旧问题{i}\n" in out) for i in range(11))
     header, _, matches = ask(d, f, "/resume 压力").partition("\n")
-    assert "/resume 压力" in header and "1  旧问题3" in matches
+    assert header == "历史聊天" and "/* 压力 */" in matches and "1  旧问题3" in matches
     assert matches.count("旧问题") == 1 and "2  旧问题" not in matches and "压力大" in matches
     assert "没有提到“火星”的聊天" in ask(d, f, "/resume 火星")
     assert not chat.turns and not f.ran

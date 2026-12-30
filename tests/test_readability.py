@@ -55,7 +55,8 @@ def test_compact_results_keep_the_numbers_and_open_without_rerunning(chat):
     assert f.text.count("M = 28.32") == f.text.count("M = 29.51") == 1
     assert "r(321) = −.34" in f.text and "p < .001" in f.text
     # The record reference belongs to navigation. The result, sample and warning stay compact.
-    result, sample, warning, ref = [x for x in recent if x.strip()]
+    result, sample, missing, warning, ref = [x for x in recent if x.strip()]
+    assert missing.strip() == "Q5 缺失 3 份"
     assert result == recent[0] and sample == recent[1] and "莱文检验 p = .198" in warning
     assert ref.strip().startswith("记录 SS-")
     assert len(f.ran) == len(chat.reviews) == sum(d.chat["tests"].values()) == 2

@@ -9,6 +9,7 @@ from statside.data import Dataset, Variable, to_sav_bytes
 from test_desk import ask, me, my_files  # noqa: F401
 from test_desktop_harness_integrity import forbidden
 from test_proposal import F1, R7, T3, T7, pilot, tool  # noqa: F401
+from typed_fixture import typed  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures("preserve_ui_language")
 GRADES = ["大一", "大二", "大三", "大四"]
@@ -241,14 +242,19 @@ def test_conflicting_or_negated_difference_cannot_default_to_mention_order(scope
     assert_model_veto(pilot, question, d._scope_offer)
 
 
-def test_confirmation_runs_the_checked_partial_correlation_once(scoped):
-    d, f, preview, sent = scoped
-    offer, _ = preview("partial")
+def test_confirmation_runs_the_checked_partial_correlation_once(typed, monkeypatch):
+    from test_reviewed_answers import confirm_age_code
+    d, f = typed.d, typed.f
+    # The live dictionary must still match when the second confirmation arrives.
+    confirm_age_code(typed, monkeypatch, typed.send)
+    question, fields = CASES["partial"]
+    offer = typed.propose(question, fields, "propose_scope")
     f.outputs = ["../oms_scope/partial_age"]
+    typed.confirm(offer, allow=True)
+    assert len(d.s.done) == 1 and not d.s.analysis_hold, d.log[-1]
+    assert d.s.live_missing() == [{"variable": "age", "value": 999}] and d._proposal_current()
     ask(d, f, "确认范围")
-    assert len(d.s.done) == 1 and not d.s.analysis_hold
-    ask(d, f, "确认范围")
-    assert sent == [offer.question] and len(f.ran) == 1
+    assert [r["user_message"] for r in typed.reviews] == [offer.question] and len(f.ran) == 1
     assert "PARTIAL CORR" in f.ran[0] and " BY age" in f.ran[0]
 
 

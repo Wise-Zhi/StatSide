@@ -262,10 +262,11 @@ def test_history_does_not_trust_open_return_value_over_active_document():
     assert c.opens == [B["path"]] and c.active.name == "A"
 
 
-def test_plain_open_keeps_original_first_match_behavior():
+def test_plain_open_rejects_ambiguous_documents_without_changing_active():
     c = Client(Doc(**A), Doc(**B), Doc("Copy", B["path"]))
-    assert worker.handle(c, dict(op="open", file=B["path"])) == worker.info(c.docs[1])
-    assert c.activations == ["B"] and not c.opens
+    assert worker.handle(c, dict(op="open", file=B["path"])) == {"done": False}
+    untouched(c)
+    assert c.active.name == "A" and len(c.docs) == 3
 
 
 def test_worker_channel_distinguishes_null_source_from_missing_confirmation(monkeypatch):

@@ -71,8 +71,11 @@ def test_read_ask_run(fake, scripted_model):
     r = s.ask({"question": "不同性别的焦虑有差别吗", "setup": {"scales": p["scales"], "missing": []}})
     out = s.run({"id": r["id"], "syntax": "ERASE FILE='x'."})
     assert "t(321) = −1.43" in out["steps"][0]["lines"][0]
-    last = fake.ran.split("\n=====\n")[-2]
-    assert last.startswith("DATASET ACTIVATE 数据集1.\nOMS") and r["syntax"].strip() in last and "ERASE" not in last
+    # Identity snapshots may follow the requested analysis.
+    analysis, = [part for part in fake.ran.split("\n=====\n") if "OMS " in part]
+    # Execute on the verified active document without silently reactivating one.
+    assert analysis.startswith("OMS /SELECT ALL") and fake.ran.count("DATASET ACTIVATE") == 1
+    assert r["syntax"].strip() in analysis and "ERASE" not in fake.ran
 
 
 def test_can_choose_the_other_dataset(fake):
@@ -81,15 +84,16 @@ def test_can_choose_the_other_dataset(fake):
     assert p["filename"] == "乙.sav" and fake.ran.startswith("DATASET ACTIVATE 数据集2.")
 
 
-def test_refuses_when_dataset_was_closed(fake, scripted_model):
+@pytest.mark.parametrize("still_open", [False, True], ids=["closed", "switched"])
+def test_refuses_when_dataset_was_closed(fake, scripted_model, still_open):
     fake.set(A, B)
     s = Session()
     p = s.open_from_spss({})
     scripted_model(s)
     r = s.ask({"question": "不同性别的焦虑有差别吗", "setup": {"scales": p["scales"], "missing": []}})
     before = fake.ran
-    fake.set(B)
-    with pytest.raises(spss.SpssError, match="找不到"):
+    fake.set(B, A) if still_open else fake.set(B)
+    with pytest.raises(spss.DataChanged, match="数据已变化或无法核实"):
         s.run({"id": r["id"]})
     assert fake.ran == before  # Verify the analysis did not run on a different dataset.
 
@@ -110,7 +114,12 @@ def test_added_columns_are_noticed_before_running(fake, scripted_model):
     fake.set(A, vars=27)
     with pytest.raises(spss.DataChanged):
         s.run({"id": r["id"]})
-    assert fake.ran == before
+    # The live guard may re-read A. No user computation or switch to B is allowed.
+    for part in filter(None, fake.ran[len(before):].split("\n=====\n")):
+        lines = part.splitlines()
+        assert len(lines) == 2 and lines[0].startswith("XSAVE OUTFILE='")
+        assert lines[1] == "EXECUTE."
+    assert "OMS " not in fake.ran and r["syntax"].strip() not in fake.ran
 
 
 @pytest.mark.parametrize("titles, want", [

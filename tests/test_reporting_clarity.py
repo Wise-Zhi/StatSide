@@ -5,9 +5,11 @@ from xml.etree import ElementTree as ET
 
 import pytest
 
-from statside import display, lang, package, report, scope_review, spss
-from test_desk import me, my_files  # noqa: F401
+from statside import display, lang, package, report, spss
+from test_desk import ask, me, my_files  # noqa: F401
 from test_report import paragraphs
+from test_reviewed_answers import confirm_age_code
+from typed_fixture import typed  # noqa: F401
 
 
 HERE = Path(__file__).parent
@@ -22,21 +24,38 @@ def client(me, request, preserve_ui_language, monkeypatch):
     return d
 
 
-@pytest.mark.parametrize("question,source,method,stat", [
-    ("只看女生，焦虑和社会支持有关系吗？", "pairs_female", "Pearson", "r(173) = −.34"),
-    ("只看男生，计算焦虑和社会支持的 Spearman 相关。", "selected_rank_male", "Spearman", "rs(146)"),
-    ("控制年龄以后，焦虑和社会支持还有相关吗？", "partial_age", "Pearson", "r(316)"),
+@pytest.mark.parametrize("question,source,method,stat,n,coefficient", [
+    ("只看女生，焦虑和社会支持有关系吗？", "pairs_female", "Pearson", "r(173) = −.34", 175, -.34460784175904),
+    ("只看男生，计算焦虑和社会支持的 Spearman 相关。", "selected_rank_male", "Spearman", "rs(146) = −.34", 148, -.33745566564949),
+    ("控制年龄以后，焦虑和社会支持还有相关吗？", "partial_age", "Pearson", "r(316) = −.33", 319, -.33199849597974),
 ], ids=["female-pearson", "male-spearman", "age-adjusted"])
-def test_paper_names_the_verified_method_once_without_expanding_chat(client, question, source, method, stat):
-    d = client
-    steps = scope_review.steps_for(scope_review.match(question, d.s.profile, d.setup))
-    d.s.runner = lambda *_: (HERE / "oms_scope" / f"{source}.xml").read_bytes()
-    result = d.s.run(d.s.prepare_confirmed(question, d.setup, steps))
-    first = d.tell(steps, result)
+@pytest.mark.parametrize("language", ["zh", "en"])
+def test_paper_names_the_verified_method_once_without_expanding_chat(
+        typed, monkeypatch, language, question, source, method, stat, n, coefficient):
+    d, f = typed.d, typed.f
+    adjusted = source == "partial_age"
+    if adjusted:
+        confirm_age_code(typed, monkeypatch, typed.send)
+    lang.use(language)
+    sample = dict(mode="adjust", field="", levels=[], controls=["age"]) if adjusted else dict(
+        mode="include", field="gender", levels=["女" if source == "pairs_female" else "男"], controls=[])
+    offer = typed.propose(question, dict(sample, method="correlation", targets=["S1", "S2"],
+                                         kind=method.lower()), "propose_scope")
+    f.outputs = ["../oms_scope/" + source]
+    typed.confirm(offer, allow=True)
+    assert lang.now == language and len(f.ran) == 1
+    record, = d.s.done.values()
+    table = record["result"]["steps"][0]["table"]
+    assert table["pair_counts"][0][-1] == n
+    actual = table["coefficient"] if adjusted else table["pair_coefficients"][0]
+    assert actual == pytest.approx(coefficient, abs=1e-12)
+    first = d.log[-1][1]
     assert sum(stat in line for line in first) == 1
-    if source != "partial_age":
-        assert any(lang.L("越高", "Higher") in line for line in first)
-    line, = [line for line in d._verified_lines() if stat in line]
+    if not adjusted:
+        assert any(lang.L("显著负相关", "significantly negatively correlated") in line and stat in line for line in first)
+    ask(d, f, "/paper")
+    line, = [line for line in d.log[-1][1] if stat in line]
+    assert len(f.ran) == 1 and record["record_ref"] in " ".join(d.log[-1][1])
     assert line.count(method) == 1
     assert (lang.L("偏相关", "partial correlation") in line) == (source == "partial_age")
     assert ("Spearman" if method == "Pearson" else "Pearson") not in line
